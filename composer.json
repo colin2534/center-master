@@ -1,0 +1,120 @@
+{
+  "$schema": "https://getcomposer.org/schema.json",
+  "name": "laravel/vue-starter-kit",
+  "type": "project",
+  "description": "The skeleton application for the Laravel framework.",
+  "keywords": [
+    "laravel",
+    "framework"
+  ],
+  "license": "MIT",
+  "require": {
+    "php": "^8.4",
+    "ext-bcmath": "*",
+    "ext-fileinfo": "*",
+    "ext-openssl": "*",
+    "ext-pdo": "*",
+    "alibabacloud/captcha-20230305": "*",
+    "alibabacloud/dysmsapi-20170525": "*",
+    "alipaysdk/easysdk": "*",
+    "intervention/image": "*",
+    "laravel/framework": "^12.0",
+    "laravel/horizon": "^5.45",
+    "laravel/tinker": "^2.10.1",
+    "wechatpay/wechatpay": "*"
+  },
+  "require-dev": {
+    "laravel/pail": "^1.2.2",
+    "laravel/pint": "^1.24",
+    "laravel/sail": "^1.41",
+    "mockery/mockery": "^1.6",
+    "nunomaduro/collision": "^8.6",
+    "pestphp/pest": "^4.4",
+    "pestphp/pest-plugin-laravel": "^4.1"
+  },
+  "autoload": {
+    "psr-4": {
+      "App\\": "app/",
+      "Database\\Factories\\": "database/factories/",
+      "Database\\Seeders\\": "database/seeders/"
+    }
+  },
+  "autoload-dev": {
+    "psr-4": {
+      "Tests\\": "tests/"
+    }
+  },
+  "scripts": {
+    "setup": [
+      "composer install",
+      "@php -r \"file_exists('.env') || copy('.env.example', '.env');\"",
+      "@php artisan key:generate",
+      "@php artisan migrate --force",
+      "yarn",
+      "yarn build"
+    ],
+    "dev": [
+      "Composer\\Config::disableProcessTimeout",
+      "npx concurrently -c \"#93c5fd,#c4b5fd,#fdba74\" \"php artisan serve\" \"php artisan queue:listen --tries=1\" \"yarn dev\" --names='server,queue,vite'"
+    ],
+    "dev-win-ssl": [
+      "Composer\\Config::disableProcessTimeout",
+      "npx concurrently -c \"#fdba74,#cd2020,#93c5fd,#c4b5fd,#1ad852\" \"php-cgi -b 127.0.0.1:7883\" \"cd dev-tools && caddy run --config Caddyfile.local\" \"php artisan schedule:work\" \"php artisan queue:listen --tries=1 --timeout=3600\" \"yarn dev\" --names='php-cgi,web,schedule,queue,vite'"
+    ],
+    "lint": [
+      "pint --parallel"
+    ],
+    "lint:check": [
+      "pint --parallel --test"
+    ],
+    "ci:check": [
+      "Composer\\Config::disableProcessTimeout",
+      "yarn lint:check",
+      "yarn format:check",
+      "yarn types:check",
+      "@test"
+    ],
+    "test": [
+      "@php artisan config:clear --ansi",
+      "@lint:check",
+      "@php artisan test"
+    ],
+    "post-autoload-dump": [
+      "Illuminate\\Foundation\\ComposerScripts::postAutoloadDump",
+      "@php artisan package:discover --ansi"
+    ],
+    "post-update-cmd": [
+      "@php artisan vendor:publish --tag=laravel-assets --ansi --force"
+    ],
+    "post-root-package-install": [
+      "@php -r \"file_exists('.env') || copy('.env.example', '.env');\""
+    ],
+    "post-create-project-cmd": [
+      "@php artisan key:generate --ansi",
+      "@php -r \"file_exists('database/database.sqlite') || touch('database/database.sqlite');\"",
+      "@php artisan migrate --graceful --ansi"
+    ],
+    "pre-package-uninstall": [
+      "Illuminate\\Foundation\\ComposerScripts::prePackageUninstall"
+    ]
+  },
+  "extra": {
+    "laravel": {
+      "dont-discover": []
+    }
+  },
+  "config": {
+    "optimize-autoloader": true,
+    "preferred-install": "dist",
+    "sort-packages": true,
+    "allow-plugins": {
+      "pestphp/pest-plugin": true,
+      "php-http/discovery": true
+    },
+    "platform": {
+      "php": "8.4.0"
+    }
+  },
+  "minimum-stability": "stable",
+  "prefer-stable": true
+}

@@ -1,0 +1,57 @@
+/*
+用户中心全局样式表
+ */
+
+.sz-input-group {
+  border-radius: 6px;
+  border: #666666 2px solid;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+
+  input {
+    padding: 6px;
+    color: #4c4c4c;
+    width: 100%;
+  }
+
+  .text-label {
+    flex-shrink: 0;
+    color: #636363;
+    font-size: 14px;
+  }
+}
+.sz-input-group+.sz-input-group {
+  margin-top: 20px;
+}
+
+.button-sty1 {
+  button {
+    padding: 6px 15px;
+    border-radius: 6px;
+    color: #fff;
+    font-size: 16px;
+    background-color: #e37701;
+  }
+  .button-hover {
+    background-color: #c66700;
+  }
+}
+
+.sz-input {
+  margin-top: 16px;
+  background: #F6F6F7;
+  border-radius: 12px;
+  font-size: 14px;
+  color: #515151;
+  height: 80px;
+  display: flex;
+  align-items: center;
+  padding: 0 12px;
+
+  input {
+    flex-grow: 1;
+  }
+}

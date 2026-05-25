@@ -1,0 +1,172 @@
+<?php
+
+use Illuminate\Routing\Router;
+use Illuminate\Support\Facades\Route;
+
+// ------------------------------- 基础路由
+Route::get('/', fn() => redirect('/user'));
+// 本地测试专用接口
+Route::get('testCode/lihz', 'App\Http\Controllers\TestCode\Lihz@index');
+Route::get('testCode/shixuan', 'App\Http\Controllers\TestCode\Shixuan@index');
+// ------------------------------- 基础路由 end
+
+// ------------------------------- 订单模块
+Route::get('/order', function () {
+    return view('order');
+}); // 订单页面
+// 订单模块路由组
+Route::group([
+    'namespace' => '\App\Http\Controllers\Order',
+    'prefix' => '/order'
+], function (Router $router) {
+    $router->post('pay', 'PayController@index'); // 获取支付信息/发起支付
+    $router->get('pay_check/{order}', 'PayController@check'); // 检查支付状态
+    $router->post('notify/weixin/{mchId}', 'Notify\WechatNotifyController@index')->where('mchId', '[0-9]+'); // 微信支付回调
+    $router->post('notify/alipay/{mchId}', 'Notify\AlipayNotifyController@index')->where('mchId', '[0-9]+'); // 支付宝回调
+});
+// ------------------------------- 订单模块 end
+
+// ------------------------------- 用户中心模块
+Route::get('/user', function () {
+    return view('user');
+}); // 用户中心页面
+Route::post('/user/login', '\App\Http\Controllers\User\Account@login'); // 登录接口（无需登录验证）
+Route::post('/user/getCode', '\App\Http\Controllers\User\Account@getCode'); // 获取登录验证码
+// 该组内所有接口都要求登录才能访问
+Route::group([
+    'namespace' => '\App\Http\Controllers\User',
+    'prefix' => '/user',
+    'middleware' => [
+        'auth:web',
+    ],
+], function (Router $router) {
+    $router->get('/info', 'Account@info');  // 用户信息
+    $router->get('/logout', 'Account@logout'); // 登出
+
+    $router->get('/index', 'Index@index'); // 用户中心首页数据
+
+    // 收货地址管理路由
+    $router->get('/address/list', 'Address@index'); // 地址列表
+    $router->get('/address/{address}', 'Address@show')->where('address', '[0-9]+'); // 地址详情
+    $router->post('/address', 'Address@store'); // 新增地址
+    $router->post('/address/{address}/action', 'Address@action')->where('address', '[0-9]+'); // 修改地址
+
+    // 测评卡设置路由
+    $router->get('/testcard/setting', 'TestCard\Setting@get'); // 获取设置
+    $router->post('/testcard/setting/logo', 'TestCard\Setting@uploadLogo'); // 上传 logo
+    $router->post('/testcard/setting/logo/delete', 'TestCard\Setting@deleteLogo'); // 删除 logo
+    $router->post('/testcard/setting/info_form', 'TestCard\Setting@saveInfoForm'); // 保存问卷表单
+
+    // 测评卡分组路由
+    $router->get('/testcard/group', 'TestCard\Group@index'); // 分组列表
+    $router->post('/testcard/group', 'TestCard\Group@store'); // 创建分组
+    $router->post('/testcard/group/{group}/note', 'TestCard\Group@updateNote')->where('group', '[0-9]+'); // 修改备注
+    $router->delete('/testcard/group/{group}', 'TestCard\Group@destroy')->where('group', '[0-9]+'); // 删除分组
+
+    // 测评卡查询路由
+    $router->get('/testcard/query', 'TestCard\Query@index'); // 查询测评卡列表
+    $router->post('/testcard/query/addToGroup', 'TestCard\Query@addToGroup'); // 批量添加到分组
+    $router->get('/testcard/query/{card}', 'TestCard\Query@detail')->where('card', '[0-9]+'); // 测评卡详情
+    $router->post('/testcard/query/{card}/note', 'TestCard\Query@updateNote')->where('card', '[0-9]+'); // 修改备注
+    $router->post('/testcard/query/{card}/resetPassword', 'TestCard\Query@resetPassword')->where('card', '[0-9]+'); // 重置密码
+    $router->post('/testcard/query/{card}/toggleViewReport', 'TestCard\Query@toggleViewReport')->where('card', '[0-9]+'); // 修改查看报告权限
+    $router->get('/testcard/query/{card}/getReportUrl', 'TestCard\Query@getReportUrl')->where('card', '[0-9]+');
+    // 商店模块路由（用户中心子模块）
+    $router->get('/shop/package/list', 'Shop\ShopController@packageList'); // 商品包列表
+    $router->get('/shop/package/{id}', 'Shop\ShopController@packageDetail'); // 商品包详情
+    $router->post('/shop/package/{id}/buy', 'Shop\ShopController@buy'); // 购买商品包（创建订单）
+    $router->get('/shop/orders', 'Shop\ShopController@orders'); // 用户订单列表
+    $router->get('/shop/order/{id}', 'Shop\ShopController@orderDetail'); // 订单详情
+
+    // 订单管理路由
+    $router->get('/order/list', 'Order@index'); // 订单列表
+    $router->get('/order/{id}', 'Order@show')->where('id', '[0-9]+'); // 订单详情
+
+    // AI工作流模块
+    $router->get('/ai/workflow/config', 'WorkflowConfigController@index'); // 1. 获取工作流配置列表 (刚才 404 的那个)
+    $router->post('/ai/workflow/run', 'AiWorkflowController@run'); // 2. 创建 AI工作流任务
+    $router->post('/ai/workflow/check', 'AiWorkflowController@check'); // 3. 检查AI工作流任务状态
+    $router->get('/ai/workflow/records', 'AiWorkflowController@records'); // 4. 获取运行记录列表 (把这一行也挪进来，保持整齐)
+    $router->post('/attachment/upload', 'AttachmentController@upload');  // 5.附件上传
+    $router->get('/ai/workflow/record/{id}', 'AiWorkflowController@show'); // 6.查看使用记录 // 查看单条明细
+
+    // AI 获客 - 个性化信息知识库CRUD
+    $router->get('personal-info/list', 'UserPersonalInfoController@index');
+    $router->post('personal-info/save', 'UserPersonalInfoController@save');
+    $router->post('personal-info/delete', 'UserPersonalInfoController@delete');// 删除个性化信息
+
+    // 算力充值
+    $router->post('/ai/workflow/recharge', 'AiWorkflowController@recharge'); // 7. 算力充值
+
+    // AI心境 - 档案管理模块
+    // 档案管理
+    $router->get('/archive/list', 'Archive\ArchiveController@index'); // 档案列表
+    $router->post('/archive', 'Archive\ArchiveController@store'); // 创建档案
+    $router->get('/archive/{archive}', 'Archive\ArchiveController@show')->where('archive', '[0-9]+'); // 档案详情
+    $router->post('/archive/{archive}', 'Archive\ArchiveController@update')->where('archive', '[0-9]+'); // 更新档案
+    $router->delete('/archive/{archive}', 'Archive\ArchiveController@destroy')->where('archive', '[0-9]+'); // 删除档案
+    // 档案资料管理
+    $router->post('/archive/{archive}/data', 'Archive\ArchiveDataController@store')->where('archive', '[0-9]+'); // 创建资料
+    $router->get('/archive/data/list/{archive}', 'Archive\ArchiveDataController@index')->where('archive', '[0-9]+'); // 资料列表
+    $router->get('/archive/data/{data}', 'Archive\ArchiveDataController@show')->where('data', '[0-9]+'); // 资料详情
+    $router->post('/archive/data/{data}', 'Archive\ArchiveDataController@update')->where('data', '[0-9]+'); // 更新资料
+    $router->delete('/archive/data/{data}', 'Archive\ArchiveDataController@destroy')->where('data', '[0-9]+'); // 删除资料
+    // 测评导入
+    $router->post('/archive/import/anps/{archive}', 'Archive\Import@anps')->where('archive', '[0-9]+'); // 青少年学习潜能测评报告 数据导入
+    $router->post('/archive/import/ascp/{archive}', 'Archive\Import@ascp')->where('archive', '[0-9]+'); // 青少年生涯发展综合素质测评 数据导入
+    // 咨询记录管理
+    $router->post('/archive/{archive}/start-analyze', 'Archive\ArchiveController@startAnalyze')->where('archive', '[0-9]+'); // 创建咨询
+    $router->get('/archive/analyze/list/{analyze}', 'Archive\ArchiveAnalyzeController@index')->where('analyze', '[0-9]+'); // 咨询列表
+    $router->get('/archive/analyze/{analyze}', 'Archive\ArchiveAnalyzeController@show')->where('analyze', '[0-9]+'); // 咨询详情
+    $router->post('/archive/analyze/{analyze}/complete', 'Archive\ArchiveAnalyzeController@complete')->where('analyze', '[0-9]+'); // 结束咨询
+    $router->post('/archive/analyze/{analyze}/generate-solutions', 'Archive\ArchiveAnalyzeController@generateSolutions')->where('analyze', '[0-9]+'); // 生成咨询方案
+    $router->get('/archive/analyze/{analyze}/solutions-status', 'Archive\ArchiveAnalyzeController@solutionsStatus')->where('analyze', '[0-9]+'); // 获取方案状态
+    // AI对话管理
+    $router->post('/archive/message/create', 'Archive\ArchiveMessageController@create'); // 创建新对话
+    $router->get('/archive/message/{message}', 'Archive\ArchiveMessageController@show')->where('message', '[0-9]+'); // 对话详情
+    $router->post('/archive/message/{message}/send', 'Archive\ArchiveMessageController@sendMessage')->where('message', '[0-9]+'); // 发送消息
+    $router->get('/archive/message/{message}/status', 'Archive\ArchiveMessageController@status')->where('message', '[0-9]+'); // 获取对话状态
+    $router->post('/archive/message/{message}/retry', 'Archive\ArchiveMessageController@retry')->where('message', '[0-9]+'); // 重试AI生成
+    $router->get('/archive/message/roles', 'Archive\ArchiveMessageController@roles'); // 获取AI角色列表
+});
+// ------------------------------- 用户中心模块 end
+
+
+// ------------------------------- 后台管理面板
+Route::get('/admin', function () {
+    return view('admin');
+}); // 管理后台页面
+Route::post('/admin/login', '\App\Http\Controllers\Admin\AccountController@login');// 登录接口（无需登录验证）
+// 该组内所有接口都要求登录才能访问
+Route::group([
+    'namespace' => '\App\Http\Controllers\Admin',
+    'prefix' => '/api/admin',
+    'middleware' => [
+        'auth:admin',
+    ],
+], function (Router $router) {
+    $router->get('/info', 'AccountController@info'); // 管理员信息
+    $router->post('/logout', 'AccountController@logout'); // 登出
+});
+// ------------------------------- 后台管理面板 end
+
+// ------------------------------- 测评卡模块
+Route::get('/testcard', function () {
+    return view('testcard');
+});
+Route::post('/testcard/login', '\App\Http\Controllers\TestCard\Login@index');
+Route::get('/testcard/logout', '\App\Http\Controllers\TestCard\Login@logout');
+Route::post('/testcard/notify', '\App\Http\Controllers\TestCard\Notify@index');
+Route::group([
+    'namespace' => '\App\Http\Controllers\TestCard',
+    'prefix' => '/testcard',
+    'middleware' => [
+        'auth:testcard',
+    ],
+], function (Router $router) {
+    $router->get('/index', 'Index@index');
+    $router->post('/index', 'Index@index');
+    $router->get('/index/start', 'Index@startTest');
+    $router->get('/index/report', 'Index@report');
+});
+// ------------------------------- 测评卡模块 end
