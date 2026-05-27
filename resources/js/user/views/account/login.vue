@@ -179,7 +179,7 @@ export default defineComponent({
     <div class="flex flex-row justify-center">
       <img src="../../../../assets/sz-logo2.jpg" width="100" />
     </div>
-    <div class="title1">树懒魔方</div>
+    <div class="title1">鲸贝</div>
     <div class="title2">请登录您的账号</div>
 
     <div id="captcha-element"></div>

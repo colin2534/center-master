@@ -63,6 +63,10 @@ export default {
         //你的终极防弹解析器（保持不变）
         imageUrl() {
             if (!this.data) return null;
+            if (typeof this.data === 'object') {
+                const directUrl = this.data.url || this.data.output || this.data.ImageUrl || this.data.image_url;
+                if (typeof directUrl === 'string' && directUrl) return directUrl;
+            }
             try {
                 let layer1Str = this.data.output || this.data;
                 let layer1 =
@@ -86,6 +90,10 @@ export default {
                 const urlRegex = /https?:\/\/[^\s\\"'{}]+/g;
                 const matches = rawString.match(urlRegex);
                 if (matches && matches.length > 0) return matches[0];
+
+                const dataUrlRegex = /data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=]+/;
+                const dataUrlMatch = rawString.match(dataUrlRegex);
+                if (dataUrlMatch) return dataUrlMatch[0];
             } catch (e) {}
 
             return null;

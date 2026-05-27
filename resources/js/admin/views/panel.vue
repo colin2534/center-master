@@ -7,6 +7,7 @@ import {
   Settings,
   Users,
   FileText,
+  KeyRound,
   BarChart3,
   Loader2,
 } from 'lucide-vue-next'
@@ -43,6 +44,7 @@ export default defineComponent({
     Settings,
     Users,
     FileText,
+    KeyRound,
     BarChart3,
     Loader2,
   },
@@ -60,6 +62,11 @@ export default defineComponent({
           icon: Home,
           route: '/',
           isHome: true,
+        },
+        {
+          title: 'AI网关',
+          icon: KeyRound,
+          route: '/ai-gateway',
         },
         {
           title: '用户管理',

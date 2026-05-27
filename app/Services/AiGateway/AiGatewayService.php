@@ -1,0 +1,326 @@
+<?php
+
+namespace App\Services\AiGateway;
+
+use App\Models\AiGatewayDailyCounter;
+use App\Models\AiGatewayModelPolicy;
+use App\Models\AiGatewayMonthlyCounter;
+use App\Models\AiGatewayRequestLog;
+use App\Models\AiGatewayUserLimit;
+use App\Models\PlatformApiKey;
+use Illuminate\Http\Client\Response;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+use RuntimeException;
+
+class AiGatewayService
+{
+    public function authenticate(Request $request): PlatformApiKey
+    {
+        $authorization = (string) $request->header('Authorization', '');
+        if (!preg_match('/^Bearer\s+(.+)$/i', $authorization, $matches)) {
+            throw new RuntimeException('Missing bearer token.');
+        }
+
+        $plainKey = trim($matches[1]);
+        $apiKey = PlatformApiKey::where('key_hash', PlatformApiKey::hashPlainKey($plainKey))->first();
+        if (!$apiKey || !$apiKey->isActive()) {
+            throw new RuntimeException('Invalid or disabled API key.');
+        }
+
+        return $apiKey;
+    }
+
+    public function prepareAccess(PlatformApiKey $apiKey, string $requestType, ?string $model, Request $request): array
+    {
+        $limit = AiGatewayUserLimit::ensureForUser((int) $apiKey->user_id);
+        if ($limit->status !== 'active') {
+            throw new RuntimeException('User API gateway access is disabled.');
+        }
+
+        $policy = $this->resolveModelPolicy($requestType, $model);
+        $this->assertModelAllowed($apiKey, $limit, $policy->model);
+        $this->assertRateLimit($apiKey, $request);
+        $this->assertQuota($apiKey, $limit, $requestType);
+
+        $reserveCost = $this->reserveCost($policy);
+        if ((float) $limit->balance <= 0 || ((float) $limit->balance < $reserveCost)) {
+            throw new RuntimeException('Insufficient AI gateway balance.');
+        }
+
+        return [$limit, $policy, $reserveCost];
+    }
+
+    public function forwardChat(Request $request, AiGatewayModelPolicy $policy): Response
+    {
+        $payload = $request->all();
+        $payload['model'] = $policy->upstream_model;
+
+        return Http::timeout(180)
+            ->withToken((string) config('ai_gateway.yunwu_api_key'))
+            ->withHeaders(['Content-Type' => 'application/json'])
+            ->post((string) config('ai_gateway.yunwu_base_url').'/chat/completions', $payload);
+    }
+
+    public function forwardImageEdit(Request $request, AiGatewayModelPolicy $policy): Response
+    {
+        $client = Http::timeout(240)->withToken((string) config('ai_gateway.yunwu_api_key'));
+
+        foreach (['image', 'mask'] as $field) {
+            if ($request->hasFile($field)) {
+                $file = $request->file($field);
+                $client = $client->attach(
+                    $field,
+                    file_get_contents($file->getRealPath()),
+                    $file->getClientOriginalName()
+                );
+            }
+        }
+
+        $payload = $request->except(['image', 'mask', 'model']);
+        $payload['model'] = $policy->upstream_model;
+
+        return $client->post((string) config('ai_gateway.yunwu_base_url').'/images/edits', $payload);
+    }
+
+    public function recordResult(
+        Request $request,
+        PlatformApiKey $apiKey,
+        AiGatewayUserLimit $limit,
+        AiGatewayModelPolicy $policy,
+        string $requestType,
+        string $endpoint,
+        float $startedAt,
+        ?Response $upstream,
+        ?string $errorMessage = null
+    ): AiGatewayRequestLog {
+        $body = $upstream?->body() ?? '';
+        $data = $upstream?->json() ?? [];
+        $usage = is_array($data) ? ($data['usage'] ?? []) : [];
+        $success = $upstream && $upstream->successful();
+        $billed = $success ? $this->estimateCost($policy, is_array($usage) ? $usage : null) : 0;
+        $cachedTokens = $this->cachedTokens(is_array($usage) ? $usage : []);
+
+        return DB::transaction(function () use ($request, $apiKey, $limit, $policy, $requestType, $endpoint, $startedAt, $upstream, $errorMessage, $body, $usage, $success, $billed, $cachedTokens) {
+            if ($success && $billed > 0) {
+                $limit->balance = max(0, (float) $limit->balance - $billed);
+                $limit->save();
+            }
+
+            $this->incrementCounters((int) $apiKey->user_id, (int) $apiKey->id, $requestType, $billed);
+
+            $apiKey->forceFill([
+                'last_used_at' => now(),
+                'last_used_ip' => $request->ip(),
+            ])->save();
+
+            return AiGatewayRequestLog::create([
+                'request_id' => 'gw_'.Str::uuid()->toString(),
+                'user_id' => $apiKey->user_id,
+                'api_key_id' => $apiKey->id,
+                'endpoint' => $endpoint,
+                'method' => $request->method(),
+                'request_type' => $requestType,
+                'model' => $policy->model,
+                'upstream_model' => $policy->upstream_model,
+                'status' => $success ? 'success' : 'failed',
+                'http_status' => $upstream?->status() ?? 500,
+                'upstream_status' => $upstream?->status(),
+                'prompt_tokens' => $usage['prompt_tokens'] ?? null,
+                'completion_tokens' => $usage['completion_tokens'] ?? null,
+                'cached_tokens' => $cachedTokens ?: null,
+                'total_tokens' => $usage['total_tokens'] ?? null,
+                'estimated_cost' => $this->estimateCost($policy, is_array($usage) ? $usage : null),
+                'actual_cost' => null,
+                'billed_amount' => $billed,
+                'error_code' => $success ? null : (is_array($upstream?->json()) ? data_get($upstream->json(), 'error.code') : null),
+                'error_message' => $success ? null : ($errorMessage ?: mb_substr($body, 0, 1000)),
+                'latency_ms' => (int) ((microtime(true) - $startedAt) * 1000),
+                'ip' => $request->ip(),
+                'user_agent' => mb_substr((string) $request->userAgent(), 0, 500),
+                'request_body_hash' => hash('sha256', json_encode($request->except(['image', 'mask']), JSON_UNESCAPED_UNICODE)),
+                'response_body_hash' => $body !== '' ? hash('sha256', $body) : null,
+            ]);
+        });
+    }
+
+    public function openAiError(string $message, int $status = 401): \Illuminate\Http\JsonResponse
+    {
+        return response()->json([
+            'error' => [
+                'message' => $message,
+                'type' => 'invalid_request_error',
+                'code' => $status,
+            ],
+        ], $status);
+    }
+
+    private function resolveModelPolicy(string $requestType, ?string $model): AiGatewayModelPolicy
+    {
+        $fallback = $requestType === 'chat'
+            ? (string) config('ai_gateway.default_chat_model')
+            : (string) config('ai_gateway.default_image_model');
+
+        $model = $model ?: $fallback;
+        $policy = AiGatewayModelPolicy::where('model', $model)->first();
+        if (!$policy) {
+            $policy = AiGatewayModelPolicy::create([
+                'model' => $model,
+                'provider' => 'yunwu',
+                'upstream_model' => $model,
+                'type' => $requestType === 'chat' ? 'chat' : 'image',
+                'enabled' => true,
+                'request_price' => 0,
+                'image_price' => 0,
+                'billing_multiplier' => 2,
+            ]);
+        }
+
+        if (!$policy->enabled) {
+            throw new RuntimeException('Model is disabled.');
+        }
+
+        return $policy;
+    }
+
+    private function assertModelAllowed(PlatformApiKey $apiKey, AiGatewayUserLimit $limit, string $model): void
+    {
+        foreach ([$limit->allowed_models, $apiKey->allowed_models] as $allowed) {
+            if (is_array($allowed) && count($allowed) > 0 && !in_array($model, $allowed, true)) {
+                throw new RuntimeException('Model is not allowed for this API key.');
+            }
+        }
+    }
+
+    private function assertRateLimit(PlatformApiKey $apiKey, Request $request): void
+    {
+        $limit = max(1, (int) config('ai_gateway.rate_limit_per_minute', 60));
+        $cacheKey = 'ai_gateway:rate:'.$apiKey->id.':'.now()->format('YmdHi');
+        $count = Cache::increment($cacheKey);
+        if ($count === 1) {
+            Cache::put($cacheKey, 1, 70);
+        }
+
+        if ($count > $limit) {
+            throw new RuntimeException('Rate limit exceeded.');
+        }
+    }
+
+    private function assertQuota(PlatformApiKey $apiKey, AiGatewayUserLimit $limit, string $requestType): void
+    {
+        $daily = AiGatewayDailyCounter::where('user_id', $apiKey->user_id)->whereNull('api_key_id')->where('date', now()->toDateString())->first();
+        $monthly = AiGatewayMonthlyCounter::where('user_id', $apiKey->user_id)->whereNull('api_key_id')->where('month', now()->format('Y-m'))->first();
+        $keyDaily = AiGatewayDailyCounter::where('user_id', $apiKey->user_id)->where('api_key_id', $apiKey->id)->where('date', now()->toDateString())->first();
+        $keyMonthly = AiGatewayMonthlyCounter::where('user_id', $apiKey->user_id)->where('api_key_id', $apiKey->id)->where('month', now()->format('Y-m'))->first();
+
+        if ($limit->daily_limit && ($daily?->request_count ?? 0) >= $limit->daily_limit) {
+            throw new RuntimeException('Daily request limit exceeded.');
+        }
+        if ($limit->monthly_limit && ($monthly?->request_count ?? 0) >= $limit->monthly_limit) {
+            throw new RuntimeException('Monthly request limit exceeded.');
+        }
+        if ($apiKey->daily_limit && ($keyDaily?->request_count ?? 0) >= $apiKey->daily_limit) {
+            throw new RuntimeException('API key daily request limit exceeded.');
+        }
+        if ($apiKey->monthly_limit && ($keyMonthly?->request_count ?? 0) >= $apiKey->monthly_limit) {
+            throw new RuntimeException('API key monthly request limit exceeded.');
+        }
+
+        if ($requestType !== 'chat') {
+            if ($limit->daily_image_limit && ($daily?->image_request_count ?? 0) >= $limit->daily_image_limit) {
+                throw new RuntimeException('Daily image limit exceeded.');
+            }
+            if ($limit->monthly_image_limit && ($monthly?->image_request_count ?? 0) >= $limit->monthly_image_limit) {
+                throw new RuntimeException('Monthly image limit exceeded.');
+            }
+            if ($apiKey->image_generation_limit && ($keyMonthly?->image_request_count ?? 0) >= $apiKey->image_generation_limit) {
+                throw new RuntimeException('API key image limit exceeded.');
+            }
+        }
+    }
+
+    private function estimateCost(AiGatewayModelPolicy $policy, ?array $usage): float
+    {
+        if ($policy->type === 'image') {
+            return round((float) $policy->image_price * (float) $policy->billing_multiplier, 4);
+        }
+
+        if ($usage && (($usage['prompt_tokens'] ?? 0) || ($usage['completion_tokens'] ?? 0))) {
+            $unit = max(1, (int) ($policy->token_price_unit ?: 1000000));
+            $cachedTokens = $this->cachedTokens($usage);
+            $promptTokens = max(0, (int) ($usage['prompt_tokens'] ?? 0) - $cachedTokens);
+            $completionTokens = (int) ($usage['completion_tokens'] ?? 0);
+
+            $input = ($promptTokens / $unit) * (float) $policy->input_token_price;
+            $cachedInput = ($cachedTokens / $unit) * (float) $policy->cached_input_token_price;
+            $output = ($completionTokens / $unit) * (float) $policy->output_token_price;
+            $tokenCost = ($input + $output) * (float) $policy->billing_multiplier;
+            if ($cachedInput > 0) {
+                $tokenCost = ($input + $cachedInput + $output) * (float) $policy->billing_multiplier;
+            }
+            if ($tokenCost > 0) {
+                return round($tokenCost, 4);
+            }
+        }
+
+        return round((float) $policy->request_price * (float) $policy->billing_multiplier, 4);
+    }
+
+    private function reserveCost(AiGatewayModelPolicy $policy): float
+    {
+        if ($policy->type === 'image') {
+            return round((float) $policy->image_price * (float) $policy->billing_multiplier, 4);
+        }
+
+        return round(((float) $policy->request_price ?: 0) * (float) $policy->billing_multiplier, 4);
+    }
+
+    private function cachedTokens(array $usage): int
+    {
+        $details = $usage['prompt_tokens_details'] ?? [];
+        if (is_array($details)) {
+            foreach (['cached_tokens', 'cache_read_tokens'] as $key) {
+                if (isset($details[$key])) {
+                    return max(0, (int) $details[$key]);
+                }
+            }
+        }
+
+        foreach (['cached_tokens', 'cache_read_tokens'] as $key) {
+            if (isset($usage[$key])) {
+                return max(0, (int) $usage[$key]);
+            }
+        }
+
+        return 0;
+    }
+
+    private function incrementCounters(int $userId, int $apiKeyId, string $requestType, float $billed): void
+    {
+        foreach ([null, $apiKeyId] as $keyId) {
+            $daily = AiGatewayDailyCounter::firstOrCreate(
+                ['user_id' => $userId, 'api_key_id' => $keyId, 'date' => now()->toDateString()],
+                []
+            );
+            $monthly = AiGatewayMonthlyCounter::firstOrCreate(
+                ['user_id' => $userId, 'api_key_id' => $keyId, 'month' => now()->format('Y-m')],
+                []
+            );
+
+            foreach ([$daily, $monthly] as $counter) {
+                $counter->request_count += 1;
+                if ($requestType === 'chat') {
+                    $counter->chat_request_count += 1;
+                } else {
+                    $counter->image_request_count += 1;
+                }
+                $counter->estimated_cost = (float) $counter->estimated_cost + $billed;
+                $counter->billed_amount = (float) $counter->billed_amount + $billed;
+                $counter->save();
+            }
+        }
+    }
+}

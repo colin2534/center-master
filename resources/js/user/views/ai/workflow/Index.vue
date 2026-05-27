@@ -43,7 +43,7 @@
         </div>
       </section>
 
-      <section v-else-if="currentStep === 'execution'" class="mx-auto max-w-4xl animate-in fade-in duration-500">
+      <section v-else-if="currentStep === 'execution'" :class="['mx-auto animate-in fade-in duration-500', isStreamWorkflow ? 'max-w-6xl' : 'max-w-4xl']">
         <button @click="resetToMainList" class="mb-8 flex items-center gap-2 text-sm font-bold text-slate-400 transition-all hover:text-blue-600">
           <span>←</span> 返回工作流中心
         </button>
@@ -51,7 +51,7 @@
         <div v-if="currentConfig" class="rounded-[3rem] border border-gray-50 bg-white p-8 md:p-12 shadow-[0_30px_80px_rgba(0,0,0,0.04)] relative overflow-hidden">
 
           <transition name="fade">
-            <div v-if="submitting" class="absolute inset-0 bg-white/95 backdrop-blur-md z-50 flex flex-col items-center justify-center">
+            <div v-if="submitting && !isStreamWorkflow" class="absolute inset-0 bg-white/95 backdrop-blur-md z-50 flex flex-col items-center justify-center">
               <div class="relative w-20 h-20 mb-8">
                 <div class="absolute inset-0 border-4 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
                 <Database class="absolute inset-0 m-auto text-blue-600 animate-pulse" :size="30" />
@@ -70,30 +70,120 @@
             </div>
           </div>
 
-          <div v-if="!outputData && !submitting">
-            <div class="min-h-[200px]">
-              <component
-                v-if="currentConfig.input_component"
-                :is="currentConfig.input_component"
-                v-model="formData"
-                :config="currentConfig"
-              />
+          <div v-if="isStreamWorkflow" class="grid gap-5 lg:grid-cols-[260px_1fr]">
+            <aside class="rounded-[2rem] border border-slate-100 bg-slate-50 p-4">
+              <button class="mb-4 w-full rounded-2xl bg-slate-950 px-4 py-3 text-sm font-black text-white transition hover:bg-slate-800" @click="startNewConversation">
+                新建对话
+              </button>
+              <div class="mb-3 text-xs font-black text-slate-400">历史对话</div>
+              <div class="custom-scrollbar max-h-[620px] space-y-2 overflow-y-auto pr-1">
+                <button
+                  v-for="session in conversationSessions"
+                  :key="session.id"
+                  class="w-full rounded-2xl p-3 text-left transition"
+                  :class="session.id === activeConversationId ? 'bg-white text-cyan-700 shadow-sm' : 'text-slate-600 hover:bg-white/70'"
+                  @click="selectConversation(session.id)"
+                >
+                  <div class="truncate text-sm font-black">{{ session.title }}</div>
+                  <div class="mt-1 text-xs text-slate-400">{{ formatSessionTime(session.updatedAt) }}</div>
+                </button>
+                <div v-if="!conversationSessions.length" class="rounded-2xl bg-white/70 p-4 text-center text-xs text-slate-400">
+                  暂无历史
+                </div>
+              </div>
+            </aside>
+
+            <div class="min-w-0 space-y-8">
+              <div v-if="chatMessages.length === 0">
+                <div class="min-h-[200px]">
+                  <component
+                    v-if="currentConfig.input_component"
+                    :is="currentConfig.input_component"
+                    v-model="formData"
+                    :config="currentConfig"
+                  />
+                </div>
+                <button @click="runStreamingWorkflow()" :disabled="!canSubmit || streamLoading"
+                        :class="['mt-10 w-full rounded-2xl py-5 text-lg font-bold text-white shadow-xl transition-all active:scale-95',
+                  canSubmit && !streamLoading ? 'bg-[#2D5CFE] hover:bg-blue-600 shadow-blue-100' : 'bg-slate-200 cursor-not-allowed']">
+                  {{ streamLoading ? '鲸贝 AI 正在生成...' : (canSubmit ? '开始流式生成' : '请完善表单信息') }}
+                </button>
+              </div>
+
+              <div v-else class="rounded-[2rem] border border-blue-100 bg-gradient-to-br from-blue-50 to-slate-50 p-4 md:p-6">
+                <div ref="chatScroll" class="max-h-[640px] space-y-5 overflow-y-auto pr-1 custom-scrollbar">
+                  <div
+                    v-for="message in chatMessages"
+                    :key="message.id"
+                    class="flex"
+                    :class="message.role === 'user' ? 'justify-end' : 'justify-start'"
+                  >
+                    <div
+                      :class="[
+                        'max-w-[92%] rounded-2xl px-5 py-4 text-[0.98rem] leading-8 shadow-sm md:max-w-[78%]',
+                        message.role === 'user'
+                          ? 'bg-white/90 text-slate-900'
+                          : 'bg-white text-slate-900 border border-slate-100'
+                      ]"
+                    >
+                      <div class="whitespace-pre-wrap">{{ message.content }}<span v-if="message.streaming" class="ml-1 inline-block h-4 w-2 animate-pulse rounded bg-cyan-500 align-middle"></span></div>
+                      <div class="mt-2 flex justify-end gap-3 text-xs text-slate-400">
+                        <button v-if="message.role === 'assistant' && message.content" class="hover:text-cyan-600" @click="copyMessage(message.content)">复制</button>
+                        <button v-if="message.role === 'user'" class="hover:text-cyan-600" @click="editMessage(message.content)">编辑</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="mt-5 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
+                  <textarea
+                    v-model="chatInput"
+                    rows="3"
+                    class="w-full resize-none rounded-xl border-0 bg-slate-50 p-4 text-sm leading-7 outline-none focus:bg-white"
+                    placeholder="继续微调，比如：压缩到100字以内、产品痕迹再弱一点、第一句更抓人..."
+                    @keydown.ctrl.enter.prevent="sendRevision"
+                  ></textarea>
+                  <div class="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                    <button class="rounded-xl px-4 py-2 text-sm font-bold text-slate-500 transition hover:bg-slate-100" @click="startNewConversation">新建对话</button>
+                    <button
+                      class="rounded-xl bg-slate-950 px-6 py-3 text-sm font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300"
+                      :disabled="streamLoading || !chatInput.trim()"
+                      @click="sendRevision"
+                    >
+                      {{ streamLoading ? '生成中...' : '发送微调' }}
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
-            <button @click="runWorkflow" :disabled="!canSubmit"
-                    :class="['mt-10 w-full rounded-2xl py-5 text-lg font-bold text-white shadow-xl transition-all active:scale-95',
-              canSubmit ? 'bg-[#2D5CFE] hover:bg-blue-600 shadow-blue-100' : 'bg-slate-200 cursor-not-allowed']">
-              {{ canSubmit ? '确认生成' : '请完善表单信息' }}
-            </button>
           </div>
 
-          <div v-if="outputData && !submitting" class="animate-in zoom-in duration-500">
-            <component
-              :is="currentConfig.output_component"
-              :data="outputData"
-              :record="{ type: selectedType, input_data: formData }"
-            />
-            <button @click="resetTask" class="mt-12 w-full rounded-2xl bg-slate-900 py-5 font-bold text-white hover:bg-black transition-all">重新生成</button>
-          </div>
+          <template v-else>
+            <div v-if="!outputData && !submitting">
+              <div class="min-h-[200px]">
+                <component
+                  v-if="currentConfig.input_component"
+                  :is="currentConfig.input_component"
+                  v-model="formData"
+                  :config="currentConfig"
+                />
+              </div>
+              <button @click="runWorkflow" :disabled="!canSubmit"
+                      :class="['mt-10 w-full rounded-2xl py-5 text-lg font-bold text-white shadow-xl transition-all active:scale-95',
+                canSubmit ? 'bg-[#2D5CFE] hover:bg-blue-600 shadow-blue-100' : 'bg-slate-200 cursor-not-allowed']">
+                {{ canSubmit ? '确认生成' : '请完善表单信息' }}
+              </button>
+            </div>
+
+            <div v-if="outputData && !submitting" class="animate-in zoom-in duration-500">
+              <component
+                :is="currentConfig.output_component"
+                :data="outputData"
+                :record="{ type: selectedType, input_data: formData }"
+              />
+              <button @click="resetTask" class="mt-12 w-full rounded-2xl bg-slate-900 py-5 font-bold text-white hover:bg-black transition-all">重新生成</button>
+            </div>
+          </template>
 
           <div v-if="error" class="mt-8 flex items-center gap-3 rounded-2xl border border-red-100 bg-red-50 p-5 text-sm font-bold text-red-600">
             <span>⚠️</span> {{ error }}
@@ -136,6 +226,8 @@ import ImageInput from './components/ImageInput.vue';
 import ImageOutput from './components/ImageOutput.vue';
 import XiaohongshuInput from  './components/XiaohongshuInput.vue';
 import XiaohongshuOutput from './components/XiaohongshuOutput.vue';
+import XianyuInput from './components/XianyuInput.vue';
+import XianyuOutput from './components/XianyuOutput.vue';
 import VideoTextToVideoInput from './components/VideoTextToVideoInput.vue';
 import VideoChannelInput from './components/VideoChannelInput.vue';
 import VideoChannelOutput from './components/VideoChannelOutput.vue';
@@ -151,7 +243,7 @@ export default {
   components: {
     Database, ArrowLeft, Sparkles,
     MomentsInput, MomentsOutput, AiPlusInput, AiPlusOutput,
-    CopywritingInput, CopywritingOutput, ImageInput, ImageOutput, XiaohongshuInput, XiaohongshuOutput, VideoTextToVideoInput,
+    CopywritingInput, CopywritingOutput, ImageInput, ImageOutput, XiaohongshuInput, XiaohongshuOutput, XianyuInput, XianyuOutput, VideoTextToVideoInput,
     VideoChannelInput, VideoChannelOutput,DouyinInput,DouyinOutput,CopywritingExtractInput, CopywritingExtractOutput,GenRolePictureInput,GenRolePictureOutput,
   },
   data() {
@@ -168,6 +260,13 @@ export default {
       configLoading: true,
       workflowConfig: [],
       showInterceptModal: false,
+      streamTypes: ['private_domain_moments', 'public_domain_xianyu_rewrite'],
+      streamLoading: false,
+      streamAbortController: null,
+      chatMessages: [],
+      chatInput: '',
+      conversationSessions: [],
+      activeConversationId: '',
     };
   },
   computed: {
@@ -187,8 +286,12 @@ export default {
       if (!this.workflowConfig || this.workflowConfig.length === 0) return null;
       return this.workflowConfig.find(t => t.type === this.selectedType) || null;
     },
+    isStreamWorkflow() {
+      return this.streamTypes.includes(this.selectedType);
+    },
     canSubmit() {
       // 兼容所有表单：只要 formData 里面有值（比如 prompt 或者 content 填了）就可以提交
+      if (this.submitting) return false;
       if (!this.formData) return false;
       const hasPrompt = this.formData.prompt && this.formData.prompt.trim().length > 0;
       const hasContent = this.formData.content && this.formData.content.trim().length > 0;
@@ -205,6 +308,7 @@ export default {
             this.selectedType = newType;
             // 重置所有相关状态
             this.resetTask();
+            this.loadConversations();
             this.stopPolling();
             this.submitting = false;
             this.recordId = null;
@@ -228,6 +332,7 @@ export default {
           if (this.$route.query.type) {
             this.selectedType = this.$route.query.type;
             this.resetTask();
+            this.loadConversations();
           }
         }
       }
@@ -244,6 +349,7 @@ export default {
       // 如果是带 type 的 URL，直接进入执行界面（小绿书等）
       this.selectedType = type;
       this.currentStep = 'execution';
+      this.loadConversations();
     } else if (category) {
       // 如果是带 category 的 URL，进入列表选择界面（视频生成等）
       // 假设你的视频生成默认展示列表
@@ -305,6 +411,243 @@ export default {
 
       return formData;
     },
+    conversationStorageKey() {
+      return `jingbei_stream_conversations_${this.selectedType || 'default'}`;
+    },
+    loadConversations() {
+      if (!this.streamTypes.includes(this.selectedType)) {
+        this.conversationSessions = [];
+        this.activeConversationId = '';
+        return;
+      }
+
+      try {
+        const raw = localStorage.getItem(this.conversationStorageKey());
+        const sessions = raw ? JSON.parse(raw) : [];
+        this.conversationSessions = Array.isArray(sessions) ? sessions : [];
+      } catch (e) {
+        this.conversationSessions = [];
+      }
+    },
+    persistConversations() {
+      if (!this.streamTypes.includes(this.selectedType)) return;
+      const sessions = this.conversationSessions.slice(0, 50);
+      this.conversationSessions = sessions;
+      localStorage.setItem(this.conversationStorageKey(), JSON.stringify(sessions));
+    },
+    ensureActiveConversation(titleSeed = '') {
+      if (this.activeConversationId) return;
+
+      const id = `c_${Date.now()}_${Math.random().toString(16).slice(2)}`;
+      const session = {
+        id,
+        title: this.titleFromText(titleSeed || this.initialPromptText()),
+        formData: { ...(this.formData || {}) },
+        messages: [],
+        updatedAt: new Date().toISOString(),
+      };
+      this.activeConversationId = id;
+      this.conversationSessions.unshift(session);
+      this.persistConversations();
+    },
+    saveActiveConversation() {
+      if (!this.activeConversationId) return;
+      const index = this.conversationSessions.findIndex(item => item.id === this.activeConversationId);
+      if (index < 0) return;
+
+      const session = {
+        ...this.conversationSessions[index],
+        formData: { ...(this.formData || {}) },
+        messages: this.chatMessages.map(item => ({ ...item, streaming: false })),
+        updatedAt: new Date().toISOString(),
+      };
+      if (!session.title || session.title === '新对话') {
+        session.title = this.titleFromText(this.initialPromptText() || this.chatMessages[0]?.content || '');
+      }
+      this.conversationSessions.splice(index, 1);
+      this.conversationSessions.unshift(session);
+      this.persistConversations();
+    },
+    startNewConversation() {
+      if (this.streamAbortController) {
+        this.streamAbortController.abort();
+      }
+      this.activeConversationId = '';
+      this.chatMessages = [];
+      this.chatInput = '';
+      this.formData = {};
+      this.outputData = null;
+      this.error = null;
+      this.streamLoading = false;
+    },
+    selectConversation(id) {
+      const session = this.conversationSessions.find(item => item.id === id);
+      if (!session) return;
+      if (this.streamAbortController) {
+        this.streamAbortController.abort();
+      }
+      this.activeConversationId = session.id;
+      this.formData = { ...(session.formData || {}) };
+      this.chatMessages = (session.messages || []).map(item => ({ ...item, streaming: false }));
+      this.chatInput = '';
+      this.error = null;
+      this.streamLoading = false;
+      this.scrollChatToBottom();
+    },
+    titleFromText(text) {
+      const value = String(text || '新对话').replace(/\s+/g, ' ').trim();
+      return value.length > 18 ? `${value.slice(0, 18)}...` : value || '新对话';
+    },
+    formatSessionTime(time) {
+      if (!time) return '';
+      const date = new Date(time);
+      if (Number.isNaN(date.getTime())) return '';
+      return `${date.getMonth() + 1}/${date.getDate()} ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+    },
+    async runStreamingWorkflow(revisionInstruction = '') {
+      if (this.streamLoading) return;
+      if (!revisionInstruction && !this.canSubmit) return;
+
+      this.error = null;
+      this.streamLoading = true;
+      this.submitting = false;
+
+      const userText = revisionInstruction || this.initialPromptText();
+      this.ensureActiveConversation(userText);
+      if (userText) {
+        this.chatMessages.push({
+          id: `u_${Date.now()}_${Math.random()}`,
+          role: 'user',
+          content: userText,
+        });
+      }
+
+      const assistantMessage = {
+        id: `a_${Date.now()}_${Math.random()}`,
+        role: 'assistant',
+        content: '',
+        streaming: true,
+      };
+      this.chatMessages.push(assistantMessage);
+      this.scrollChatToBottom();
+
+      const formData = this.assembleFormData();
+      formData.append('client_request_id', revisionInstruction ? `${this.buildClientRequestId()}_${Date.now()}` : this.buildClientRequestId());
+      if (revisionInstruction) {
+        formData.append('revision_instruction', revisionInstruction);
+      }
+      formData.append('conversation', JSON.stringify(this.chatMessages.filter(item => item.id !== assistantMessage.id)));
+      this.saveActiveConversation();
+
+      this.streamAbortController = new AbortController();
+      try {
+        const response = await fetch('/user/ai/workflow/stream', {
+          method: 'POST',
+          body: formData,
+          headers: { Accept: 'text/event-stream' },
+          signal: this.streamAbortController.signal,
+        });
+
+        if (!response.ok || !response.body) {
+          let message = 'AI 服务暂时繁忙，请稍后重试';
+          try {
+            const data = await response.json();
+            message = data.msg || data.message || message;
+          } catch (e) {}
+          throw new Error(message);
+        }
+
+        await this.readSseStream(response, assistantMessage);
+      } catch (e) {
+        if (e.name !== 'AbortError') {
+          assistantMessage.content = assistantMessage.content || (e.message || 'AI 服务暂时繁忙，请稍后重试');
+          this.error = e.message || 'AI 服务暂时繁忙，请稍后重试';
+        }
+      } finally {
+        assistantMessage.streaming = false;
+        this.streamLoading = false;
+        this.streamAbortController = null;
+        this.saveActiveConversation();
+        this.scrollChatToBottom();
+      }
+    },
+    async readSseStream(response, assistantMessage) {
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const events = buffer.split('\n\n');
+        buffer = events.pop() || '';
+
+        for (const rawEvent of events) {
+          this.handleSseEvent(rawEvent, assistantMessage);
+        }
+      }
+
+      if (buffer.trim()) {
+        this.handleSseEvent(buffer, assistantMessage);
+      }
+    },
+    handleSseEvent(rawEvent, assistantMessage) {
+      const lines = rawEvent.split(/\r?\n/);
+      const eventName = (lines.find(line => line.startsWith('event:')) || '').replace('event:', '').trim();
+      const dataLine = lines.find(line => line.startsWith('data:'));
+      if (!dataLine) return;
+
+      let payload = {};
+      try {
+        payload = JSON.parse(dataLine.replace(/^data:\s*/, ''));
+      } catch (e) {
+        return;
+      }
+
+      if (eventName === 'delta') {
+        assistantMessage.content += payload.content || '';
+        this.saveActiveConversation();
+        this.scrollChatToBottom();
+      } else if (eventName === 'error') {
+        throw new Error(payload.message || 'AI 服务暂时繁忙，请稍后重试');
+      } else if (eventName === 'done') {
+        this.recordId = payload.record_id || this.recordId;
+      }
+    },
+    sendRevision() {
+      const text = this.chatInput.trim();
+      if (!text || this.streamLoading) return;
+      this.chatInput = '';
+      this.runStreamingWorkflow(text);
+    },
+    initialPromptText() {
+      const data = this.formData || {};
+      return String(data.prompt || data.content || data.text || '开始生成').trim();
+    },
+    scrollChatToBottom() {
+      this.$nextTick(() => {
+        const el = this.$refs.chatScroll;
+        if (el) el.scrollTop = el.scrollHeight;
+      });
+    },
+    async copyMessage(text) {
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch (e) {
+        const textArea = document.createElement('textarea');
+        textArea.value = text;
+        document.body.appendChild(textArea);
+        textArea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textArea);
+      }
+    },
+    editMessage(text) {
+      this.chatInput = text || '';
+    },
     runWorkflow() {
       if (!this.canSubmit) return;
       this.submitting = true;
@@ -312,6 +655,7 @@ export default {
 
       // 1. 拿到打包好的纸箱
       const formData = this.assembleFormData();
+      formData.append('client_request_id', this.buildClientRequestId());
 
       // 2. 🚀 直接把纸箱丢给 Request！坚决不能再套大括号了！
       this.$api.Request({
@@ -336,6 +680,13 @@ export default {
           }
 
           // 3. 启动轮询机制，查询生成进度
+          if (Number(res.data.status) === 2 && res.data.output_data) {
+            this.stopPolling();
+            this.outputData = res.data.output_data;
+            this.submitting = false;
+            return;
+          }
+
           this.startPolling();
 
           // 4. 显示进度提示
@@ -348,8 +699,19 @@ export default {
           alert('提交失败: ' + res.msg);
         }
       }, (err) => {
-        this.stopExecution('网络请求异常');
+        const msg = err?.response?.data?.msg || err?.message || '网络请求异常';
+        this.stopExecution(msg);
       });
+    },
+
+    buildClientRequestId() {
+      const source = `${this.selectedType}:${JSON.stringify(this.formData || {})}`;
+      let hash = 0;
+      for (let i = 0; i < source.length; i++) {
+        hash = ((hash << 5) - hash) + source.charCodeAt(i);
+        hash |= 0;
+      }
+      return `wf_${Math.abs(hash)}_${source.length}`;
     },
 
     startPolling() {
@@ -385,9 +747,16 @@ export default {
       if (this.pollingTimer) clearInterval(this.pollingTimer);
     },
     resetTask() {
+      if (this.streamAbortController) {
+        this.streamAbortController.abort();
+      }
       this.outputData = null;
       this.formData = {};
       this.error = null;
+      this.streamLoading = false;
+      this.chatMessages = [];
+      this.chatInput = '';
+      this.activeConversationId = '';
     },
     resetToMainList() {
       this.$router.push({ path: '/ai/workflow' });
@@ -398,6 +767,9 @@ export default {
     }
   },
   beforeUnmount() {
+    if (this.streamAbortController) {
+      this.streamAbortController.abort();
+    }
     this.stopPolling();
   }
 };
@@ -406,4 +778,8 @@ export default {
 <style scoped>
 .fade-enter-active, .fade-leave-active { transition: opacity 0.5s ease; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
+.custom-scrollbar::-webkit-scrollbar { width: 6px; }
+.custom-scrollbar::-webkit-scrollbar-track { background: transparent; }
+.custom-scrollbar::-webkit-scrollbar-thumb { background: rgba(14, 165, 233, 0.22); border-radius: 999px; }
+.custom-scrollbar:hover::-webkit-scrollbar-thumb { background: rgba(14, 165, 233, 0.42); }
 </style>

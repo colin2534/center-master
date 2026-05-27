@@ -1,13 +1,19 @@
 <?php
 
+use App\Models\User;
 use Illuminate\Routing\Router;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 
 // ------------------------------- 基础路由
 Route::get('/', fn() => redirect('/user'));
 // 本地测试专用接口
-Route::get('testCode/lihz', 'App\Http\Controllers\TestCode\Lihz@index');
-Route::get('testCode/shixuan', 'App\Http\Controllers\TestCode\Shixuan@index');
+if (class_exists(\App\Http\Controllers\TestCode\Lihz::class)) {
+    Route::get('testCode/lihz', 'App\Http\Controllers\TestCode\Lihz@index');
+}
+if (class_exists(\App\Http\Controllers\TestCode\Shixuan::class)) {
+    Route::get('testCode/shixuan', 'App\Http\Controllers\TestCode\Shixuan@index');
+}
 // ------------------------------- 基础路由 end
 
 // ------------------------------- 订单模块
@@ -30,8 +36,29 @@ Route::group([
 Route::get('/user', function () {
     return view('user');
 }); // 用户中心页面
+if (app()->environment('local')) {
+    Route::get('/dev-login', function () {
+        $user = User::firstOrCreate(
+            ['phone' => '13800138000'],
+            ['nick_name' => 'Local Demo User']
+        );
+
+        $wallet = $user->wallet()->firstOrCreate(['id' => $user->id]);
+        $wallet->forceFill([
+            'workflow_points' => max((float) $wallet->workflow_points, 1000),
+            'balance' => max((float) $wallet->balance, 100),
+        ])->save();
+
+        Auth::guard('web')->login($user, true);
+        request()->session()->regenerate();
+
+        return redirect('/user');
+    });
+}
 Route::post('/user/login', '\App\Http\Controllers\User\Account@login'); // 登录接口（无需登录验证）
 Route::post('/user/getCode', '\App\Http\Controllers\User\Account@getCode'); // 获取登录验证码
+Route::post('/v1/chat/completions', '\App\Http\Controllers\Gateway\OpenAiGatewayController@chatCompletions');
+Route::post('/v1/images/edits', '\App\Http\Controllers\Gateway\OpenAiGatewayController@imageEdits');
 // 该组内所有接口都要求登录才能访问
 Route::group([
     'namespace' => '\App\Http\Controllers\User',
@@ -42,6 +69,13 @@ Route::group([
 ], function (Router $router) {
     $router->get('/info', 'Account@info');  // 用户信息
     $router->get('/logout', 'Account@logout'); // 登出
+    $router->get('/api-keys', 'ApiKeyController@index');
+    $router->post('/api-keys', 'ApiKeyController@create');
+    $router->patch('/api-keys/{id}/enable', 'ApiKeyController@enable')->where('id', '[0-9]+');
+    $router->patch('/api-keys/{id}/disable', 'ApiKeyController@disable')->where('id', '[0-9]+');
+    $router->post('/api-keys/{id}/reset', 'ApiKeyController@reset')->where('id', '[0-9]+');
+    $router->delete('/api-keys/{id}', 'ApiKeyController@destroy')->where('id', '[0-9]+');
+    $router->get('/api-usage', 'ApiKeyController@usage');
 
     $router->get('/index', 'Index@index'); // 用户中心首页数据
 
@@ -85,6 +119,7 @@ Route::group([
     // AI工作流模块
     $router->get('/ai/workflow/config', 'WorkflowConfigController@index'); // 1. 获取工作流配置列表 (刚才 404 的那个)
     $router->post('/ai/workflow/run', 'AiWorkflowController@run'); // 2. 创建 AI工作流任务
+    $router->post('/ai/workflow/stream', 'AiWorkflowController@stream'); // 2.1 流式创建 AI工作流任务
     $router->post('/ai/workflow/check', 'AiWorkflowController@check'); // 3. 检查AI工作流任务状态
     $router->get('/ai/workflow/records', 'AiWorkflowController@records'); // 4. 获取运行记录列表 (把这一行也挪进来，保持整齐)
     $router->post('/attachment/upload', 'AttachmentController@upload');  // 5.附件上传
@@ -147,6 +182,16 @@ Route::group([
 ], function (Router $router) {
     $router->get('/info', 'AccountController@info'); // 管理员信息
     $router->post('/logout', 'AccountController@logout'); // 登出
+    $router->get('/ai-gateway/users', 'AiGatewayController@users');
+    $router->get('/ai-gateway/api-keys', 'AiGatewayController@apiKeys');
+    $router->get('/ai-gateway/logs', 'AiGatewayController@logs');
+    $router->get('/ai-gateway/model-policies', 'AiGatewayController@modelPolicies');
+    $router->patch('/ai-gateway/model-policies/{id}', 'AiGatewayController@updateModelPolicy')->where('id', '[0-9]+');
+    $router->patch('/ai-gateway/users/{id}/quota', 'AiGatewayController@updateUserLimit')->where('id', '[0-9]+');
+    $router->patch('/ai-gateway/users/{id}/disable', 'AiGatewayController@disableUser')->where('id', '[0-9]+');
+    $router->patch('/ai-gateway/users/{id}/enable', 'AiGatewayController@enableUser')->where('id', '[0-9]+');
+    $router->patch('/ai-gateway/api-keys/{id}/disable', 'AiGatewayController@disableKey')->where('id', '[0-9]+');
+    $router->patch('/ai-gateway/api-keys/{id}/enable', 'AiGatewayController@enableKey')->where('id', '[0-9]+');
 });
 // ------------------------------- 后台管理面板 end
 

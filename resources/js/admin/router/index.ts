@@ -11,6 +11,7 @@ const router = createRouter({
       meta: { title: '管理后台' },
       children: [
         { path: '', name: 'Index', component: () => import('../views/index.vue') },
+        { path: 'ai-gateway', name: 'AiGatewayAdmin', component: () => import('../views/AiGateway.vue') },
       ]
     }
   ]

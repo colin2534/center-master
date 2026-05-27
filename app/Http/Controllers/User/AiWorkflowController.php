@@ -4,12 +4,116 @@ namespace App\Http\Controllers\User;
 
 use App\Http\Controllers\Controller;
 use App\Models\UserWorkflow;
+use App\Services\Workflow\MomentsContentPrompt;
+use App\Services\Workflow\ProductAssetCleanerPrompt;
+use App\Services\Workflow\XianyuRewritePrompt;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
 class AiWorkflowController extends Controller
 {
+    public function stream(Request $request)
+    {
+        $validated = $request->validate([
+            'type' => 'required|string',
+            'input_data' => 'nullable',
+            'client_request_id' => 'nullable|string|max:120',
+            'revision_instruction' => 'nullable|string|max:1000',
+            'conversation' => 'nullable|string|max:20000',
+        ]);
+
+        $type = $validated['type'];
+        if (!in_array($type, ['private_domain_moments', 'public_domain_xianyu_rewrite'], true)) {
+            return response()->json(['code' => 400, 'msg' => '该工具暂不支持流式对话']);
+        }
+
+        $workflowConfig = config("center.workflow.{$type}");
+        if (!$workflowConfig) {
+            return response()->json(['code' => 400, 'msg' => '未找到对应工具配置']);
+        }
+
+        $user = auth()->user();
+        if (!$user) {
+            return response()->json(['code' => 401, 'msg' => '请登录后操作']);
+        }
+
+        $inputData = $request->input('input_data', []);
+        $normalizedInput = $this->normalizeInput($type, is_array($inputData) ? $inputData : []);
+
+        if ($workflowConfig['require_personal_info'] ?? false) {
+            $personalInfos = \App\Models\UserPersonalInfo::where('user_id', $user->id)->get();
+            $panorama = $personalInfos->where('type', '全景信息')->first();
+            $motif = $personalInfos->where('type', '核心母题')->first();
+
+            if (!$panorama || !$motif) {
+                return response()->json(['code' => 403, 'msg' => '请先配置您的产品资产与核心母题', 'action' => 'need_personal_info']);
+            }
+
+            $mapping = $workflowConfig['input_mapping']['fields'] ?? [];
+            $normalizedInput[$mapping['panorama'] ?? 'panorama'] = $panorama->content;
+            $normalizedInput[$mapping['motif'] ?? 'motif'] = $motif->content;
+        }
+
+        $revisionInstruction = trim((string) ($validated['revision_instruction'] ?? ''));
+        $conversation = json_decode((string) ($validated['conversation'] ?? '[]'), true);
+        if (!is_array($conversation)) {
+            $conversation = [];
+        }
+
+        $messages = $this->buildStreamingWorkflowMessages($type, $normalizedInput, $revisionInstruction, $conversation);
+        $model = (string) ($workflowConfig['model'] ?? config('center.workflow.yunwu.chat_model', 'gpt-5.5'));
+        $recordInputData = is_array($inputData) ? $inputData : [];
+        $clientRequestId = (string) ($validated['client_request_id'] ?? '');
+        if ($clientRequestId !== '') {
+            $recordInputData['_client_request_id'] = $clientRequestId;
+        }
+
+        return response()->stream(function () use ($messages, $model, $user, $type, $recordInputData) {
+            @set_time_limit(max(360, (int) config('center.workflow.yunwu.chat_timeout', 300) + 60));
+            $fullText = '';
+            $usage = 0;
+
+            try {
+                $this->streamYunwuChatText($messages, $model, function (string $delta) use (&$fullText) {
+                    $fullText .= $delta;
+                    $this->emitSse('delta', ['content' => $delta]);
+                }, $usage);
+
+                $record = UserWorkflow::create([
+                    'user_id' => $user->id,
+                    'type' => $type,
+                    'input_data' => $recordInputData,
+                    'execute_id' => 'ai_'.str_replace('-', '', (string) \Illuminate\Support\Str::uuid()),
+                    'status' => 2,
+                    'output_data' => [
+                        'Script' => $fullText,
+                        'StructureAnalysis' => '',
+                        'streamed' => true,
+                    ],
+                    'token_usage' => $usage,
+                    'cost' => 0,
+                ]);
+
+                $this->emitSse('done', [
+                    'record_id' => (int) $record->id,
+                    'output_data' => $record->output_data,
+                ]);
+            } catch (\Throwable $e) {
+                Log::error('AI workflow stream failed', [
+                    'message' => $e->getMessage(),
+                    'workflow_type' => $type,
+                ]);
+                $this->emitSse('error', ['message' => 'AI 服务暂时繁忙，请稍后重试']);
+            }
+        }, 200, [
+            'Content-Type' => 'text/event-stream',
+            'Cache-Control' => 'no-cache, no-transform',
+            'Connection' => 'keep-alive',
+            'X-Accel-Buffering' => 'no',
+        ]);
+    }
+
     public function run(Request $request)
     {
         // 1. 验证基础参数 (建议后续将具体业务字段的验证下沉到 Handler)
@@ -18,6 +122,7 @@ class AiWorkflowController extends Controller
             'input_data' => 'nullable',
             'title'      => 'nullable|string|max:20',
             'shengming'  => 'nullable|string|max:10',
+            'client_request_id' => 'nullable|string|max:120',
             'bgm_file'   => 'nullable|file|max:51200',
             'logo_file'  => 'nullable|file|max:5120',
             'user_picture'=> 'nullable|file|max:10240', // 顺手补上形象照的放行
@@ -43,6 +148,11 @@ class AiWorkflowController extends Controller
 
         // 4. 数据初始化与映射处理
         $inputData = $request->input('input_data', []);
+        $clientRequestId = (string) ($validated['client_request_id'] ?? '');
+        $recordInputData = is_array($inputData) ? $inputData : [];
+        if ($clientRequestId !== '') {
+            $recordInputData['_client_request_id'] = $clientRequestId;
+        }
 
         // 🔥 关键改动 1：先执行映射和默认值填充，拿到规范化的数组
         $normalizedInput = $this->normalizeInput($type, $inputData);
@@ -93,6 +203,66 @@ class AiWorkflowController extends Controller
 
         // 7. 调用 Coze API
         // 🔥 关键改动 2：直接传入已经被 Handler 清洗得干干净净的 $normalizedInput
+        $provider = $workflowConfig['provider'] ?? null;
+        if (in_array($provider, ['yunwu_chat', 'yunwu_moments', 'yunwu_xianyu', 'yunwu_image'], true)) {
+            try {
+                @set_time_limit(max(360, (int) config('center.workflow.yunwu.chat_timeout', 300) + 60));
+
+                $existing = $this->findRecentDuplicateWorkflow($user->id, $type, $clientRequestId);
+                if ($existing) {
+                    return response()->json([
+                        'code' => 200,
+                        'msg' => '提交成功',
+                        'data' => [
+                            'record_id' => (int) $existing->id,
+                            'execute_id' => (string) $existing->execute_id,
+                            'status' => (int) $existing->status,
+                            'output_data' => $existing->output_data,
+                            'attachment_ids' => $attachmentIds,
+                        ],
+                    ]);
+                }
+
+                $result = match ($provider) {
+                    'yunwu_moments' => $this->callYunwuMomentsGenerator($normalizedInput, $workflowConfig),
+                    'yunwu_xianyu' => $this->callYunwuXianyuRewrite($normalizedInput, $workflowConfig),
+                    'yunwu_image' => $this->callYunwuImageWorkflow($normalizedInput, $workflowConfig),
+                    default => $this->callYunwuProductAssetCleaner($normalizedInput, $workflowConfig),
+                };
+
+                $record = UserWorkflow::create([
+                    'user_id' => $user->id,
+                    'type' => $type,
+                    'input_data' => $recordInputData,
+                    'execute_id' => $result['execute_id'],
+                    'status' => 2,
+                    'output_data' => $result['output_data'],
+                    'token_usage' => $result['token_usage'] ?? 0,
+                    'cost' => 0,
+                ]);
+
+                return response()->json([
+                    'code' => 200,
+                    'msg' => '提交成功',
+                    'data' => [
+                        'record_id' => (int) $record->id,
+                        'execute_id' => (string) $record->execute_id,
+                        'status' => 2,
+                        'output_data' => $record->output_data,
+                        'attachment_ids' => $attachmentIds,
+                    ],
+                ]);
+            } catch (\Exception $e) {
+                Log::error('AI workflow call failed', [
+                    'message' => $e->getMessage(),
+                    'workflow_type' => $type,
+                    'provider' => $provider,
+                ]);
+
+                return response()->json(['code' => 500, 'msg' => 'AI 服务暂时繁忙，请稍后重试']);
+            }
+        }
+
         $executeId = $this->callCozeWorkflow($workflowConfig['workflow_id'], $normalizedInput, $type);
         if (!$executeId) {
             return response()->json(['code' => 500, 'msg' => 'AI 引擎启动失败']);
@@ -103,7 +273,7 @@ class AiWorkflowController extends Controller
             $record = \App\Models\UserWorkflow::create([
                 'user_id'    => $user->id,
                 'type'       => $type,
-                'input_data' => $inputData, // 数据库里保留用户的原始输入
+                'input_data' => $recordInputData, // 数据库里保留用户的原始输入
                 'execute_id' => $executeId,
                 'status'     => 1,
             ]);
@@ -204,6 +374,448 @@ class AiWorkflowController extends Controller
      * 🚀 私有方法重构：规范化输入数据
      * (移除了对 default_values 的复杂处理，因为已在 run 方法顶层或 Handler 中处理)
      */
+    private function callYunwuProductAssetCleaner(array $normalizedInput, array $workflowConfig): array
+    {
+        $apiKey = (string) config('center.workflow.yunwu.api_key');
+        if ($apiKey === '') {
+            throw new \RuntimeException('AI 服务暂未配置');
+        }
+
+        $baseUrl = (string) config('center.workflow.yunwu.base_url');
+        $model = (string) ($workflowConfig['model'] ?? config('center.workflow.yunwu.chat_model', 'gpt-5.5'));
+        $rawInput = $this->extractProductAssetRawInput($normalizedInput);
+
+        $response = Http::connectTimeout((int) config('center.workflow.yunwu.connect_timeout', 20))
+            ->timeout((int) config('center.workflow.yunwu.chat_timeout', 300))
+            ->withToken($apiKey)
+            ->withHeaders(['Content-Type' => 'application/json'])
+            ->post($baseUrl.'/chat/completions', [
+                'model' => $model,
+                'messages' => ProductAssetCleanerPrompt::messages($rawInput),
+                'temperature' => 0.2,
+                'response_format' => ['type' => 'json_object'],
+            ]);
+
+        if (!$response->successful()) {
+            throw new \RuntimeException('AI 服务暂时不可用，请稍后重试');
+        }
+
+        $data = $response->json();
+        $content = $data['choices'][0]['message']['content'] ?? '';
+        $output = $this->parseYunwuJsonContent((string) $content);
+
+        foreach (['panorama', 'motifs1', 'motifs2', 'motifs3'] as $key) {
+            if (!isset($output[$key]) || trim((string) $output[$key]) === '') {
+                throw new \RuntimeException('AI 生成结果不完整，请重试');
+            }
+        }
+
+        return [
+            'execute_id' => 'ai_'.str_replace('-', '', (string) \Illuminate\Support\Str::uuid()),
+            'output_data' => [
+                'panorama' => (string) $output['panorama'],
+                'motifs1' => (string) $output['motifs1'],
+                'motifs2' => (string) $output['motifs2'],
+                'motifs3' => (string) $output['motifs3'],
+                'missing_fields' => $output['missing_fields'] ?? [],
+                'risk_notes' => $output['risk_notes'] ?? [],
+            ],
+            'token_usage' => (int) ($data['usage']['total_tokens'] ?? 0),
+        ];
+    }
+
+    private function callYunwuMomentsGenerator(array $normalizedInput, array $workflowConfig): array
+    {
+        $model = (string) ($workflowConfig['model'] ?? config('center.workflow.yunwu.chat_model', 'gpt-5.5'));
+        $imageModel = (string) ($workflowConfig['image_model'] ?? config('center.workflow.yunwu.image_model', 'gpt-image-2'));
+
+        $chat = $this->callYunwuChatJson(
+            MomentsContentPrompt::messages($normalizedInput),
+            $model,
+            0.5
+        );
+
+        $output = $this->parseYunwuJsonContent((string) $chat['content']);
+        foreach (['Script', 'StructureAnalysis'] as $key) {
+            if (!isset($output[$key]) || trim((string) $output[$key]) === '') {
+                throw new \RuntimeException('AI 生成结果不完整，请重试');
+            }
+        }
+
+        $imageUrl = '';
+        $imagePrompt = trim((string) ($output['ImagePrompt'] ?? ''));
+        if ($this->isTruthy($normalizedInput['is_need_image'] ?? false) && $imagePrompt !== '') {
+            $imageUrl = (string) ($this->callYunwuImage($imagePrompt, $imageModel) ?? '');
+        }
+
+        return [
+            'execute_id' => 'ai_'.str_replace('-', '', (string) \Illuminate\Support\Str::uuid()),
+            'output_data' => [
+                'Script' => (string) $output['Script'],
+                'StructureAnalysis' => (string) $output['StructureAnalysis'],
+                'ImagePrompt' => $imagePrompt,
+                'ImageUrl' => $imageUrl,
+            ],
+            'token_usage' => (int) ($chat['usage']['total_tokens'] ?? 0),
+        ];
+    }
+
+    private function callYunwuXianyuRewrite(array $normalizedInput, array $workflowConfig): array
+    {
+        $model = (string) ($workflowConfig['model'] ?? config('center.workflow.yunwu.chat_model', 'gpt-5.5'));
+
+        $chat = $this->callYunwuChatJson(
+            XianyuRewritePrompt::messages($normalizedInput),
+            $model,
+            0.25
+        );
+
+        $output = $this->parseYunwuJsonContent((string) $chat['content']);
+        foreach (['Script', 'StructureAnalysis'] as $key) {
+            if (!isset($output[$key]) || trim((string) $output[$key]) === '') {
+                throw new \RuntimeException('AI 生成结果不完整，请重试');
+            }
+        }
+
+        return [
+            'execute_id' => 'ai_'.str_replace('-', '', (string) \Illuminate\Support\Str::uuid()),
+            'output_data' => [
+                'Script' => (string) $output['Script'],
+                'StructureAnalysis' => (string) $output['StructureAnalysis'],
+                'ChangeNotes' => (string) ($output['ChangeNotes'] ?? ''),
+                'ImagePrompt' => (string) ($output['ImagePrompt'] ?? ''),
+                'ImageUrl' => '',
+            ],
+            'token_usage' => (int) ($chat['usage']['total_tokens'] ?? 0),
+        ];
+    }
+
+    private function callYunwuImageWorkflow(array $normalizedInput, array $workflowConfig): array
+    {
+        $imageModel = (string) ($workflowConfig['image_model'] ?? config('center.workflow.yunwu.image_model', 'gpt-image-2'));
+        $prompt = trim((string) ($normalizedInput['prompt'] ?? ''));
+        if ($prompt === '') {
+            throw new \RuntimeException('请输入图片生成需求');
+        }
+
+        $imageUrl = $this->callYunwuImage($prompt, $imageModel);
+        if (!$imageUrl) {
+            throw new \RuntimeException('AI 图片生成结果不完整，请重试');
+        }
+
+        return [
+            'execute_id' => 'ai_'.str_replace('-', '', (string) \Illuminate\Support\Str::uuid()),
+            'output_data' => [
+                'url' => $imageUrl,
+                'output' => $imageUrl,
+            ],
+            'token_usage' => 0,
+        ];
+    }
+
+    private function callYunwuChatJson(array $messages, string $model, float $temperature = 0.3): array
+    {
+        $apiKey = (string) config('center.workflow.yunwu.api_key');
+        if ($apiKey === '') {
+            throw new \RuntimeException('AI 服务暂未配置');
+        }
+
+        $response = Http::connectTimeout((int) config('center.workflow.yunwu.connect_timeout', 20))
+            ->timeout((int) config('center.workflow.yunwu.chat_timeout', 300))
+            ->withToken($apiKey)
+            ->withHeaders(['Content-Type' => 'application/json'])
+            ->post((string) config('center.workflow.yunwu.base_url').'/chat/completions', [
+                'model' => $model,
+                'messages' => $messages,
+                'temperature' => $temperature,
+                'response_format' => ['type' => 'json_object'],
+            ]);
+
+        if (!$response->successful()) {
+            throw new \RuntimeException('AI 服务暂时不可用，请稍后重试');
+        }
+
+        $data = $response->json();
+
+        return [
+            'content' => (string) ($data['choices'][0]['message']['content'] ?? ''),
+            'usage' => $data['usage'] ?? [],
+        ];
+    }
+
+    private function callYunwuImage(string $prompt, string $model): ?string
+    {
+        $apiKey = (string) config('center.workflow.yunwu.api_key');
+        if ($apiKey === '') {
+            throw new \RuntimeException('AI 服务暂未配置');
+        }
+
+        $response = Http::connectTimeout((int) config('center.workflow.yunwu.connect_timeout', 20))
+            ->timeout((int) config('center.workflow.yunwu.image_timeout', 240))
+            ->withToken($apiKey)
+            ->withHeaders(['Content-Type' => 'application/json'])
+            ->post((string) config('center.workflow.yunwu.base_url').'/images/generations', [
+                'model' => $model,
+                'prompt' => $prompt,
+                'size' => '1024x1024',
+                'n' => 1,
+            ]);
+
+        if (!$response->successful()) {
+            Log::warning('AI image request failed', [
+                'status' => $response->status(),
+                'body' => $response->body(),
+            ]);
+
+            return null;
+        }
+
+        $item = $response->json('data.0') ?? [];
+        if (!empty($item['url'])) {
+            return (string) $item['url'];
+        }
+
+        if (!empty($item['b64_json'])) {
+            return 'data:image/png;base64,'.(string) $item['b64_json'];
+        }
+
+        return null;
+    }
+
+    private function isTruthy(mixed $value): bool
+    {
+        if (is_bool($value)) {
+            return $value;
+        }
+
+        if (is_numeric($value)) {
+            return (int) $value === 1;
+        }
+
+        return in_array(strtolower((string) $value), ['1', 'true', 'yes', 'on'], true);
+    }
+
+    private function findRecentDuplicateWorkflow(int $userId, string $type, string $clientRequestId): ?UserWorkflow
+    {
+        if ($clientRequestId === '') {
+            return null;
+        }
+
+        return UserWorkflow::where('user_id', $userId)
+            ->where('type', $type)
+            ->where('created_at', '>=', now()->subMinutes(10))
+            ->latest()
+            ->take(20)
+            ->get()
+            ->first(function (UserWorkflow $workflow) use ($clientRequestId) {
+                $input = $workflow->input_data;
+                return is_array($input) && ($input['_client_request_id'] ?? null) === $clientRequestId;
+            });
+    }
+
+    private function extractProductAssetRawInput(array $normalizedInput): string
+    {
+        $raw = $normalizedInput['user_raw_info'] ?? $normalizedInput['prompt'] ?? $normalizedInput;
+        if (is_array($raw)) {
+            return json_encode($raw, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
+        }
+
+        $decoded = json_decode((string) $raw, true);
+        if (json_last_error() === JSON_ERROR_NONE && is_array($decoded)) {
+            return json_encode($decoded, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT);
+        }
+
+        return (string) $raw;
+    }
+
+    private function parseYunwuJsonContent(string $content): array
+    {
+        $cleaned = trim($content);
+        $cleaned = preg_replace('/^```(?:json)?\s*/i', '', $cleaned);
+        $cleaned = preg_replace('/\s*```$/', '', $cleaned);
+
+        $decoded = json_decode($cleaned, true);
+        if (json_last_error() === JSON_ERROR_NONE && is_array($decoded)) {
+            return $decoded;
+        }
+
+        if (preg_match('/\{.*\}/s', $cleaned, $matches)) {
+            $decoded = json_decode($matches[0], true);
+            if (json_last_error() === JSON_ERROR_NONE && is_array($decoded)) {
+                return $decoded;
+            }
+        }
+
+        throw new \RuntimeException('AI 生成结果格式异常，请重试');
+    }
+
+    private function buildStreamingWorkflowMessages(string $type, array $input, string $revisionInstruction = '', array $conversation = []): array
+    {
+        $basePayload = [
+            '用户输入' => (string) ($input['prompt'] ?? ''),
+            '转化目标' => (string) ($input['conversion_goal'] ?? ''),
+            '产品全景信息' => (string) ($input['panorama'] ?? ''),
+            '核心母题' => (string) ($input['motif'] ?? ''),
+            '真人IP资产' => (string) ($input['real_ip_asset'] ?? '真人IP资产暂未配置，请优先使用产品资产，表达风格保持真人化、克制、可信。'),
+            '27支点' => $this->streamPivotList(),
+        ];
+
+        $isRevision = $revisionInstruction !== '';
+        $lastAssistant = '';
+        for ($i = count($conversation) - 1; $i >= 0; $i--) {
+            if (($conversation[$i]['role'] ?? '') === 'assistant') {
+                $lastAssistant = (string) ($conversation[$i]['content'] ?? '');
+                break;
+            }
+        }
+
+        if ($type === 'public_domain_xianyu_rewrite') {
+            $system = <<<'PROMPT'
+你是“鲸贝闲鱼详情页运营改写助手”。你要把用户粘贴的闲鱼详情描述，结合产品资产和 27 支点，轻改成更容易引发咨询的详情文案。
+
+规则：
+1. 尊重原文事实，不得虚构价格、案例、名额、承诺、数据、资质。
+2. 在原文基础上小幅补充和修改，优先优化开头、信任、价值、咨询动作。
+3. 表达像真实卖家/服务方，不要像公众号、硬广或招商稿。
+4. 选择最适合的 4-8 个支点，不必用全；策略分析必须写 #序号 支点名称。
+5. 首次生成时输出两段：【可发布文案】和【策略分析】。
+6. 用户要求微调时，优先只输出新版【可发布文案】；除非用户要求分析，否则不要展开长分析。
+PROMPT;
+        } else {
+            $system = <<<'PROMPT'
+你是“鲸贝朋友圈内容运营助手”。你要把用户输入的主题/灵感，结合产品资产、真人IP资产和 27 支点，生成像真人发的朋友圈文案。
+
+规则：
+1. 先判断主题事实，不要把咨询、疑问、观察误写成已经发生的结果。
+2. 不强行挂载产品；强相关自然植入，弱相关只轻轻带过，不相关宁可不写产品。
+3. 文案第一句必须是结论或金句，第二句承接真实现象，后面提升认知或轻转化。
+4. 朋友圈正文默认 50-100 字，避免折叠，避免硬广。
+5. 策略分析必须写调用支点，格式如 #05 预期打破、#09 核心痛点。
+6. 首次生成时输出两段：【朋友圈文案】和【策略分析】。
+7. 用户要求微调时，优先只输出新版【朋友圈文案】；除非用户要求分析，否则不要展开长分析。
+PROMPT;
+        }
+
+        $userContent = $isRevision
+            ? [
+                '修改要求' => $revisionInstruction,
+                '上一版内容' => $lastAssistant,
+                '原始输入和资产' => $basePayload,
+            ]
+            : $basePayload;
+
+        return [
+            ['role' => 'system', 'content' => $system],
+            [
+                'role' => 'user',
+                'content' => json_encode($userContent, JSON_UNESCAPED_UNICODE | JSON_PRETTY_PRINT),
+            ],
+        ];
+    }
+
+    private function streamPivotList(): array
+    {
+        return [
+            '#01 平台偏好', '#02 用户心智', '#03 获客路径',
+            '#04 价值承诺', '#05 预期打破', '#06 情绪共鸣',
+            '#07 静态画像', '#08 动态场景', '#09 核心痛点',
+            '#10 身份定位', '#11 价值主张', '#12 人格魅力',
+            '#13 显性价值', '#14 隐性价值', '#15 情绪价值',
+            '#16 权威背书', '#17 案例背书', '#18 自我背书',
+            '#19 赛道卡位', '#20 优势组合', '#21 心智锚点',
+            '#22 产品梯度', '#23 价值锚点', '#24 交付模式',
+            '#25 明确指令', '#26 稀缺紧迫', '#27 风险承诺',
+        ];
+    }
+
+    private function streamYunwuChatText(array $messages, string $model, callable $onDelta, int &$usage = 0): void
+    {
+        $apiKey = (string) config('center.workflow.yunwu.api_key');
+        if ($apiKey === '') {
+            throw new \RuntimeException('AI 服务暂未配置');
+        }
+
+        $client = new \GuzzleHttp\Client([
+            'connect_timeout' => (int) config('center.workflow.yunwu.connect_timeout', 20),
+            'timeout' => (int) config('center.workflow.yunwu.chat_timeout', 300),
+        ]);
+
+        $response = $client->post((string) config('center.workflow.yunwu.base_url').'/chat/completions', [
+            'headers' => [
+                'Authorization' => 'Bearer '.$apiKey,
+                'Content-Type' => 'application/json',
+                'Accept' => 'text/event-stream',
+            ],
+            'json' => [
+                'model' => $model,
+                'messages' => $messages,
+                'temperature' => 0.45,
+                'stream' => true,
+                'stream_options' => ['include_usage' => true],
+            ],
+            'stream' => true,
+        ]);
+
+        if ($response->getStatusCode() < 200 || $response->getStatusCode() >= 300) {
+            throw new \RuntimeException('AI 服务暂时不可用，请稍后重试');
+        }
+
+        $body = $response->getBody();
+        $buffer = '';
+        while (!$body->eof()) {
+            $buffer .= $body->read(1024);
+            while (($pos = strpos($buffer, "\n\n")) !== false) {
+                $event = substr($buffer, 0, $pos);
+                $buffer = substr($buffer, $pos + 2);
+                $this->handleUpstreamStreamEvent($event, $onDelta, $usage);
+            }
+        }
+
+        if (trim($buffer) !== '') {
+            $this->handleUpstreamStreamEvent($buffer, $onDelta, $usage);
+        }
+    }
+
+    private function handleUpstreamStreamEvent(string $event, callable $onDelta, int &$usage): void
+    {
+        $lines = preg_split('/\r?\n/', trim($event));
+        foreach ($lines as $line) {
+            if (!str_starts_with($line, 'data:')) {
+                continue;
+            }
+
+            $payload = trim(substr($line, 5));
+            if ($payload === '' || $payload === '[DONE]') {
+                continue;
+            }
+
+            $json = json_decode($payload, true);
+            if (!is_array($json)) {
+                continue;
+            }
+
+            $delta = (string) data_get($json, 'choices.0.delta.content', '');
+            if ($delta !== '') {
+                $onDelta($delta);
+            }
+
+            $eventUsage = data_get($json, 'usage.total_tokens');
+            if (is_numeric($eventUsage)) {
+                $usage = (int) $eventUsage;
+            }
+        }
+    }
+
+    private function emitSse(string $event, array $payload): void
+    {
+        echo 'event: '.$event."\n";
+        echo 'data: '.json_encode($payload, JSON_UNESCAPED_UNICODE)."\n\n";
+        if (ob_get_level() > 0) {
+            @ob_flush();
+        }
+        flush();
+    }
+
     private function normalizeInput(string $workflowType, array $inputData): array
     {
         $config = config("center.workflow.{$workflowType}");

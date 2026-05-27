@@ -1,261 +1,364 @@
-<script lang="ts">
+<script setup lang="ts">
+import axios from 'axios';
 import {
-  User,
-  Home,
-  ClipboardList,
   Bot,
+  Camera,
   ChevronDown,
-  ShoppingCart,
-  Package,
-  Palette,
-  Video,
-  Image,
+  Clock,
+  Database,
   FileText,
-  User2,
+  Home,
+  Image,
+  KeyRound,
+  LogOut,
+  Menu as MenuIcon,
+  MessageCircle,
+  Mic2,
+  Package,
   PenTool,
-  MessageSquare,
-  ListOrdered,
-  LucideSettings2,
-  // 👇 🚨 下面四个是为新菜单（获客流量联盟）新增的图标
-  Database, // 用于：AI+个人知识库
-  Share2, // 用于：AI+半公域
-  Users, // 用于：AI+私域
-  Smartphone, Camera // 用于：AI+公域
+  Settings,
+  Sparkles,
+  Smartphone,
+  User,
+  Users,
+  Video,
+  Wallet,
+  X,
 } from 'lucide-vue-next';
-import { defineComponent } from 'vue';
+import { computed, ref } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { Account } from '@/user/account';
 
-export default defineComponent({
-  name: 'UserCenterPanel',
-  components: {
-    User,
-    ChevronDown,
+type MenuItem = {
+  title: string;
+  icon?: any;
+  route?: string;
+  badge?: string;
+  children?: MenuItem[];
+};
+
+const router = useRouter();
+const route = useRoute();
+const mobileMenuOpen = ref(false);
+const expandedMenus = ref<string[]>(['IP资产库', '内容生产', '私域', '半公域', '公域', '附加小工具']);
+
+const menuItems: MenuItem[] = [
+  { title: '工作台', icon: Home, route: '/' },
+  { title: '模型中转', icon: KeyRound, route: '/settings/api-gateway' },
+  {
+    title: 'IP资产库',
+    icon: Database,
+    children: [
+      { title: '产品资产', icon: Package, route: '/assets/product' },
+      { title: '真人IP资产', icon: User, route: '/assets/real-ip', badge: '即将上线' },
+    ],
   },
-  setup() {
-    return {
-      userInfo: Account,
-    };
+  {
+    title: '内容生产',
+    icon: Sparkles,
+    children: [
+      {
+        title: '私域',
+        icon: Users,
+        children: [
+          { title: '朋友圈', route: '/ai/workflow?type=private_domain_moments' },
+          { title: '社群内容', route: '/content/community', badge: '即将上线' },
+          { title: '私聊话术', route: '/content/private-chat', badge: '即将上线' },
+        ],
+      },
+      {
+        title: '半公域',
+        icon: MessageCircle,
+        children: [
+          { title: '公众号', route: '/ai/workflow?type=half_public_wechat' },
+          { title: '视频号', route: '/ai/workflow?type=half_public_video_channel_script' },
+          { title: '小绿书', route: '/ai/workflow?type=half_public_xiaohongshu' },
+        ],
+      },
+      {
+        title: '公域',
+        icon: Smartphone,
+        children: [
+          { title: '小红书', route: '/ai/workflow?type=xiaohongshu_bomb' },
+          { title: '闲鱼', route: '/ai/workflow?type=public_domain_xianyu_rewrite' },
+          { title: '抖音', route: '/ai/workflow?type=public_domain_douyin_script' },
+        ],
+      },
+    ],
   },
-  data() {
-    return {
-      // 菜单展开状态
-      expandedMenus: [
-        '测评',
-        'AI+获客流量联盟', // 👈 仅改名
-        'AI+半公域', // 👈 新增默认展开
-      ] as string[],
-      // 菜单数据
-      menuItems: [
-        { title: '首页', icon: Home, route: '/', isHome: true },
-        {
-          title: '测评',
-          icon: ClipboardList,
-          children: [
-            {
-              title: '采购',
-              icon: ShoppingCart,
-              children: [
-                { title: '商店', route: '/shop' },
-                { title: '订单', route: '/order/list' },
-                { title: '收货地址', route: '/address/list' },
-              ],
-            },
-            {
-              title: '测评卡',
-              icon: LucideSettings2,
-              children: [
-                { title: '管理', route: '/testcard/query' },
-                { title: '分组', route: '/testcard/group' },
-                { title: '登录页定制', route: '/testcard/setting' },
-              ],
-            },
-            { title: 'AI 心镜', icon: Package, route: '/archive/list' },
-          ],
-        },
-        {
-          title: 'AI+获客流量联盟', // 👈 仅改名
-          icon: Bot,
-          children: [
-            // ================= 👇 在原有基础之上，最前面添加这四个新版块 👇 =================
-            {
-              title: 'AI+个人知识库',
-              icon: Database,
-              route: '/ai/personal-info',
-            },
-            {
-              title: 'AI+私域',
-              icon: Users,
-              children: [
-                { title: '朋友圈', route: '/ai/workflow?type=private_domain_moments' },
-                // 未来如果要加“社群话术生成”、“私信挽回”，直接在这里加一行就行！
-                {
-                  title: '形象照一键生成',
-                  icon: Camera,
-                  // 🚀 必须用 route，并且指向 /ai/workflow?type=你的配置键名
-                  route: '/ai/workflow?type=GenRolePicture'
-                },
-              ],
-            },
-            {
-              title: 'AI+半公域',
-              icon: Share2,
-              children: [
-                { title: '小绿书', route: '/ai/workflow?type=half_public_xiaohongshu' },
-                { title: '公众号', route: '/ai/workflow?type=half_public_wechat' },
-                { title: '视频号', route: '/ai/workflow?type=half_public_video_channel_script' },
-              ],
-            },
-            {
-              title: 'AI+公域',
-              icon: Smartphone,
-              children: [
-                { title: '小红书', route: '/ai/workflow?type=xiaohongshu_bomb' },
-                { title: '抖音', route: '/ai/workflow?type=public_domain_douyin_script' },
-              ],
-            },
-
-            // ================= 👆 新增结束 👆 =================
-
-            // ================= 👇 原有内容一字不改，全部保留 👇 =================
-            { title: '视频生成', icon: Video, route: '/ai/video' },
-            { title: '图片生成', icon: Image, route: '/ai/image' },
-            // 注释掉移植到AI+获课下面
-            // { title: '公众号文章生成', icon: FileText, route: '/ai/article' },
-
-            { title: '数字人分身', icon: User2, route: '/ai/digital-human' },
-            { title: '文案爬取及对标创作', icon: PenTool,route: '/ai/workflow?type=copywriting_extract', },
-            { title: 'AI 微信客服', icon: MessageSquare, route: '/ai/wechat' },
-            { title: '算力消耗明细', icon: FileText, route: '/ai/records' },
-
-
-          ],
-
-        },
-
-      ] as any[],
-    };
+  {
+    title: '附加小工具',
+    icon: Bot,
+    children: [
+      { title: '视频生成', icon: Video, route: '/ai/video' },
+      { title: '图片生成', icon: Image, route: '/ai/image' },
+      { title: '形象照生成', icon: Camera, route: '/ai/workflow?type=GenRolePicture' },
+      { title: '数字人', icon: Mic2, route: '/tools/digital-human' },
+      { title: '文案爬取和对标创作', icon: PenTool, route: '/ai/workflow?type=copywriting_extract' },
+      { title: 'AI客服', icon: MessageCircle, route: '/tools/wechat-service' },
+    ],
   },
-  methods: {
-    // 切换菜单展开/收起
-    toggleMenu(title: string) {
-      const index = this.expandedMenus.indexOf(title);
-      if (index > -1) {
-        this.expandedMenus.splice(index, 1);
-      } else {
-        this.expandedMenus.push(title);
-      }
-    },
-    // 判断菜单是否展开
-    isExpanded(title: string): boolean {
-      return this.expandedMenus.includes(title);
-    },
-    logOut() {
-      this.$api.Request({
-        url: this.$path.userCenter.account.logout,
-        method: 'GET'
-      }, () => {
-        location.href = '/';
-      });
-    },
-  },
-});
+  { title: '运行记录', icon: Clock, route: '/ai/records' },
+  { title: '设置', icon: Settings, route: '/settings' },
+];
+
+const bottomItems = [
+  { title: '工作台', icon: Home, route: '/' },
+  { title: 'IP资产', icon: Database, route: '/assets/product' },
+  { title: '生成', icon: Sparkles, route: '/ai/workflow' },
+  { title: '记录', icon: FileText, route: '/ai/records' },
+  { title: '设置', icon: Settings, route: '/settings' },
+];
+
+const balance = computed(() => Number(Account.info.wallet?.workflow_points || 0));
+
+const isExpanded = (title: string) => expandedMenus.value.includes(title);
+
+const toggleMenu = (title: string) => {
+  if (isExpanded(title)) {
+    expandedMenus.value = expandedMenus.value.filter((item) => item !== title);
+  } else {
+    expandedMenus.value.push(title);
+  }
+};
+
+const isActiveRoute = (itemRoute?: string) => {
+  if (!itemRoute) return false;
+  const [path, query = ''] = itemRoute.split('?');
+  if (path !== route.path) return false;
+  if (!query) return true;
+  return route.fullPath.includes(query);
+};
+
+const goTo = (itemRoute?: string) => {
+  if (!itemRoute) return;
+  mobileMenuOpen.value = false;
+  router.push(itemRoute);
+};
+
+const logOut = async () => {
+  try {
+    await axios.get('/user/logout');
+  } finally {
+    location.href = '/';
+  }
+};
 </script>
 
 <template>
-  <div class="flex h-screen bg-mist-50">
-    <aside class="sticky top-4 m-4 mr-0 flex h-[calc(100vh-2rem)] w-64 flex-col rounded-2xl bg-[#E3F2FD] shadow-sm">
-      <div class="p-6 text-center">
-        <div class="mx-auto mb-3 flex h-20 w-20 items-center justify-center rounded-full bg-gray-200">
-          <User :size="40" class="text-gray-400" />
+  <div class="min-h-screen bg-slate-50 text-slate-900">
+    <header class="sticky top-0 z-40 border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur lg:hidden">
+      <div class="flex items-center justify-between gap-3">
+        <button class="flex h-10 w-10 items-center justify-center rounded-2xl bg-slate-100 text-slate-700" @click="mobileMenuOpen = true">
+          <MenuIcon :size="22" />
+        </button>
+        <div class="min-w-0 text-center">
+          <div class="truncate text-sm font-black">鲸贝新媒体运营工作台</div>
+          <div class="text-xs text-slate-500">算力 {{ balance.toLocaleString() }}</div>
         </div>
-        <h2 class="text-lg font-semibold text-gray-800">
-          {{ userInfo.info.nick_name }}
-        </h2>
-        <button class="cursor-pointer rounded bg-amber-400 px-3 py-1 text-[12px] text-white transition-colors hover:bg-amber-800" @click="logOut">退出登录</button>
-        <div class="mt-3 rounded-lg bg-blue-600 p-3 text-white">
-          <p class="text-sm">
-            {{ userInfo.info.group_name }}
-          </p>
-          <p class="text-sm">算力：{{ userInfo.info.wallet.workflow_points }}</p>
-          <div class="mt-2 flex items-center justify-center text-xs">
-            <button class="cursor-pointer rounded bg-cyan-500 px-3 py-1 transition-colors hover:bg-blue-400" @click="$router.push('/ai/workflow/recharge')">快速充值</button>
+        <button class="flex h-10 w-10 items-center justify-center rounded-2xl bg-cyan-50 text-cyan-600" @click="router.push('/ai/workflow/recharge')">
+          <Wallet :size="21" />
+        </button>
+      </div>
+    </header>
+
+    <aside class="fixed inset-y-0 left-0 z-40 hidden w-72 border-r border-slate-200 bg-white lg:flex lg:flex-col">
+      <div class="border-b border-slate-100 p-5">
+        <div class="flex items-center gap-3">
+          <div class="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-950 text-white">
+            <Sparkles :size="24" />
+          </div>
+          <div class="min-w-0">
+            <div class="truncate text-base font-black">鲸贝新媒体运营工作台</div>
+            <div class="text-xs font-bold text-slate-400">渠道内容 · IP资产 · 获客转化</div>
           </div>
         </div>
       </div>
 
-      <nav class="flex-1 overflow-y-auto px-3 pb-4">
+      <div class="border-b border-slate-100 p-5">
+        <div class="flex items-center gap-3">
+          <div class="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-500">
+            <User :size="24" />
+          </div>
+          <div class="min-w-0">
+            <div class="truncate text-sm font-black">{{ Account.info.nick_name || '未命名用户' }}</div>
+            <div class="truncate text-xs text-slate-500">{{ Account.info.group_name || '默认用户组' }}</div>
+          </div>
+        </div>
+        <div class="mt-4 rounded-2xl bg-slate-950 p-4 text-white">
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <div class="text-xs font-bold text-slate-400">当前算力</div>
+              <div class="mt-1 text-2xl font-black">{{ balance.toLocaleString() }}</div>
+            </div>
+            <button class="rounded-xl bg-cyan-500 px-3 py-2 text-xs font-bold transition hover:bg-cyan-400" @click="router.push('/ai/workflow/recharge')">
+              充值
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <nav class="flex-1 overflow-y-auto px-3 py-4">
         <ul class="space-y-1">
           <li v-for="item in menuItems" :key="item.title">
-            <router-link v-if="item.isHome || !item.children" :to="item.route" class="flex items-center gap-3 rounded-lg px-4 py-3 text-gray-700 transition-colors hover:bg-white/60">
-              <component :is="item.icon" :size="20" class="text-gray-600" />
-              <span class="text-sm font-medium">{{ item.title }}</span>
-            </router-link>
+            <button
+              v-if="!item.children"
+              class="flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left text-sm font-bold transition"
+              :class="isActiveRoute(item.route) ? 'bg-cyan-50 text-cyan-700' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950'"
+              @click="goTo(item.route)"
+            >
+              <component :is="item.icon" :size="19" />
+              <span>{{ item.title }}</span>
+            </button>
 
             <div v-else>
-              <button @click="toggleMenu(item.title)" class="flex w-full items-center justify-between rounded-lg px-4 py-3 text-gray-700 transition-colors hover:bg-white/60">
-                <div class="flex items-center gap-3">
-                  <component :is="item.icon" :size="20" class="text-gray-600" />
-                  <span class="text-sm font-medium">{{ item.title }}</span>
-                </div>
-                <ChevronDown :size="16" class="text-gray-500 transition-transform duration-200" :class="{ 'rotate-180': isExpanded(item.title) }" />
+              <button
+                class="flex w-full items-center justify-between rounded-2xl px-4 py-3 text-left text-sm font-bold text-slate-600 transition hover:bg-slate-50 hover:text-slate-950"
+                @click="toggleMenu(item.title)"
+              >
+                <span class="flex items-center gap-3">
+                  <component :is="item.icon" :size="19" />
+                  <span>{{ item.title }}</span>
+                </span>
+                <ChevronDown :size="16" class="transition" :class="{ 'rotate-180': isExpanded(item.title) }" />
               </button>
 
-              <ul v-show="isExpanded(item.title)" class="mt-1 ml-4 space-y-1">
+              <ul v-show="isExpanded(item.title)" class="mt-1 space-y-1 pl-3">
                 <li v-for="child in item.children" :key="child.title">
-                  <div v-if="child.children">
-                    <button @click.stop="toggleMenu(child.title)" class="flex w-full items-center justify-between rounded-lg px-4 py-2 text-sm text-gray-600 transition-colors hover:bg-white/60 hover:text-blue-600">
-                      <div class="flex items-center gap-3">
-                        <component :is="child.icon" :size="18" class="text-cyan-500" />
-                        <span class="font-medium">{{ child.title }}</span>
-                      </div>
-                      <ChevronDown :size="14" class="transition-transform duration-200" :class="{ 'rotate-180': isExpanded(child.title) }" />
-                    </button>
+                  <button
+                    v-if="!child.children"
+                    class="flex w-full items-center justify-between gap-3 rounded-xl px-4 py-2.5 text-left text-sm transition"
+                    :class="isActiveRoute(child.route) ? 'bg-cyan-50 font-bold text-cyan-700' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'"
+                    @click="goTo(child.route)"
+                  >
+                    <span class="flex min-w-0 items-center gap-2">
+                      <component v-if="child.icon" :is="child.icon" :size="16" />
+                      <span class="truncate">{{ child.title }}</span>
+                    </span>
+                    <span v-if="child.badge" class="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-700">{{ child.badge }}</span>
+                  </button>
 
-                    <ul v-show="isExpanded(child.title)" class="mt-1 ml-9 space-y-1 border-l border-blue-100">
+                  <div v-else>
+                    <button
+                      class="flex w-full items-center justify-between rounded-xl px-4 py-2.5 text-left text-sm font-bold text-slate-500 transition hover:bg-slate-50 hover:text-slate-900"
+                      @click="toggleMenu(child.title)"
+                    >
+                      <span class="flex items-center gap-2">
+                        <component :is="child.icon" :size="16" />
+                        <span>{{ child.title }}</span>
+                      </span>
+                      <ChevronDown :size="14" class="transition" :class="{ 'rotate-180': isExpanded(child.title) }" />
+                    </button>
+                    <ul v-show="isExpanded(child.title)" class="mt-1 space-y-1 border-l border-slate-100 pl-4">
                       <li v-for="three in child.children" :key="three.title">
-                        <router-link :to="three.route" class="block rounded-md px-4 py-1.5 text-xs text-gray-500 transition-colors hover:bg-blue-50/50 hover:text-blue-600">
-                          {{ three.title }}
-                        </router-link>
+                        <button
+                          class="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs transition"
+                          :class="isActiveRoute(three.route) ? 'bg-cyan-50 font-bold text-cyan-700' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'"
+                          @click="goTo(three.route)"
+                        >
+                          <span class="truncate">{{ three.title }}</span>
+                          <span v-if="three.badge" class="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-700">{{ three.badge }}</span>
+                        </button>
                       </li>
                     </ul>
                   </div>
-
-                  <router-link v-else :to="child.route" class="block rounded-lg px-4 py-2 text-sm text-gray-600 transition-colors hover:bg-white/60 hover:text-blue-600">
-                    <div class="flex items-center gap-3">
-                      <component :is="child.icon" :size="20" class="text-cyan-500" />
-                      <span class="text-sm font-medium text-fuchsia-950">{{ child.title }}</span>
-                    </div>
-                  </router-link>
                 </li>
               </ul>
             </div>
           </li>
         </ul>
       </nav>
+
+      <div class="border-t border-slate-100 p-4">
+        <button class="flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-bold text-slate-500 transition hover:bg-slate-50 hover:text-slate-950" @click="logOut">
+          <LogOut :size="18" /> 退出登录
+        </button>
+      </div>
     </aside>
 
-    <main class="m-4 ml-0 flex-1 overflow-y-auto rounded-l-2xl pl-5">
+    <div v-if="mobileMenuOpen" class="fixed inset-0 z-50 lg:hidden">
+      <div class="absolute inset-0 bg-slate-950/50" @click="mobileMenuOpen = false"></div>
+      <aside class="absolute inset-y-0 left-0 flex w-[86vw] max-w-sm flex-col bg-white shadow-2xl">
+        <div class="flex items-center justify-between border-b border-slate-100 p-4">
+          <div>
+            <div class="font-black">菜单</div>
+            <div class="text-xs text-slate-500">选择运营任务</div>
+          </div>
+          <button class="flex h-10 w-10 items-center justify-center rounded-2xl bg-slate-100" @click="mobileMenuOpen = false">
+            <X :size="22" />
+          </button>
+        </div>
+
+        <nav class="flex-1 overflow-y-auto px-3 py-4">
+          <ul class="space-y-1">
+            <li v-for="item in menuItems" :key="'mobile-' + item.title">
+              <button
+                v-if="!item.children"
+                class="flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left text-sm font-bold transition"
+                :class="isActiveRoute(item.route) ? 'bg-cyan-50 text-cyan-700' : 'text-slate-600 hover:bg-slate-50'"
+                @click="goTo(item.route)"
+              >
+                <component :is="item.icon" :size="19" />
+                <span>{{ item.title }}</span>
+              </button>
+              <div v-else>
+                <button class="flex w-full items-center justify-between rounded-2xl px-4 py-3 text-left text-sm font-bold text-slate-600 hover:bg-slate-50" @click="toggleMenu(item.title)">
+                  <span class="flex items-center gap-3">
+                    <component :is="item.icon" :size="19" />
+                    <span>{{ item.title }}</span>
+                  </span>
+                  <ChevronDown :size="16" class="transition" :class="{ 'rotate-180': isExpanded(item.title) }" />
+                </button>
+                <ul v-show="isExpanded(item.title)" class="mt-1 space-y-1 pl-3">
+                  <li v-for="child in item.children" :key="'mobile-child-' + child.title">
+                    <button
+                      v-if="!child.children"
+                      class="flex w-full items-center justify-between gap-3 rounded-xl px-4 py-2.5 text-left text-sm text-slate-500 hover:bg-slate-50"
+                      @click="goTo(child.route)"
+                    >
+                      <span>{{ child.title }}</span>
+                      <span v-if="child.badge" class="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-700">{{ child.badge }}</span>
+                    </button>
+                    <div v-else>
+                      <button class="flex w-full items-center justify-between rounded-xl px-4 py-2.5 text-left text-sm font-bold text-slate-500 hover:bg-slate-50" @click="toggleMenu(child.title)">
+                        <span>{{ child.title }}</span>
+                        <ChevronDown :size="14" class="transition" :class="{ 'rotate-180': isExpanded(child.title) }" />
+                      </button>
+                      <ul v-show="isExpanded(child.title)" class="mt-1 space-y-1 border-l border-slate-100 pl-4">
+                        <li v-for="three in child.children" :key="'mobile-three-' + three.title">
+                          <button class="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs text-slate-500 hover:bg-slate-50" @click="goTo(three.route)">
+                            <span>{{ three.title }}</span>
+                            <span v-if="three.badge" class="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-700">{{ three.badge }}</span>
+                          </button>
+                        </li>
+                      </ul>
+                    </div>
+                  </li>
+                </ul>
+              </div>
+            </li>
+          </ul>
+        </nav>
+      </aside>
+    </div>
+
+    <main class="pb-24 lg:ml-72 lg:pb-0">
       <router-view :key="$route.fullPath" />
     </main>
+
+    <nav class="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 px-2 py-2 backdrop-blur lg:hidden">
+      <div class="grid grid-cols-5 gap-1">
+        <button
+          v-for="item in bottomItems"
+          :key="item.title"
+          class="flex flex-col items-center justify-center gap-1 rounded-2xl px-2 py-2 text-[11px] font-bold transition"
+          :class="isActiveRoute(item.route) ? 'bg-cyan-50 text-cyan-700' : 'text-slate-500'"
+          @click="goTo(item.route)"
+        >
+          <component :is="item.icon" :size="19" />
+          <span>{{ item.title }}</span>
+        </button>
+      </div>
+    </nav>
   </div>
 </template>
-
-<style scoped>
-/* 滚动条样式优化 */
-aside nav::-webkit-scrollbar {
-  width: 4px;
-}
-
-aside nav::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-aside nav::-webkit-scrollbar-thumb {
-  background: #bbdefb;
-  border-radius: 2px;
-}
-
-aside nav::-webkit-scrollbar-thumb:hover {
-  background: #90caf9;
-}
-</style>

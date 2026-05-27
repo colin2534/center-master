@@ -49,6 +49,16 @@ return [
     // 1元兑换多少算力积分
     'exchange_rate' => 1000,
     'coze_token' => env('COZE_TOKEN'),
+    'yunwu' => [
+        'api_key' => env('YUNWU_API_KEY'),
+        'base_url' => rtrim(env('YUNWU_API_BASE_URL', 'https://yunwu.ai/v1'), '/'),
+        'default_model' => env('YUNWU_DEFAULT_MODEL', 'gpt-5.5'),
+        'chat_model' => env('YUNWU_CHAT_MODEL', env('YUNWU_DEFAULT_MODEL', 'gpt-5.5')),
+        'image_model' => env('YUNWU_IMAGE_MODEL', 'gpt-image-2'),
+        'connect_timeout' => (int) env('YUNWU_CONNECT_TIMEOUT', 20),
+        'chat_timeout' => (int) env('YUNWU_CHAT_TIMEOUT', 300),
+        'image_timeout' => (int) env('YUNWU_IMAGE_TIMEOUT', 240),
+    ],
     'use_order_merchants' => (int)env('WORKFLOW_ORDER_MERCHANT'),
 
     // 1. 文生视频组
@@ -171,6 +181,8 @@ return [
     'category' => 'image',
     'group_name' => '1、文生图片',
     'workflow_id' => '7616253702165266475',  // 🚨 请替换为真实的图片生成工作流 ID
+    'provider' => 'yunwu_image',
+    'image_model' => env('YUNWU_IMAGE_MODEL', 'gpt-image-2'),
     'input_component' => 'ImageInput',  // 🚨 改用通用组件
     'output_component' => 'ImageOutput',
     // 计费配置（你可以根
@@ -272,6 +284,8 @@ return [
     'icon' => '🧠',
     'category' => 'system', // 设为 system，避免它出现在普通工具列表里
     'group_name' => '系统底层引擎',
+    'provider' => 'yunwu_chat',
+    'model' => env('YUNWU_PRODUCT_ASSET_MODEL', env('YUNWU_DEFAULT_MODEL', 'gpt-5.5')),
     'workflow_id' => '7621511906352005139', // 🚨 替换为您专门做清洗的 Coze 工作流 ID
     'input_component' => 'Hidden', // 隐藏组件，前端走定制页面
     'output_component' => 'Hidden',
@@ -342,6 +356,9 @@ return [
     'output_component' => 'MomentsOutput',
     'require_personal_info' => true,      // 强制知识库拦截！
     'handler_class' => \App\Services\Workflow\Handlers\CopywritingCreateHandler::class,
+    'provider' => 'yunwu_moments',
+    'model' => env('YUNWU_CHAT_MODEL', env('YUNWU_DEFAULT_MODEL', 'gpt-5.5')),
+    'image_model' => env('YUNWU_IMAGE_MODEL', 'gpt-image-2'),
     'workflow_id' => '7627170501554618406', // 👈 记得换成你真实的工作流 ID！
     'category' => 'AI+流量获客',
     'input_mapping' => [
@@ -394,6 +411,36 @@ return [
 
 
 ],
+
+    'public_domain_xianyu_rewrite' => [
+        'name' => '闲鱼详情改写',
+        'desc' => '粘贴采集来的闲鱼详情描述，挂载产品资产与27支点，轻改成更适合咨询转化的文案',
+        'group_name' => '2. AI 公域流量引擎',
+        'icon' => '闲',
+        'token_ratio' => 15,
+        'base_fee' => 300,
+        'input_component' => 'XianyuInput',
+        'output_component' => 'XianyuOutput',
+        'require_personal_info' => true,
+        'handler_class' => \App\Services\Workflow\Handlers\CopywritingCreateHandler::class,
+        'provider' => 'yunwu_xianyu',
+        'model' => env('YUNWU_CHAT_MODEL', env('YUNWU_DEFAULT_MODEL', 'gpt-5.5')),
+        'workflow_id' => 'yunwu_xianyu_rewrite',
+        'category' => 'AI+流量获客',
+        'input_mapping' => [
+            'fields' => [
+                'prompt' => 'prompt',
+                'conversion_goal' => 'conversion_goal',
+                'panorama' => 'panorama',
+                'motif' => 'motif',
+            ],
+            'default_values' => [
+                'conversion_goal' => '提升咨询转化',
+                'panorama' => '',
+                'motif' => '',
+            ],
+        ],
+    ],
 
     // 视频号IP爆款文案生成
     'half_public_video_channel_script' => [

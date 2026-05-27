@@ -1,25 +1,25 @@
 <template>
   <div class="max-w-7xl mx-auto py-10 px-6 space-y-10">
     <header class="text-center space-y-3 mb-12">
-      <h1 class="text-4xl font-black text-slate-900 tracking-tight">AI+ 数字化资产配置</h1>
-      <p class="text-slate-500 font-medium">参考左侧 12 维度指引，在右侧一次性输入您的业务底层逻辑</p>
+      <h1 class="text-4xl font-black text-slate-900 tracking-tight">产品资产库</h1>
+      <p class="text-slate-500 font-medium">参考左侧维度指引，录入产品信息，由 AI 清洗为可复用的运营资产</p>
     </header>
 
     <section v-if="hasSavedData && !isEditing" class="space-y-8 animate-in fade-in duration-500">
       <div class="flex justify-end">
         <button @click="isEditing = true" class="flex items-center gap-2 px-5 py-2.5 bg-slate-900 text-white rounded-xl font-bold hover:bg-black transition-all shadow-lg active:scale-95">
-          <RefreshCw :size="16" /> 重新走 AI 提炼流程
+          <RefreshCw :size="16" /> 重新清洗产品资产
         </button>
       </div>
 
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-8">
         <div class="bg-white rounded-[2.5rem] p-8 md:p-10 border border-slate-100 shadow-[0_20px_60px_rgba(0,0,0,0.02)] relative flex flex-col">
           <div class="absolute -top-5 left-8 bg-blue-600 text-white px-4 py-2 rounded-xl font-black text-sm flex items-center gap-2 shadow-lg shadow-blue-200">
-            <Globe :size="16"/> 您的全景信息
+            <Globe :size="16"/> 产品全景信息
           </div>
           <div class="flex justify-end mb-4 pt-2">
             <button v-if="!isEditingSavedPanorama" @click="startEditSaved('panorama')" class="px-4 py-2 flex items-center gap-2 text-blue-600 font-bold bg-blue-50 border border-blue-100 rounded-xl hover:bg-blue-100 transition-colors">
-              <Edit2 :size="16" /> 编辑全景
+              <Edit2 :size="16" /> 编辑产品全景
             </button>
           </div>
           <div v-if="!isEditingSavedPanorama" class="flex-1">
@@ -38,7 +38,7 @@
 
         <div class="bg-white rounded-[2.5rem] p-8 md:p-10 border border-slate-100 shadow-[0_20px_60px_rgba(0,0,0,0.02)] relative flex flex-col">
           <div class="absolute -top-5 left-8 bg-fuchsia-600 text-white px-4 py-2 rounded-xl font-black text-sm flex items-center gap-2 shadow-lg shadow-fuchsia-200">
-            <Zap :size="16"/> 您的核心母题
+            <Zap :size="16"/> 产品核心母题
           </div>
           <div class="flex justify-end mb-4 pt-2">
             <button v-if="!isEditingSavedMotif" @click="startEditSaved('motif')" class="px-4 py-2 flex items-center gap-2 text-fuchsia-600 font-bold bg-fuchsia-50 border border-fuchsia-100 rounded-xl hover:bg-fuchsia-100 transition-colors">
@@ -69,7 +69,7 @@
       <div class="flex items-center justify-center gap-4 mb-16">
         <div class="flex items-center gap-2" :class="currentStep === 'input' ? 'text-blue-600' : 'text-slate-400'">
           <div class="w-8 h-8 rounded-full flex items-center justify-center font-black text-sm" :class="currentStep === 'input' ? 'bg-blue-100' : 'bg-slate-100'">1</div>
-          <span class="font-bold text-sm">填写颗粒信息</span>
+          <span class="font-bold text-sm">填写产品信息</span>
         </div>
         <div class="w-10 h-1 bg-slate-100 rounded-full"><div class="h-full bg-blue-600 rounded-full transition-all duration-500" :style="{ width: currentStep !== 'input' ? '100%' : '0%' }"></div></div>
         <div class="flex items-center gap-2" :class="currentStep === 'processing' ? 'text-blue-600' : (currentStep === 'review' ? 'text-slate-800' : 'text-slate-400')">
@@ -95,7 +95,7 @@
                 <h4 class="text-xs font-black text-blue-600 uppercase tracking-widest mb-3">个人基础信息</h4>
                 <ul class="text-sm space-y-3 text-slate-600 font-medium">
                   <li><span class="text-slate-400">所属行业：</span>教育培训行业，用科学测评与全程陪跑帮助全学段学生突破学习瓶颈、实现提分冲刺与长效规划</li>
-                  <li><span class="text-slate-400">职业身份：</span>我是“树懒魔方·中高考提分冲刺营”的创始人/主理人，负责提分营的招生、运营以及学生与家长双轨全周期交付</li>
+                  <li><span class="text-slate-400">职业身份：</span>我是“鲸贝·中高考提分冲刺营”的创始人/主理人，负责提分营的招生、运营以及学生与家长双轨全周期交付</li>
                   <li><span class="text-slate-400">核心产品：</span>提供阶梯式提分方案：①基础版·提分靶点诊断包（2,980元）：1次ANPS测评+1v1解读+专属方案，适配需精准定位学习问题的全学段家庭；②进阶版·学生家长双维赋能包（3,980元）：基础版+家庭教养效能测评及1v1解读，适配提分遇阻且亲子沟通矛盾并存的全学段家庭；③卓越版·8周全周期提分训练营（7,980元）：学生端1次测评+4次解读+直播/录播课+社群/工具箱，家长端测评/解读+直播课+社群+AI智能体，适配中高考前8周左右短期密集冲刺提分的家庭；④尊享版·半年学业赋能陪跑计划（15,800元）：卓越版权益+半年1v1专属深度咨询（每月1-2次）+季度测评解读，适配需6个月系统干预的全学段家庭；⑤至尊版·全年学业赋能陪跑计划（29,800元）：卓越版权益+全年1v1专属深度咨询（每月1-2次）+季度测评解读，适配需12个月全周期陪伴的全学段家庭。通过“测-学-练-调-辅”五位一体闭环实现提分</li>
                   <li><span class="text-slate-400">业务特色：</span>品牌拥有泰斗级学术基因，传承自中国天才儿童培养之父肖计划教授，汇聚哈佛、中大等顶尖专家；获国家版权局独家认证及20+项知识产权；行业首创“学生提分+家长赋能”双轨并行模式；全学科覆盖，因材施教；十年深耕已帮助100万+学子突破瓶颈。核心理念：用科学重塑教育，用方法点亮潜能，让每个孩子花最少的精力，拿最高的分数。没有提不了的分数，只有没找对方法的冲刺。</li>
                 </ul>
@@ -126,7 +126,7 @@
         <div class="lg:w-[61.8%] flex flex-col">
           <div class="flex-1 relative group">
             <div class="absolute -top-3 left-8 px-3 bg-white text-blue-600 text-xs font-black z-10 flex items-center gap-1">
-              <Sparkles :size="12" /> 深度录入颗粒信息详情
+              <Sparkles :size="12" /> 深度录入产品信息详情
             </div>
             <textarea
               v-model="rawInput"
@@ -144,7 +144,7 @@
           </div>
 
           <button @click="submitForCleaning" :disabled="!rawInput.trim()" class="mt-8 w-full py-5 bg-blue-600 text-white rounded-[2rem] font-black text-lg shadow-xl shadow-blue-100 hover:bg-blue-700 active:scale-95 transition-all flex items-center justify-center gap-3 disabled:opacity-50">
-            <Sparkles :size="22"/> 提交信息 · 由 AI 清洗并提炼母题
+            <Sparkles :size="22"/> 提交产品信息 · 由 AI 清洗并提炼母题
           </button>
         </div>
       </div>
@@ -155,13 +155,13 @@
           <div class="absolute inset-0 border-4 border-blue-600 border-t-transparent rounded-full animate-spin"></div>
           <Database class="absolute inset-0 m-auto text-blue-600 animate-pulse" :size="32" />
         </div>
-        <h3 class="text-2xl font-black text-slate-800 mb-2">AI 正在清洗与提炼数据</h3>
-        <p class="text-slate-500 font-medium">正在梳理全景信息，并为您裂变 3 个核心母题选项...</p>
+        <h3 class="text-2xl font-black text-slate-800 mb-2">AI 正在清洗与提炼产品资产</h3>
+        <p class="text-slate-500 font-medium">正在梳理产品全景信息，并为您裂变 3 个核心母题选项...</p>
       </div>
 
       <div v-if="currentStep === 'review'" class="space-y-12 animate-in slide-in-from-bottom-8">
         <div>
-          <h3 class="text-lg font-black text-slate-800 mb-4 flex items-center gap-2"><CheckCircle :size="20" class="text-green-500"/> 请核对并微调您的【全景信息】</h3>
+          <h3 class="text-lg font-black text-slate-800 mb-4 flex items-center gap-2"><CheckCircle :size="20" class="text-green-500"/> 请核对并微调您的【产品全景信息】</h3>
           <textarea v-model="aiResult.panorama" rows="12" class="w-full min-h-[300px] bg-slate-50 rounded-3xl p-8 border-2 border-slate-200 focus:bg-white focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 text-slate-700 text-lg leading-9 font-medium outline-none transition-all resize-y"></textarea>
         </div>
         <div>
@@ -188,11 +188,11 @@
 </template>
 
 <script lang="ts">
+import { CheckCircle, ClipboardList, Database, Edit2, Globe, RefreshCw, Save, Sparkles, Zap } from 'lucide-vue-next';
 import { defineComponent } from 'vue';
-import { Globe, Edit2, Zap, Sparkles, Database, UserCheck, Target, HeartPulse, CheckCircle, RefreshCw, Save, ClipboardList } from 'lucide-vue-next';
 
 export default defineComponent({
-  components: { Globe, Edit2, Zap, Sparkles, Database, UserCheck, Target, HeartPulse, CheckCircle, RefreshCw, Save, ClipboardList },
+  components: { Globe, Edit2, Zap, Sparkles, Database, CheckCircle, RefreshCw, Save, ClipboardList },
   data() {
     return {
       currentStep: 'input',
@@ -265,7 +265,7 @@ export default defineComponent({
           this.savedMotif.content = content;
           this.isEditingSavedMotif = false;
         }
-      } catch (e) {
+      } catch {
         alert("保存修改失败，请重试");
       }
     },
@@ -327,7 +327,7 @@ export default defineComponent({
       try {
         let parsed = outputData;
         while (typeof parsed === 'string') {
-          try { parsed = JSON.parse(parsed); } catch (e) { break; }
+          try { parsed = JSON.parse(parsed); } catch { break; }
         }
         if (parsed && parsed.output) {
           parsed = typeof parsed.output === 'string' ? JSON.parse(parsed.output) : parsed.output;
@@ -373,7 +373,7 @@ export default defineComponent({
         this.isEditing = false;
         this.currentStep = 'input';
         this.fetchSavedData();
-      } catch (err) {
+      } catch {
         this.isSaving = false;
         alert('保存入库失败，请重试');
       }
