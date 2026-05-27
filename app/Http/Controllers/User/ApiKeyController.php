@@ -17,13 +17,16 @@ class ApiKeyController extends Controller
     {
         $user = $request->user('web');
         $limit = AiGatewayUserLimit::ensureForUser((int) $user->id);
+        $wallet = $user->wallet()->firstOrCreate(['id' => (int) $user->id]);
+        $limitData = $limit->toArray();
+        $limitData['balance'] = (float) ($wallet->balance ?? 0);
         $keys = PlatformApiKey::where('user_id', $user->id)
             ->latest()
             ->get()
             ->map(fn (PlatformApiKey $key) => $this->formatKey($key));
 
         return $this->Success([
-            'limit' => $limit,
+            'limit' => $limitData,
             'keys' => $keys,
             'models' => $this->availableModels(),
         ]);

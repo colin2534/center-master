@@ -2,7 +2,10 @@
 
 namespace App\Services\Workflow\Listeners;
 
+use App\Models\UserTransaction;
+use App\Services\UserActions;
 use App\Services\Workflow\Events\WorkflowCompletedEvent;
+use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\DB;
 
@@ -67,8 +70,20 @@ class WorkflowCompletedListener
 
                 // 4. 💸 执行精准扣费 (只有产生费用才扣余额)
                 if ($finalCost > 0 && $workflow->user) {
-                    $workflow->user->decrement('balance', $finalCost);
-                    Log::info("【计费成功】订单 {$workflow->id} 消耗 {$tokenCount} Token，实际扣除 {$finalCost} 算力");
+                    (new UserActions())->walletChange(
+                        point_type: 'balance',
+                        user_id: (int) $workflow->user_id,
+                        type: false,
+                        price: $finalCost,
+                        detail: '工作流消耗，执行编号:' . $workflow->id,
+                        order_id: null,
+                        transaction_type: UserTransaction::TransactionType_workflow,
+                        transaction_data: [
+                            'workflow_id' => $workflow->id,
+                        ],
+                        transaction_at: Carbon::now(),
+                    );
+                    Log::info("【计费成功】订单 {$workflow->id} 消耗 {$tokenCount} Token，实际扣除 {$finalCost} 余额");
                 }
 
                 // 5. 封板订单，记录成本

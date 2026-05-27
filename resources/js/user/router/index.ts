@@ -57,7 +57,7 @@ const router = createRouter({
         // AI工作流
         { path: 'ai/records', name: 'AiRecords', component: () => import('../views/ai/workflow/Records.vue'), meta: { title: '运行记录' } },
         { path: 'ai/record/detail', name: 'AiRecordDetail', component: () => import('../views/ai/workflow/RecordDetail.vue'), meta: { title: '明细详情' } },
-        { path: 'ai/workflow/recharge', name: 'AiWorkflowRecharge', component: () => import('../views/ai/workflow/Recharge.vue'), meta: { title: '算力充值' } },
+        { path: 'ai/workflow/recharge', name: 'AiWorkflowRecharge', component: () => import('../views/ai/workflow/Recharge.vue'), meta: { title: '余额充值' } },
         { path: 'ai/workflow', name: 'AiWorkflowGeneric', component: () => import('../views/ai/workflow/Index.vue'), meta: { title: 'AI 工作流' } },
         { path: 'ai/:category', name: 'AiWorkflow', component: () => import('../views/ai/workflow/Index.vue'), meta: { title: 'AI 内容生产' } },
 

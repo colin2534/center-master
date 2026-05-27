@@ -114,7 +114,7 @@ class Order extends Model
     /** @var int 商城订单 */
     const goods_shop = 1;
 
-    /** @var int 购买工作流算力 */
+    /** @var int 余额充值 */
     const goods_workflow = 2;
 
 
@@ -127,7 +127,7 @@ class Order extends Model
             'class' => '\App\Services\Order\Events\shop',
         ],
         self::goods_workflow => [
-            'name' => '购买工作流算力',
+            'name' => '余额充值',
             'class' => '\App\Services\Order\Events\workflow',
         ],
     ];

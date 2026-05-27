@@ -18,10 +18,10 @@ export default defineComponent({
           示例路由链接：
         </p>
         <div class="flex flex-wrap gap-2 mt-2">
-          <router-link to="/admin/user/list" class="text-blue-600 hover:underline text-sm">
+          <router-link to="/user/list" class="text-blue-600 hover:underline text-sm">
             用户列表
           </router-link>
-          <router-link to="/admin/setting/basic" class="text-blue-600 hover:underline text-sm">
+          <router-link to="/setting/basic" class="text-blue-600 hover:underline text-sm">
             基础设置
           </router-link>
         </div>

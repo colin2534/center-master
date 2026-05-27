@@ -109,7 +109,7 @@ class SyncUserWorkflow extends Command
             if ($finalCost > 0 && $workflowRecord->user) {
                 $userAction = new UserActions();
                 $userAction->walletChange(
-                    point_type: 'workflow_points',
+                    point_type: 'balance',
                     user_id: $workflowRecord->user_id,
                     type: false, // false 表示扣减
                     price: $finalCost,

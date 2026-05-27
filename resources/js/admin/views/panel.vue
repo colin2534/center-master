@@ -72,16 +72,16 @@ export default defineComponent({
           title: '用户管理',
           icon: Users,
           children: [
-            { title: '用户列表', icon: FileText, route: '/admin/user/list' },
-            { title: '用户统计', icon: BarChart3, route: '/admin/user/stats' },
+            { title: '用户列表', icon: FileText, route: '/user/list' },
+            { title: '用户统计', icon: BarChart3, route: '/user/stats' },
           ],
         },
         {
           title: '系统设置',
           icon: Settings,
           children: [
-            { title: '基础设置', icon: Settings, route: '/admin/setting/basic' },
-            { title: '权限管理', icon: Users, route: '/admin/setting/permission' },
+            { title: '基础设置', icon: Settings, route: '/setting/basic' },
+            { title: '权限管理', icon: Users, route: '/setting/permission' },
           ],
         },
       ] as MenuItem[],

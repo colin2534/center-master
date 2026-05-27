@@ -6,7 +6,7 @@
             >
                 <Clock class="h-6 w-6" />
             </div>
-            <h2 class="text-2xl font-bold text-slate-800">算力消耗明细</h2>
+            <h2 class="text-2xl font-bold text-slate-800">余额消耗明细</h2>
         </div>
 
         <div
@@ -33,7 +33,7 @@
                         <th
                             class="px-8 py-5 text-right text-sm font-bold text-slate-500"
                         >
-                            消耗算力
+                            消耗余额
                         </th>
                         <th
                             class="px-8 py-5 text-center text-sm font-bold text-slate-500"
@@ -70,7 +70,7 @@
                         <td class="px-8 py-5 text-right whitespace-nowrap">
                             <div v-if="record.status === 2" class="inline-flex items-center justify-end gap-1.5 text-sm font-bold text-[#FFB800]">
                                 <Coins class="h-4 w-4" />
-                                <span>-{{ record.cost }} 算力</span>
+                                <span>-{{ record.cost }} 余额</span>
                             </div>
                             <span v-else class="text-sm font-medium text-slate-300">--</span>
                         </td>

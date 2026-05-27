@@ -41,10 +41,10 @@ class UserWallet extends Model
     protected function casts(): array
     {
         return [
-            'balance' => 'decimal:2',
-            'balance_locked' => 'decimal:2',
+            'balance' => 'decimal:4',
+            'balance_locked' => 'decimal:4',
             'workflow_points' => 'decimal:2',
-            'total_consumption' => 'decimal:2',
+            'total_consumption' => 'decimal:4',
         ];
     }
 

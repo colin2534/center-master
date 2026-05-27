@@ -26,7 +26,7 @@ const router = useRouter();
 const records = ref<WorkflowRecord[]>([]);
 const loading = ref(false);
 
-const balance = computed(() => Number(Account.info.wallet?.workflow_points || 0));
+const balance = computed(() => Number(Account.info.wallet?.balance || 0));
 const completedRecords = computed(() => records.value.filter((record) => record.status === 2));
 const totalRecentCost = computed(() => completedRecords.value.reduce((sum, record) => sum + Number(record.cost || 0), 0));
 const todayCost = computed(() => {
@@ -104,7 +104,7 @@ onMounted(fetchRecords);
                 <Wallet :size="16" /> 当前余额
               </div>
               <div class="mt-2 text-2xl font-black">{{ balance.toLocaleString() }}</div>
-              <div class="text-xs text-slate-400">算力积分</div>
+              <div class="text-xs text-slate-400">账户余额</div>
             </div>
             <div class="rounded-2xl bg-white/10 p-4">
               <div class="flex items-center gap-2 text-sm text-slate-300">
@@ -178,7 +178,7 @@ onMounted(fetchRecords);
         <div class="mb-5 flex items-center justify-between">
           <div>
             <h2 class="text-xl font-black text-slate-900">最近生成</h2>
-            <p class="mt-1 text-sm text-slate-500">查看最近内容和算力消耗。</p>
+            <p class="mt-1 text-sm text-slate-500">查看最近内容和余额消耗。</p>
           </div>
           <button class="text-sm font-bold text-cyan-600" @click="router.push('/ai/records')">全部记录</button>
         </div>

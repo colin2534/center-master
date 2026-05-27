@@ -182,6 +182,8 @@ Route::group([
 ], function (Router $router) {
     $router->get('/info', 'AccountController@info'); // 管理员信息
     $router->post('/logout', 'AccountController@logout'); // 登出
+    $router->get('/users', 'UserController@index');
+    $router->post('/users/{id}/recharge', 'UserController@recharge')->where('id', '[0-9]+');
     $router->get('/ai-gateway/users', 'AiGatewayController@users');
     $router->get('/ai-gateway/api-keys', 'AiGatewayController@apiKeys');
     $router->get('/ai-gateway/logs', 'AiGatewayController@logs');

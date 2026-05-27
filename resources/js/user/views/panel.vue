@@ -110,7 +110,7 @@ const bottomItems = [
   { title: '设置', icon: Settings, route: '/settings' },
 ];
 
-const balance = computed(() => Number(Account.info.wallet?.workflow_points || 0));
+const balance = computed(() => Number(Account.info.wallet?.balance || 0));
 
 const isExpanded = (title: string) => expandedMenus.value.includes(title);
 
@@ -154,7 +154,7 @@ const logOut = async () => {
         </button>
         <div class="min-w-0 text-center">
           <div class="truncate text-sm font-black">鲸贝新媒体运营工作台</div>
-          <div class="text-xs text-slate-500">算力 {{ balance.toLocaleString() }}</div>
+          <div class="text-xs text-slate-500">余额 {{ balance.toLocaleString() }}</div>
         </div>
         <button class="flex h-10 w-10 items-center justify-center rounded-2xl bg-cyan-50 text-cyan-600" @click="router.push('/ai/workflow/recharge')">
           <Wallet :size="21" />
@@ -188,7 +188,7 @@ const logOut = async () => {
         <div class="mt-4 rounded-2xl bg-slate-950 p-4 text-white">
           <div class="flex items-center justify-between gap-3">
             <div>
-              <div class="text-xs font-bold text-slate-400">当前算力</div>
+              <div class="text-xs font-bold text-slate-400">当前余额</div>
               <div class="mt-1 text-2xl font-black">{{ balance.toLocaleString() }}</div>
             </div>
             <button class="rounded-xl bg-cyan-500 px-3 py-2 text-xs font-bold transition hover:bg-cyan-400" @click="router.push('/ai/workflow/recharge')">

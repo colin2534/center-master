@@ -26,7 +26,7 @@ class AiGatewayController extends AdminBaseController
                 'phone' => $user->phone,
                 'nick_name' => $user->nick_name,
                 'status' => $limit->status,
-                'balance' => $limit->balance,
+                'balance' => (float) ($user->wallet?->balance ?? 0),
                 'daily_limit' => $limit->daily_limit,
                 'monthly_limit' => $limit->monthly_limit,
                 'daily_image_limit' => $limit->daily_image_limit,
@@ -95,7 +95,6 @@ class AiGatewayController extends AdminBaseController
     {
         $validated = $request->validate([
             'status' => 'nullable|in:active,disabled',
-            'balance' => 'nullable|numeric|min:0',
             'daily_limit' => 'nullable|integer|min:0',
             'monthly_limit' => 'nullable|integer|min:0',
             'daily_image_limit' => 'nullable|integer|min:0',

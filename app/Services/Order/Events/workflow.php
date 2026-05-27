@@ -17,11 +17,11 @@ class workflow
     {
         $ac = new UserActions;
         $ac->walletChange(
-            point_type: 'workflow_points',
+            point_type: 'balance',
             user_id: $order->user_id,
             type: true,
-            price: bcmul($order->order_price, \config('center.workflow.exchange_rate'), 2),
-            detail: '在线充值',
+            price: $order->order_price,
+            detail: '余额在线充值',
             order_id: $order->id,
             transaction_type: UserTransaction::TransactionType_Order,
             transaction_data: [],

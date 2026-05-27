@@ -163,11 +163,11 @@ class Account extends Controller
                         if ($share_user) {
                             $action = new UserActions;
                             $action->walletChange(
-                                point_type: 'workflow_points',
+                                point_type: 'balance',
                                 user_id: $share_user->id,
                                 type: true,
-                                price: \config('center.workflow.exchange_rate') * 5,
-                                detail: '邀请新用户获赠积分',
+                                price: 5,
+                                detail: '邀请新用户获赠余额',
                                 order_id: null,
                                 transaction_type: UserTransaction::TransactionType_SystemGift,
                                 transaction_data: [

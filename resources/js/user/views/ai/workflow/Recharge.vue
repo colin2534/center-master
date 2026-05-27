@@ -18,9 +18,9 @@
           >
             ⚡
           </div>
-          <h2 class="text-2xl font-black text-slate-900">算力积分充值</h2>
+          <h2 class="text-2xl font-black text-slate-900">余额充值</h2>
           <p class="mt-2 text-sm font-medium text-slate-500">
-            充值后可用于 AI 工作流任务消耗
+            充值后可用于 API 中转和站内 AI 任务消耗
           </p>
         </div>
 
@@ -28,7 +28,7 @@
         <div
           class="mb-8 rounded-2xl bg-gradient-to-r from-blue-50 to-indigo-50 p-6 text-center"
         >
-          <p class="text-sm font-bold text-slate-600">当前充值比例</p>
+          <p class="text-sm font-bold text-slate-600">统一计量单位</p>
           <div class="mt-3 flex items-center justify-center gap-2">
             <span class="text-3xl font-black text-blue-600">1</span>
             <span class="text-lg font-bold text-slate-500">元</span>
@@ -36,7 +36,7 @@
             <span class="text-3xl font-black text-indigo-600">{{
               exchangeRate
             }}</span>
-            <span class="text-lg font-bold text-slate-500">算力积分</span>
+            <span class="text-lg font-bold text-slate-500">余额</span>
           </div>
         </div>
 
@@ -65,16 +65,16 @@
             <p class="mt-2 text-xs text-slate-500">最小充值金额 1 元</p>
           </div>
 
-          <!-- 预计获得积分 -->
+          <!-- 预计获得余额 -->
           <div
             class="rounded-2xl border-2 border-dashed border-blue-200 bg-blue-50/50 p-6 text-center"
           >
-            <p class="text-sm font-bold text-slate-600">预计获得算力积分</p>
+            <p class="text-sm font-bold text-slate-600">预计获得余额</p>
             <div class="mt-2 flex items-center justify-center gap-2">
               <span class="text-4xl font-black text-blue-600">{{
                 calculatedPoints
               }}</span>
-              <span class="text-lg font-bold text-slate-500">积分</span>
+              <span class="text-lg font-bold text-slate-500">余额</span>
             </div>
           </div>
 
@@ -90,7 +90,7 @@
               >
                 ¥{{ amount }}
                 <span class="ml-1 text-xs text-slate-400"
-                  >={{ amount * exchangeRate }}积分</span
+                  >={{ amount }}余额</span
                 >
               </button>
             </div>
@@ -129,7 +129,7 @@ export default {
   name: 'AiWorkflowRecharge',
   data() {
     return {
-      exchangeRate: 1000, // 充值比例，从配置读取
+      exchangeRate: 1,
       inputAmount: '',
       calculatedPoints: 0,
       quickAmounts: [10, 50, 100],
@@ -147,28 +147,14 @@ export default {
     this.loadExchangeRate();
   },
   methods: {
-    // 加载充值比例
     loadExchangeRate() {
-      // 从工作流配置中获取充值比例
-      this.$api.Request(
-        { url: '/user/ai/workflow/config', method: 'GET' },
-        (res) => {
-          if (res.code === 200 && res.data?.workflow?.exchange_rate) {
-            this.exchangeRate = res.data.workflow.exchange_rate;
-            // 重新计算积分
-            if (this.inputAmount) {
-              this.calculatePoints();
-            }
-          }
-        },
-        () => {},
-      );
+      this.exchangeRate = 1;
+      this.calculatePoints();
     },
-    // 计算积分
     calculatePoints() {
       const amount = parseFloat(this.inputAmount);
       if (!isNaN(amount) && amount >= 0) {
-        this.calculatedPoints = Math.floor(amount * this.exchangeRate);
+        this.calculatedPoints = Number(amount.toFixed(2));
       } else {
         this.calculatedPoints = 0;
       }

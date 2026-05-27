@@ -50,7 +50,7 @@
       <p class="mt-2 flex items-start gap-2 text-xs text-slate-400">
         <Info class="h-4 w-4 flex-shrink-0 text-blue-500" />
         <span class="leading-relaxed">
-                    💡 提醒：文案越长，消耗的算力越多，生成时间越久
+                    💡 提醒：文案越长，消耗的余额越多，生成时间越久
                 </span>
       </p>
     </div>

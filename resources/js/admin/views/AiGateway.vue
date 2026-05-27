@@ -25,7 +25,6 @@ const selectedUser = ref<GatewayUser | null>(null)
 const loading = ref(false)
 const filterUserId = ref('')
 const quotaForm = reactive({
-  balance: 0,
   daily_limit: 0,
   monthly_limit: 0,
   daily_image_limit: 0,
@@ -99,7 +98,6 @@ const refresh = async () => {
 
 const selectUser = (user: GatewayUser) => {
   selectedUser.value = user
-  quotaForm.balance = Number(user.balance || 0)
   quotaForm.daily_limit = Number(user.daily_limit || 0)
   quotaForm.monthly_limit = Number(user.monthly_limit || 0)
   quotaForm.daily_image_limit = Number(user.daily_image_limit || 0)
@@ -181,7 +179,7 @@ onMounted(loadUsers)
               <tr>
                 <th class="px-5 py-3">用户</th>
                 <th class="px-5 py-3">状态</th>
-                <th class="px-5 py-3">余额</th>
+                <th class="px-5 py-3">统一余额</th>
                 <th class="px-5 py-3">每日请求</th>
                 <th class="px-5 py-3">每月请求</th>
                 <th class="px-5 py-3">图片限额</th>
@@ -231,10 +229,6 @@ onMounted(loadUsers)
           <div class="mb-4 rounded-lg bg-blue-50 p-3 text-sm font-semibold text-blue-800">{{ currentUserName }}</div>
           <div class="space-y-3">
             <label class="block text-sm">
-              <span class="mb-1 block text-gray-500">余额</span>
-              <input v-model.number="quotaForm.balance" type="number" min="0" class="w-full rounded-lg border border-gray-200 px-3 py-2 outline-none focus:border-blue-400" />
-            </label>
-            <label class="block text-sm">
               <span class="mb-1 block text-gray-500">每日请求</span>
               <input v-model.number="quotaForm.daily_limit" type="number" min="0" class="w-full rounded-lg border border-gray-200 px-3 py-2 outline-none focus:border-blue-400" />
             </label>
@@ -255,7 +249,7 @@ onMounted(loadUsers)
             <button class="w-full rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white" @click="saveQuota">保存</button>
           </div>
         </template>
-        <div v-else class="rounded-lg bg-gray-50 p-5 text-sm text-gray-500">选择一个用户后可调整余额、请求限额和图片限额。</div>
+        <div v-else class="rounded-lg bg-gray-50 p-5 text-sm text-gray-500">选择一个用户后可调整请求限额和图片限额。余额请到用户列表里统一充值。</div>
       </aside>
     </section>
 

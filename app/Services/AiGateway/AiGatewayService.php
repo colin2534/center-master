@@ -8,6 +8,8 @@ use App\Models\AiGatewayMonthlyCounter;
 use App\Models\AiGatewayRequestLog;
 use App\Models\AiGatewayUserLimit;
 use App\Models\PlatformApiKey;
+use App\Models\UserTransaction;
+use App\Models\UserWallet;
 use Illuminate\Http\Client\Response;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -47,8 +49,9 @@ class AiGatewayService
         $this->assertQuota($apiKey, $limit, $requestType);
 
         $reserveCost = $this->reserveCost($policy);
-        if ((float) $limit->balance <= 0 || ((float) $limit->balance < $reserveCost)) {
-            throw new RuntimeException('Insufficient AI gateway balance.');
+        $wallet = UserWallet::firstOrCreate(['id' => (int) $apiKey->user_id]);
+        if ((float) $wallet->balance <= 0 || ((float) $wallet->balance < $reserveCost)) {
+            throw new RuntimeException('Insufficient account balance.');
         }
 
         return [$limit, $policy, $reserveCost];
@@ -106,8 +109,7 @@ class AiGatewayService
 
         return DB::transaction(function () use ($request, $apiKey, $limit, $policy, $requestType, $endpoint, $startedAt, $upstream, $errorMessage, $body, $usage, $success, $billed, $cachedTokens) {
             if ($success && $billed > 0) {
-                $limit->balance = max(0, (float) $limit->balance - $billed);
-                $limit->save();
+                $this->debitUnifiedBalance((int) $apiKey->user_id, $billed, $policy, $requestType, $endpoint);
             }
 
             $this->incrementCounters((int) $apiKey->user_id, (int) $apiKey->id, $requestType, $billed);
@@ -156,6 +158,38 @@ class AiGatewayService
                 'code' => $status,
             ],
         ], $status);
+    }
+
+    private function debitUnifiedBalance(int $userId, float $amount, AiGatewayModelPolicy $policy, string $requestType, string $endpoint): void
+    {
+        $wallet = UserWallet::where('id', $userId)->lockForUpdate()->first();
+        if (! $wallet) {
+            $wallet = new UserWallet();
+            $wallet->id = $userId;
+        }
+
+        $wallet->balance = max(0, round((float) $wallet->balance - $amount, 4));
+        $wallet->total_consumption = round((float) $wallet->total_consumption + $amount, 4);
+        $wallet->save();
+
+        $transaction = new UserTransaction();
+        $transaction->user_id = $userId;
+        $transaction->point_type = 'balance';
+        $transaction->type = false;
+        $transaction->price = round($amount, 4);
+        $transaction->order_id = null;
+        $transaction->detail = "AI中转调用扣费：{$policy->model}";
+        $transaction->transaction_data = [
+            'source' => 'ai_gateway',
+            'request_type' => $requestType,
+            'endpoint' => $endpoint,
+            'model' => $policy->model,
+            'upstream_model' => $policy->upstream_model,
+            'billed_amount' => round($amount, 4),
+        ];
+        $transaction->transaction_type = UserTransaction::TransactionType_AiGateway;
+        $transaction->transaction_at = now();
+        $transaction->save();
     }
 
     private function resolveModelPolicy(string $requestType, ?string $model): AiGatewayModelPolicy

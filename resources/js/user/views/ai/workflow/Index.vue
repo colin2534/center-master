@@ -65,7 +65,7 @@
             <div>
               <h2 class="text-2xl font-black text-slate-900">{{ currentConfig.name }}</h2>
               <p class="mt-1 text-xs font-bold text-blue-600 uppercase">
-                {{ currentConfig.is_fixed_fee ? `固定消耗 ${currentConfig.fee} 算力` : '按实际消耗扣除算力' }}
+                {{ currentConfig.is_fixed_fee ? `固定消耗 ${currentConfig.fee} 余额` : '按实际消耗扣除余额' }}
               </p>
             </div>
           </div>

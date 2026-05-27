@@ -5,14 +5,14 @@ import { useRouter } from 'vue-router';
 import { Account } from '@/user/account';
 
 const router = useRouter();
-const balance = computed(() => Number(Account.info.wallet?.workflow_points || 0));
+const balance = computed(() => Number(Account.info.wallet?.balance || 0));
 </script>
 
 <template>
   <div class="mx-auto max-w-5xl space-y-6 px-4 py-4 sm:px-6 lg:px-8 lg:py-8">
     <header>
       <p class="text-sm font-bold text-cyan-600">系统设置</p>
-      <h1 class="mt-2 text-2xl font-black text-slate-900 sm:text-3xl">账号与算力设置</h1>
+      <h1 class="mt-2 text-2xl font-black text-slate-900 sm:text-3xl">账号与余额设置</h1>
     </header>
 
     <section class="grid gap-4 sm:grid-cols-2">
@@ -32,7 +32,7 @@ const balance = computed(() => Number(Account.info.wallet?.workflow_points || 0)
         <div class="flex items-center justify-between gap-4">
           <div>
             <div class="flex items-center gap-2 text-sm font-bold text-slate-500">
-              <Wallet :size="16" /> 当前算力余额
+              <Wallet :size="16" /> 当前余额
             </div>
             <div class="mt-2 text-3xl font-black text-slate-900">{{ balance.toLocaleString() }}</div>
           </div>

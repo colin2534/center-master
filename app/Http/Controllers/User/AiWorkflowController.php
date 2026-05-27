@@ -140,8 +140,8 @@ class AiWorkflowController extends Controller
         if (!$user) return $this->Error('请登录后操作', 401);
 
         $baseFee = $workflowConfig['base_fee'] ?? 0;
-        if ($user->wallet->workflow_points < $baseFee) {
-            return $this->Error("算力不足，需要 {$baseFee} 点，当前仅有 {$user->wallet->workflow_points} 点", 400);
+        if (($user->wallet?->balance ?? 0) < $baseFee) {
+            return $this->Error("余额不足，需要 {$baseFee}，当前仅有 " . ($user->wallet?->balance ?? 0), 400);
         }
 
         // --- 🚀 核心逻辑重构开始 ---
@@ -946,7 +946,7 @@ PROMPT;
     }
 
     /**
-     * 算力充值 - 创建充值订单
+     * 余额充值 - 创建充值订单
      */
     public function recharge(Request $request)
     {
@@ -961,21 +961,16 @@ PROMPT;
         $user = $request->user('web');
         $amount = $validated['amount'];
 
-        // 获取充值比例
-        $exchangeRate = config('center.workflow.exchange_rate', 1000);
-        $workflowPoints = bcmul($amount, $exchangeRate, 2);
-
         // 创建订单
         try {
             $order = \App\Services\OrderAction::create(
                 user: $user,
                 order_price: $amount,
-                detail: "算力充值 {$amount} 元 (兑换 {$workflowPoints} 算力积分)",
+                detail: "余额充值 {$amount} 元",
                 goods_type: \App\Models\Order::goods_workflow,
                 goods_id: 0,
                 goods_data: [
-                    'exchange_rate' => $exchangeRate,
-                    'workflow_points' => $workflowPoints,
+                    'balance' => $amount,
                 ],
                 expired_at: \Carbon\Carbon::now()->addMinutes(30),
                 mch_id: \config('center.workflow.use_order_merchants')
@@ -988,8 +983,7 @@ PROMPT;
                     'order_id' => $order->id,
                     'out_trade_no' => $order->out_trade_no,
                     'amount' => $amount,
-                    'workflow_points' => $workflowPoints,
-                    'exchange_rate' => $exchangeRate,
+                    'balance' => $amount,
                 ]
             ]);
 

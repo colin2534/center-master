@@ -44,6 +44,7 @@ class UserTransaction extends Model
     {
         return [
             'type' => 'boolean',
+            'price' => 'decimal:4',
             'transaction_data' => 'array',
             'transaction_at' => 'datetime',
         ];
@@ -64,6 +65,9 @@ class UserTransaction extends Model
     /** @var int 系统赠送 */
     const TransactionType_SystemGift = 6;
 
+    /** @var int AI中转扣费 */
+    const TransactionType_AiGateway = 7;
+
     /**
      * 交易类型列表
      */
@@ -73,6 +77,7 @@ class UserTransaction extends Model
         self::TransactionType_cashout => '余额提现',
         self::TransactionType_workflow => '工作流消耗',
         self::TransactionType_SystemGift => '系统赠送',
+        self::TransactionType_AiGateway => 'AI中转扣费',
     ];
 
     /**

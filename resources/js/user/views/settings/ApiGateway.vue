@@ -96,7 +96,7 @@ onMounted(loadData);
 
     <section class="mb-6 grid gap-4 md:grid-cols-4">
       <div class="rounded-2xl border border-slate-200 bg-white p-5">
-        <div class="text-xs font-bold text-slate-400">中转余额</div>
+        <div class="text-xs font-bold text-slate-400">账户余额</div>
         <div class="mt-2 text-2xl font-black text-slate-950">{{ Number(limit.balance || 0).toLocaleString() }}</div>
       </div>
       <div class="rounded-2xl border border-slate-200 bg-white p-5">
