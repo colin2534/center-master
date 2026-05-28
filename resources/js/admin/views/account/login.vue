@@ -1,32 +1,31 @@
 <script lang="ts">
 import { defineComponent } from 'vue';
-import { Phone, Lock, Loader2 } from 'lucide-vue-next';
+import { Lock, Loader2, UserRound } from 'lucide-vue-next';
 import { Label } from 'reka-ui';
 import type { ApiResponse } from '@/plugins/Api';
-import { ApiPath } from '@/plugins/path';
-import {libLoad} from "@/plugins/h5lib";
+import { libLoad } from '@/plugins/h5lib';
 
 interface LoginForm {
-  phone: string;
+  account: string;
   password: string;
 }
 
 interface FormErrors {
-  phone?: string;
+  account?: string;
   password?: string;
 }
 
 export default defineComponent({
   name: 'Login',
   components: {
-    Phone,
     Lock,
     Loader2,
+    UserRound,
   },
   data() {
     return {
       form: {
-        phone: '',
+        account: '',
         password: '',
       } as LoginForm,
       errors: {} as FormErrors,
@@ -38,25 +37,23 @@ export default defineComponent({
     };
   },
   async mounted() {
-    // 载入阿里云验证码js
     libLoad('aliyun_captcha', () => {
       (globalThis as any).initAliyunCaptcha({
-        SceneId: import.meta.env.VITE_ALIYUN_CAPTCHA_LOGIN_SCENEID, // 场景ID。根据步骤二新建验证场景后，您可以在验证码场景列表，获取该场景的场景ID
-        mode: "popup", // 验证码模式，popup表示弹出式，embed表示嵌入式。无需修改
-        element: "#captcha-element", // 页面上预留的渲染验证码的元素，与原代码中预留的页面元素保持一致。
-        button: "#captcha-verify-btn", // 触发验证码弹窗或无痕验证的元素
-        success: (captchaVerifyParam: any) => { // 验证码验证通过回调函数
+        SceneId: import.meta.env.VITE_ALIYUN_CAPTCHA_LOGIN_SCENEID,
+        mode: 'popup',
+        element: '#captcha-element',
+        button: '#captcha-verify-btn',
+        success: (captchaVerifyParam: any) => {
           this.posting(captchaVerifyParam);
         },
-        fail: (result: any) => { // 验证码验证不通过回调函数
+        fail: (result: any) => {
           console.error(result);
         },
-        getInstance: (instance: any) => { // 绑定验证码实例回调函数，该回调会在验证码初始化成功后调用
+        getInstance: (instance: any) => {
           this.captcha.instance = instance;
           this.captcha.init = true;
-          console.debug(instance);
         },
-        slideStyle: { // 滑块验证和一点即过的验证形态触发框体样式，支持自定义宽度和高度，单位为px。
+        slideStyle: {
           width: 360,
           height: 40,
         },
@@ -67,22 +64,16 @@ export default defineComponent({
     this.captcha.instance?.destroyCaptcha();
   },
   methods: {
-    // 验证手机号格式（中国大陆）
-    validatePhone(phone: string): boolean {
-      const phoneRegex = /^1[3-9]\d{9}$/;
-      return phoneRegex.test(phone);
-    },
-
-    // 表单验证
     validateForm(): boolean {
       this.errors = {};
 
-      if (!this.form.phone) {
-        this.errors.phone = '请输入手机号';
+      const account = this.form.account.trim();
+      if (!account) {
+        this.errors.account = '请输入账号';
         return false;
       }
-      if (!this.validatePhone(this.form.phone)) {
-        this.errors.phone = '手机号格式不正确';
+      if (!/^[A-Za-z0-9_.@-]{3,64}$/.test(account)) {
+        this.errors.account = '账号格式不正确';
         return false;
       }
 
@@ -95,16 +86,20 @@ export default defineComponent({
         return false;
       }
 
+      this.form.account = account;
       return true;
     },
-
-    // 登录处理
     handleLogin() {
       if (!this.validateForm()) {
         return;
       }
-      // @ts-ignore
-      this.$refs.captchaVerifyBtn.click();
+
+      if (this.captcha.init) {
+        (this.$refs.captchaVerifyBtn as HTMLButtonElement | undefined)?.click();
+        return;
+      }
+
+      this.posting('');
     },
     posting(captchaVerifyParam: string) {
       this.loading = true;
@@ -112,23 +107,20 @@ export default defineComponent({
         {
           url: this.$path.admin.login,
           data: {
-            phone: this.form.phone,
+            account: this.form.account,
+            phone: this.form.account,
             password: this.form.password,
             captcha_verify: captchaVerifyParam,
           },
         },
         (response: ApiResponse) => {
           if (response.status === 'success') {
-            // 登录成功，跳转到首页或返回上一页
             const backUrl = new URLSearchParams(location.search).get('back');
-            if (backUrl) {
-              location.hash = backUrl;
-            } else {
-              location.hash = '/';
-            }
-          } else {
-            this.errors.password = response.message || '登录失败';
+            location.hash = backUrl || '/';
+            return;
           }
+
+          this.errors.password = response.message || '登录失败';
         },
         (error: any) => {
           this.errors.password = error?.response?.data?.message || '登录失败，请稍后重试';
@@ -137,7 +129,7 @@ export default defineComponent({
           this.loading = false;
         }
       );
-    }
+    },
   },
 });
 </script>
@@ -145,38 +137,35 @@ export default defineComponent({
 <template>
   <div class="min-h-screen flex items-center justify-center bg-gradient-to-br from-slate-50 to-slate-100">
     <div class="w-full max-w-md p-8 bg-white rounded-2xl shadow-xl">
-      <!-- Logo / 标题 -->
       <div class="text-center mb-8">
         <h1 class="text-2xl font-bold text-slate-800">管理后台</h1>
-        <p class="text-slate-500 mt-2">欢迎回来，请登录您的管理员账号</p>
+        <p class="text-slate-500 mt-2">登录后管理用户、余额和系统配置</p>
       </div>
 
-      <!-- 登录表单 -->
       <form @submit.prevent="handleLogin" class="space-y-6">
-        <!-- 手机号输入 -->
         <div>
-          <Label for="phone" class="block text-sm font-medium text-slate-700 mb-2">
-            手机号
+          <Label for="account" class="block text-sm font-medium text-slate-700 mb-2">
+            账号
           </Label>
           <div class="relative">
             <div class="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-              <Phone class="h-5 w-5 text-slate-400" />
+              <UserRound class="h-5 w-5 text-slate-400" />
             </div>
             <input
-              id="phone"
-              v-model="form.phone"
-              type="tel"
-              placeholder="请输入手机号"
+              id="account"
+              v-model="form.account"
+              type="text"
+              autocomplete="username"
+              placeholder="请输入账号"
               class="w-full pl-10 pr-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all duration-200 text-slate-800 placeholder-slate-400"
-              :class="{ 'border-red-500 focus:ring-red-500 focus:border-red-500': errors.phone }"
+              :class="{ 'border-red-500 focus:ring-red-500 focus:border-red-500': errors.account }"
             />
           </div>
-          <p v-if="errors.phone" class="mt-1.5 text-sm text-red-500">
-            {{ errors.phone }}
+          <p v-if="errors.account" class="mt-1.5 text-sm text-red-500">
+            {{ errors.account }}
           </p>
         </div>
 
-        <!-- 密码输入 -->
         <div>
           <Label for="password" class="block text-sm font-medium text-slate-700 mb-2">
             密码
@@ -189,6 +178,7 @@ export default defineComponent({
               id="password"
               v-model="form.password"
               type="password"
+              autocomplete="current-password"
               placeholder="请输入密码"
               class="w-full pl-10 pr-4 py-2.5 border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all duration-200 text-slate-800 placeholder-slate-400"
               :class="{ 'border-red-500 focus:ring-red-500 focus:border-red-500': errors.password }"
@@ -199,7 +189,6 @@ export default defineComponent({
           </p>
         </div>
 
-        <!-- 登录按钮 -->
         <button
           type="submit"
           :disabled="loading"
@@ -209,21 +198,9 @@ export default defineComponent({
           {{ loading ? '登录中...' : '登录' }}
         </button>
       </form>
-
-      <!-- 底部链接 -->
-      <div class="mt-6 text-center">
-        <a href="#" class="text-sm text-blue-600 hover:text-blue-700 hover:underline">
-          忘记密码？
-        </a>
-      </div>
     </div>
 
-    <button ref="captchaVerifyBtn" id="captcha-verify-btn" style="display: none;" ></button>
+    <button ref="captchaVerifyBtn" id="captcha-verify-btn" style="display: none;"></button>
     <div id="captcha-element"></div>
-
   </div>
 </template>
-
-<style scoped>
-/* 可以添加一些额外的样式 */
-</style>

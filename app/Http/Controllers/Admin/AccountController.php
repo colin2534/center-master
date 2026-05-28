@@ -6,56 +6,55 @@ use App\Models\AdminUser;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Hash;
 
 class AccountController extends AdminBaseController
 {
     /**
-     * 管理员登录接口
+     * Admin login.
      */
     public function login(Request $request): JsonResponse
     {
-        // 验证请求参数
+        $request->merge([
+            'account' => trim((string) $request->input('account', $request->input('phone', ''))),
+        ]);
+
         $validated = $request->validate([
-            'phone' => 'required|regex:/^1[3-9]\d{9}$/',
-            'password' => 'required|min:6',
+            'account' => ['required', 'string', 'min:3', 'max:64', 'regex:/^[A-Za-z0-9_.@-]+$/'],
+            'password' => ['required', 'string', 'min:6'],
         ], [
-            'phone.required' => '请输入手机号',
-            'phone.regex' => '手机号格式不正确',
+            'account.required' => '请输入账号',
+            'account.regex' => '账号只能包含字母、数字、下划线、横线、点和 @',
+            'account.min' => '账号长度不能少于 3 位',
+            'account.max' => '账号长度不能超过 64 位',
             'password.required' => '请输入密码',
             'password.min' => '密码长度不能少于 6 位',
         ]);
 
-        $phone = $validated['phone'];
+        $account = $validated['account'];
         $password = $validated['password'];
 
-        // 查找管理员
-        $admin = AdminUser::where('phone', $phone)->first();
+        // The historical column name is phone; admin accounts now store the login account in it.
+        $admin = AdminUser::where('phone', $account)->first();
 
-        if (! $admin) {
-            return $this->Error('手机号或密码错误');
+        if (! $admin || ! Hash::check($password, $admin->password)) {
+            return $this->Error('账号或密码错误');
         }
 
-        // 检查账号状态
         if (! $admin->isEnabled()) {
             return $this->Error('账号已被禁用，请联系管理员');
         }
 
-        // 验证密码
-        if (! password_verify($password, $admin->password)) {
-            return $this->Error('手机号或密码错误');
-        }
-
-        // 更新登录信息
         $admin->last_login_at = now();
         $admin->last_login_ip = $request->ip();
         $admin->save();
 
-        // 登录管理员
         Auth::guard('admin')->login($admin, true);
         $request->session()->regenerate();
 
         return $this->Success([
             'user_id' => $admin->id,
+            'account' => $admin->phone,
             'phone' => $admin->phone,
             'name' => $admin->name,
             'avatar' => $admin->avatar,
@@ -63,7 +62,7 @@ class AccountController extends AdminBaseController
     }
 
     /**
-     * 管理员登出接口
+     * Admin logout.
      */
     public function logout(Request $request): JsonResponse
     {
@@ -74,7 +73,7 @@ class AccountController extends AdminBaseController
     }
 
     /**
-     * 获取当前登录管理员信息
+     * Current admin info.
      */
     public function info(Request $request): JsonResponse
     {
@@ -86,6 +85,7 @@ class AccountController extends AdminBaseController
 
         return $this->Success([
             'user_id' => $admin->id,
+            'account' => $admin->phone,
             'phone' => $admin->phone,
             'name' => $admin->name,
             'avatar' => $admin->avatar,
