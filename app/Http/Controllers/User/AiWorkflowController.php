@@ -3,12 +3,14 @@
 namespace App\Http\Controllers\User;
 
 use App\Http\Controllers\Controller;
+use App\Exceptions\RunException;
 use App\Models\UserTransaction;
 use App\Models\User;
 use App\Models\UserWorkflow;
 use App\Services\UserActions;
 use App\Services\Workflow\MomentsContentPrompt;
 use App\Services\Workflow\ProductAssetCleanerPrompt;
+use App\Services\Workflow\YunwuBilling;
 use App\Services\Workflow\XianyuRewritePrompt;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -43,10 +45,6 @@ class AiWorkflowController extends Controller
             return response()->json(['code' => 401, 'msg' => '请登录后操作']);
         }
 
-        if ($balanceResponse = $this->ensureSufficientBalance($user, $workflowConfig)) {
-            return $balanceResponse;
-        }
-
         $inputData = $request->input('input_data', []);
         $normalizedInput = $this->normalizeInput($type, is_array($inputData) ? $inputData : []);
 
@@ -62,6 +60,10 @@ class AiWorkflowController extends Controller
             $mapping = $workflowConfig['input_mapping']['fields'] ?? [];
             $normalizedInput[$mapping['panorama'] ?? 'panorama'] = $panorama->content;
             $normalizedInput[$mapping['motif'] ?? 'motif'] = $motif->content;
+        }
+
+        if ($balanceResponse = $this->ensureSufficientBalance($user, $workflowConfig, $normalizedInput)) {
+            return $balanceResponse;
         }
 
         $revisionInstruction = trim((string) ($validated['revision_instruction'] ?? ''));
@@ -81,14 +83,14 @@ class AiWorkflowController extends Controller
         return response()->stream(function () use ($messages, $model, $user, $type, $recordInputData, $workflowConfig) {
             @set_time_limit(max(360, (int) config('center.workflow.yunwu.chat_timeout', 300) + 60));
             $fullText = '';
-            $usage = 0;
+            $usage = [];
 
             try {
                 $this->streamYunwuChatText($messages, $model, function (string $delta) use (&$fullText) {
                     $fullText .= $delta;
-                    $this->emitSse('delta', ['content' => $delta]);
                 }, $usage);
 
+                $billing = $this->yunwuBilling()->chat($model, $usage, ['usage' => $usage]);
                 $record = UserWorkflow::create([
                     'user_id' => $user->id,
                     'type' => $type,
@@ -100,16 +102,26 @@ class AiWorkflowController extends Controller
                         'StructureAnalysis' => '',
                         'streamed' => true,
                     ],
-                    'token_usage' => $usage,
+                    'token_usage' => (int) ($usage['total_tokens'] ?? 0),
                     'cost' => 0,
                 ]);
 
-                $this->chargeWorkflowBaseFee($user, $record, $workflowConfig);
+                $this->chargeWorkflowUsage($user, $record, $workflowConfig, $billing);
+                $record = $record->fresh();
+
+                if ($fullText !== '') {
+                    $this->emitSse('delta', ['content' => $fullText]);
+                }
 
                 $this->emitSse('done', [
                     'record_id' => (int) $record->id,
                     'output_data' => $record->output_data,
                 ]);
+            } catch (RunException $e) {
+                if (isset($record) && $record instanceof UserWorkflow) {
+                    $record->forceFill(['status' => -2, 'cost' => 0])->save();
+                }
+                $this->emitSse('error', ['message' => '余额不足，请联系微信 colin2534 进行人工充值。']);
             } catch (\Throwable $e) {
                 Log::error('AI workflow stream failed', [
                     'message' => $e->getMessage(),
@@ -149,10 +161,6 @@ class AiWorkflowController extends Controller
         // 3. 身份与余额检查
         $user = auth()->user();
         if (!$user) return $this->Error('请登录后操作', 401);
-
-        if ($balanceResponse = $this->ensureSufficientBalance($user, $workflowConfig)) {
-            return $balanceResponse;
-        }
 
         // --- 🚀 核心逻辑重构开始 ---
 
@@ -213,6 +221,10 @@ class AiWorkflowController extends Controller
 
         // 7. 调用 Coze API
         // 🔥 关键改动 2：直接传入已经被 Handler 清洗得干干净净的 $normalizedInput
+        if ($balanceResponse = $this->ensureSufficientBalance($user, $workflowConfig, $normalizedInput)) {
+            return $balanceResponse;
+        }
+
         $provider = $workflowConfig['provider'] ?? null;
         if (in_array($provider, ['yunwu_chat', 'yunwu_moments', 'yunwu_xianyu', 'yunwu_image'], true)) {
             try {
@@ -227,7 +239,7 @@ class AiWorkflowController extends Controller
                             'record_id' => (int) $existing->id,
                             'execute_id' => (string) $existing->execute_id,
                             'status' => (int) $existing->status,
-                            'output_data' => $existing->output_data,
+                            'output_data' => (int) $existing->status === -2 ? null : $existing->output_data,
                             'attachment_ids' => $attachmentIds,
                         ],
                     ]);
@@ -251,7 +263,21 @@ class AiWorkflowController extends Controller
                     'cost' => 0,
                 ]);
 
-                $this->chargeWorkflowBaseFee($user, $record, $workflowConfig);
+                try {
+                    $this->chargeWorkflowUsage($user, $record, $workflowConfig, $result['billing'] ?? []);
+                    $record = $record->fresh();
+                } catch (RunException $e) {
+                    $record->forceFill(['status' => -2, 'cost' => 0])->save();
+
+                    return response()->json([
+                        'code' => 402,
+                        'msg' => '余额不足，结果已留存但暂不展示。请联系微信 colin2534 进行人工充值。',
+                        'data' => [
+                            'record_id' => (int) $record->id,
+                            'status' => -2,
+                        ],
+                    ], 402);
+                }
 
                 return response()->json([
                     'code' => 200,
@@ -315,7 +341,7 @@ class AiWorkflowController extends Controller
             return response()->json(['code' => 400, 'msg' => '缺少 record_id 参数']);
         }
 
-        $workflow = UserWorkflow::find($recordId);
+        $workflow = UserWorkflow::where('user_id', $request->user()->id)->find($recordId);
 
         if (!$workflow) {
             return response()->json(['code' => 400, 'msg' => '未找到该工作流记录']);
@@ -327,7 +353,7 @@ class AiWorkflowController extends Controller
             'msg'    => '查询成功',
             'data'   => [
                 'status'      => (int) $workflow->status,
-                'output_data' => $workflow->output_data,
+                'output_data' => (int) $workflow->status === -2 ? null : $workflow->output_data,
                 // 将时间格式化为标准 W3C 格式以防前端报错
                 'updated_at'  => $workflow->updated_at ? $workflow->updated_at->format(DATE_W3C) : null,
             ]
@@ -433,6 +459,7 @@ class AiWorkflowController extends Controller
                 'risk_notes' => $output['risk_notes'] ?? [],
             ],
             'token_usage' => (int) ($data['usage']['total_tokens'] ?? 0),
+            'billing' => $this->yunwuBilling()->chat($model, $data['usage'] ?? [], $data),
         ];
     }
 
@@ -456,8 +483,11 @@ class AiWorkflowController extends Controller
 
         $imageUrl = '';
         $imagePrompt = trim((string) ($output['ImagePrompt'] ?? ''));
+        $billings = [$chat['billing'] ?? []];
         if ($this->isTruthy($normalizedInput['is_need_image'] ?? false) && $imagePrompt !== '') {
-            $imageUrl = (string) ($this->callYunwuImage($imagePrompt, $imageModel) ?? '');
+            $image = $this->callYunwuImage($imagePrompt, $imageModel);
+            $imageUrl = (string) ($image['url'] ?? '');
+            $billings[] = $image['billing'] ?? [];
         }
 
         return [
@@ -469,6 +499,7 @@ class AiWorkflowController extends Controller
                 'ImageUrl' => $imageUrl,
             ],
             'token_usage' => (int) ($chat['usage']['total_tokens'] ?? 0),
+            'billing' => $this->yunwuBilling()->combine($billings),
         ];
     }
 
@@ -499,6 +530,7 @@ class AiWorkflowController extends Controller
                 'ImageUrl' => '',
             ],
             'token_usage' => (int) ($chat['usage']['total_tokens'] ?? 0),
+            'billing' => $chat['billing'] ?? [],
         ];
     }
 
@@ -510,8 +542,9 @@ class AiWorkflowController extends Controller
             throw new \RuntimeException('请输入图片生成需求');
         }
 
-        $imageUrl = $this->callYunwuImage($prompt, $imageModel);
-        if (!$imageUrl) {
+        $image = $this->callYunwuImage($prompt, $imageModel);
+        $imageUrl = (string) ($image['url'] ?? '');
+        if ($imageUrl === '') {
             throw new \RuntimeException('AI 图片生成结果不完整，请重试');
         }
 
@@ -522,6 +555,7 @@ class AiWorkflowController extends Controller
                 'output' => $imageUrl,
             ],
             'token_usage' => 0,
+            'billing' => $image['billing'] ?? [],
         ];
     }
 
@@ -552,10 +586,11 @@ class AiWorkflowController extends Controller
         return [
             'content' => (string) ($data['choices'][0]['message']['content'] ?? ''),
             'usage' => $data['usage'] ?? [],
+            'billing' => $this->yunwuBilling()->chat($model, $data['usage'] ?? [], $data),
         ];
     }
 
-    private function callYunwuImage(string $prompt, string $model): ?string
+    private function callYunwuImage(string $prompt, string $model): ?array
     {
         $apiKey = (string) config('center.workflow.yunwu.api_key');
         if ($apiKey === '') {
@@ -582,23 +617,32 @@ class AiWorkflowController extends Controller
             return null;
         }
 
-        $item = $response->json('data.0') ?? [];
+        $data = $response->json();
+        $billing = $this->yunwuBilling()->image($model, is_array($data) ? $data : []);
+        $item = $data['data'][0] ?? [];
         if (!empty($item['url'])) {
-            return (string) $item['url'];
+            return [
+                'url' => (string) $item['url'],
+                'billing' => $billing,
+            ];
         }
 
         if (!empty($item['b64_json'])) {
-            return 'data:image/png;base64,'.(string) $item['b64_json'];
+            return [
+                'url' => 'data:image/png;base64,'.(string) $item['b64_json'],
+                'billing' => $billing,
+            ];
         }
 
         return null;
     }
 
-    private function ensureSufficientBalance(User $user, array $workflowConfig): ?\Illuminate\Http\JsonResponse
+    private function ensureSufficientBalance(User $user, array $workflowConfig, array $normalizedInput = []): ?\Illuminate\Http\JsonResponse
     {
         $wallet = $user->wallet()->firstOrCreate(['id' => $user->id]);
         $balance = (float) ($wallet->balance ?? 0);
-        $baseFee = $this->workflowBaseFee($workflowConfig);
+        $minimumCharge = $this->yunwuBilling()->minimumChargeForWorkflow($workflowConfig, $normalizedInput);
+        $baseFee = $minimumCharge;
 
         if ($balance <= 0) {
             return response()->json([
@@ -607,7 +651,7 @@ class AiWorkflowController extends Controller
             ], 402);
         }
 
-        if ($baseFee > 0 && $balance < $baseFee) {
+        if ($minimumCharge > 0 && $balance < $minimumCharge) {
             return response()->json([
                 'code' => 402,
                 'msg' => "余额不足，本次需要 {$baseFee}，当前余额 {$balance}。请联系微信 colin2534 进行人工充值。",
@@ -617,19 +661,19 @@ class AiWorkflowController extends Controller
         return null;
     }
 
-    private function chargeWorkflowBaseFee(User $user, UserWorkflow $record, array $workflowConfig): void
+    private function chargeWorkflowUsage(User $user, UserWorkflow $record, array $workflowConfig, array $billing): void
     {
-        $baseFee = $this->workflowBaseFee($workflowConfig);
-        if ($baseFee <= 0) {
+        $finalCost = round((float) ($billing['billable_cost'] ?? 0), 4);
+        if ($finalCost <= 0) {
             return;
         }
 
-        DB::transaction(function () use ($user, $record, $workflowConfig, $baseFee) {
+        DB::transaction(function () use ($user, $record, $workflowConfig, $billing, $finalCost) {
             (new UserActions())->walletChange(
                 point_type: 'balance',
                 user_id: (int) $user->id,
                 type: false,
-                price: $baseFee,
+                price: $finalCost,
                 detail: 'AI工作流消耗：'.($workflowConfig['name'] ?? $record->type),
                 order_id: null,
                 transaction_type: UserTransaction::TransactionType_workflow,
@@ -638,22 +682,22 @@ class AiWorkflowController extends Controller
                     'record_id' => (int) $record->id,
                     'workflow_type' => (string) $record->type,
                     'workflow_name' => $workflowConfig['name'] ?? null,
-                    'base_fee' => $baseFee,
+                    'billing' => $billing,
                 ],
                 transaction_at: Carbon::now()
             );
 
             $record->forceFill([
-                'is_fixed_fee' => true,
-                'fixed_fee_amount' => (int) round($baseFee),
-                'cost' => $baseFee,
+                'is_fixed_fee' => false,
+                'fixed_fee_amount' => 0,
+                'cost' => $finalCost,
             ])->save();
         });
     }
 
-    private function workflowBaseFee(array $workflowConfig): float
+    private function yunwuBilling(): YunwuBilling
     {
-        return max(0, (float) ($workflowConfig['base_fee'] ?? 0));
+        return app(YunwuBilling::class);
     }
 
     private function isTruthy(mixed $value): bool
@@ -802,7 +846,7 @@ PROMPT;
         ];
     }
 
-    private function streamYunwuChatText(array $messages, string $model, callable $onDelta, int &$usage = 0): void
+    private function streamYunwuChatText(array $messages, string $model, callable $onDelta, array &$usage = []): void
     {
         $apiKey = (string) config('center.workflow.yunwu.api_key');
         if ($apiKey === '') {
@@ -850,7 +894,7 @@ PROMPT;
         }
     }
 
-    private function handleUpstreamStreamEvent(string $event, callable $onDelta, int &$usage): void
+    private function handleUpstreamStreamEvent(string $event, callable $onDelta, array &$usage): void
     {
         $lines = preg_split('/\r?\n/', trim($event));
         foreach ($lines as $line) {
@@ -873,9 +917,9 @@ PROMPT;
                 $onDelta($delta);
             }
 
-            $eventUsage = data_get($json, 'usage.total_tokens');
-            if (is_numeric($eventUsage)) {
-                $usage = (int) $eventUsage;
+            $eventUsage = data_get($json, 'usage');
+            if (is_array($eventUsage)) {
+                $usage = $eventUsage;
             }
         }
     }
@@ -968,10 +1012,6 @@ PROMPT;
             // 直接使用数据库中存储的 cost 字段
             $cost = $item->cost ?? 0;
             // 如果 cost 为 0，后备使用基础费用配置
-            if ($cost == 0) {
-                $cost = $config['base_fee'] ?? 0;
-            }
-
             return [
                 'id'         => $item->id,
                 'model_name' => $modelName,
@@ -1010,7 +1050,7 @@ PROMPT;
                 'type' => $record->type,
                 'status' => $record->status,
                 'input_data' => $record->input_data,   // 用户的提示词
-                'output_data' => $record->output_data, // AI 生成的结果
+                'output_data' => (int) $record->status === -2 ? null : $record->output_data, // AI 生成的结果
                 // 把配置里的核心字段也传给前端
                 'category' => $config['category'] ?? 'uncategorized',
                 'output_component' => $config['output_component'] ?? null,

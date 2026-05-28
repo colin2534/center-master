@@ -19,6 +19,8 @@ class WorkflowConfigController extends Controller
 
         // 2. 循环遍历，剥离敏感信息 (workflow_id, handler_class)，只下发前端渲染需要的字段
         foreach ($workflows as $key => $item) {
+            $provider = (string) ($item['provider'] ?? '');
+            $isYunwuProvider = str_starts_with($provider, 'yunwu_');
             $safeConfig[$key] = [
                 'name'             => $item['name'] ?? '',
                 'desc'             => $item['desc'] ?? '',
@@ -30,7 +32,7 @@ class WorkflowConfigController extends Controller
                 'input_component'  => $item['input_component'] ?? '',
                 'output_component' => $item['output_component'] ?? '',
                 'base_fee'         => $item['base_fee'] ?? 0,
-                'is_fixed_fee'     => $item['is_fixed_fee'] ?? false,
+                'is_fixed_fee'     => $isYunwuProvider ? false : ($item['is_fixed_fee'] ?? false),
                 'is_vip'           => $item['is_vip'] ?? false,
             ];
         }

@@ -29,6 +29,8 @@ class UserWorkflow extends Model
         return [
             'input_data' => 'array',
             'output_data' => 'array',
+            'cost' => 'decimal:4',
+            'fixed_fee_amount' => 'decimal:4',
             'type' => 'string',           // 🚨 必须是 string！我们要存的是 'imageCreate'
             'status' => 'integer',
         ];

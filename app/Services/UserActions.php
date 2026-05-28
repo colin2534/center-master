@@ -65,10 +65,10 @@ class UserActions
         // 检查余额是否充足（扣款时）
         if (! $type) {
             if ($point_type == 'balance') {
-                if (bcsub($wallet->balance, $price, 2) < 0)
+                if (bcsub($wallet->balance, $price, 4) < 0)
                     throw new RunException('钱包余额不足');
             } elseif ($point_type == 'balance_locked') {
-                if (bcsub($wallet->balance_locked, $price, 2) < 0)
+                if (bcsub($wallet->balance_locked, $price, 4) < 0)
                     throw new RunException('钱包锁定余额不足');
             }
         }
@@ -89,20 +89,20 @@ class UserActions
         if ($type) {
             // 增加余额
             if ($point_type == 'balance') {
-                $wallet->balance = bcadd($wallet->balance, $price, 2);
+                $wallet->balance = bcadd($wallet->balance, $price, 4);
             } elseif ($point_type == 'balance_locked') {
-                $wallet->balance_locked = bcadd($wallet->balance_locked, $price, 2);
+                $wallet->balance_locked = bcadd($wallet->balance_locked, $price, 4);
             } elseif ($point_type == 'workflow_points') {
                 $wallet->workflow_points = bcadd($wallet->workflow_points, $price, 2);
             }
         } else {
             if ($point_type == 'balance') {
                 // 扣除余额
-                $wallet->balance = bcsub($wallet->balance, $price, 2);
+                $wallet->balance = bcsub($wallet->balance, $price, 4);
                 // 更新消费总金额
-                $wallet->total_consumption = bcadd($wallet->total_consumption, $price, 2);
+                $wallet->total_consumption = bcadd($wallet->total_consumption, $price, 4);
             } elseif ($point_type == 'balance_locked') {
-                $wallet->balance_locked = bcsub($wallet->balance_locked, $price, 2);
+                $wallet->balance_locked = bcsub($wallet->balance_locked, $price, 4);
             } elseif ($point_type == 'workflow_points') {
                 $wallet->workflow_points = bcsub($wallet->workflow_points, $price, 2);
             }

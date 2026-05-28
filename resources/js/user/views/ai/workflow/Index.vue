@@ -65,7 +65,7 @@
             <div>
               <h2 class="text-2xl font-black text-slate-900">{{ currentConfig.name }}</h2>
               <p class="mt-1 text-xs font-bold text-blue-600 uppercase">
-                {{ currentConfig.is_fixed_fee ? `固定消耗 ${currentConfig.fee} 余额` : '按实际消耗扣除余额' }}
+                {{ currentConfig.is_fixed_fee ? `固定消耗 ${currentConfig.base_fee || currentConfig.fee || 0} 余额` : '按云雾实际消耗 × 2 扣除余额' }}
               </p>
             </div>
           </div>
@@ -734,6 +734,8 @@ export default {
             this.loadingText = 'AI 正在提炼核心母题...';
           } else if (status === -1) {
             this.stopExecution('生成异常，请重试');
+          } else if (status === -2) {
+            this.stopExecution('余额不足，结果已留存但暂不展示。请联系微信 colin2534 进行人工充值。');
           }
         }
       });

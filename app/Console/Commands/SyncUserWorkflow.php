@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Exceptions\RunException;
 use App\Models\UserTransaction;
 use App\Models\UserWorkflow;
 use App\Services\UserActions;
@@ -101,7 +102,8 @@ class SyncUserWorkflow extends Command
         $this->info("记录 [{$item->id}] 结算：Token({$tokenCount})扣除 {$tokenCost}，Count({$count}次)扣除 {$countCost}，总扣费：{$finalCost}");
 
         // 🚨 关键：强制事务包裹财务操作 (规范 2)
-        DB::transaction(function () use ($item, $history, $finalCost, $tokenCount) {
+        try {
+            DB::transaction(function () use ($item, $history, $finalCost, $tokenCount) {
             // 4. 重新获取最新记录（利用悲观锁预留空间，如果这里涉及到并发检查可加 lockForUpdate）
             $workflowRecord = UserWorkflow::with('user')->find($item->id);
 
@@ -135,7 +137,17 @@ class SyncUserWorkflow extends Command
                 'token_usage' => $tokenCount
             ]);
 
-        });
+            });
+        } catch (RunException $e) {
+            UserWorkflow::where('id', $item->id)->update([
+                'status' => -2,
+                'output_data' => $history,
+                'cost' => 0,
+                'token_usage' => $tokenCount,
+            ]);
+
+            $this->warn("记录 [{$item->id}] 结果已留存，余额不足暂不展示");
+        }
     }
 
     /**

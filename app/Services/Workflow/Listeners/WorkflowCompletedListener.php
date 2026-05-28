@@ -2,6 +2,7 @@
 
 namespace App\Services\Workflow\Listeners;
 
+use App\Exceptions\RunException;
 use App\Models\UserTransaction;
 use App\Services\UserActions;
 use App\Services\Workflow\Events\WorkflowCompletedEvent;
@@ -96,6 +97,16 @@ class WorkflowCompletedListener
 
             Log::info("【Listener 成功】数据库已更新，状态已变为 2");
 
+        } catch (RunException $e) {
+            $tokenCount = (int) (data_get($cozeResult, 'usage.token_count', data_get($cozeResult, 'token', 0)) ?? 0);
+            $workflow->forceFill([
+                'status' => -2,
+                'output_data' => $finalData,
+                'cost' => 0,
+                'token_usage' => $tokenCount,
+            ])->save();
+
+            Log::warning("【Listener 待结算】订单 {$workflow->id} 结果已留存，余额不足暂不展示");
         } catch (\Exception $e) {
             Log::error("【Listener 崩溃】错误原因: " . $e->getMessage());
             // 事务失败，标记为执行失败

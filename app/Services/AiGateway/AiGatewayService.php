@@ -207,8 +207,8 @@ class AiGatewayService
                 'upstream_model' => $model,
                 'type' => $requestType === 'chat' ? 'chat' : 'image',
                 'enabled' => true,
-                'request_price' => 0,
-                'image_price' => 0,
+                'request_price' => $requestType === 'chat' ? (float) config('ai_gateway.default_chat_cost', 1) : 0,
+                'image_price' => $requestType === 'chat' ? 0 : (float) config('ai_gateway.default_image_cost', 20),
                 'billing_multiplier' => 2,
             ]);
         }
@@ -279,7 +279,11 @@ class AiGatewayService
     private function estimateCost(AiGatewayModelPolicy $policy, ?array $usage): float
     {
         if ($policy->type === 'image') {
-            return round((float) $policy->image_price * (float) $policy->billing_multiplier, 4);
+            $upstream = (float) $policy->image_price > 0
+                ? (float) $policy->image_price
+                : ((float) $policy->request_price > 0 ? (float) $policy->request_price : (float) config('ai_gateway.default_image_cost', 20));
+
+            return round($upstream * $this->billingMultiplier($policy), 4);
         }
 
         if ($usage && (($usage['prompt_tokens'] ?? 0) || ($usage['completion_tokens'] ?? 0))) {
@@ -300,16 +304,33 @@ class AiGatewayService
             }
         }
 
-        return round((float) $policy->request_price * (float) $policy->billing_multiplier, 4);
+        $upstream = (float) $policy->request_price > 0
+            ? (float) $policy->request_price
+            : (float) config('ai_gateway.default_chat_cost', 1);
+
+        return round($upstream * $this->billingMultiplier($policy), 4);
     }
 
     private function reserveCost(AiGatewayModelPolicy $policy): float
     {
         if ($policy->type === 'image') {
-            return round((float) $policy->image_price * (float) $policy->billing_multiplier, 4);
+            $upstream = (float) $policy->image_price > 0
+                ? (float) $policy->image_price
+                : ((float) $policy->request_price > 0 ? (float) $policy->request_price : (float) config('ai_gateway.default_image_cost', 20));
+
+            return round($upstream * $this->billingMultiplier($policy), 4);
         }
 
-        return round(((float) $policy->request_price ?: 0) * (float) $policy->billing_multiplier, 4);
+        $upstream = (float) $policy->request_price > 0
+            ? (float) $policy->request_price
+            : (float) config('ai_gateway.default_chat_cost', 1);
+
+        return round($upstream * $this->billingMultiplier($policy), 4);
+    }
+
+    private function billingMultiplier(AiGatewayModelPolicy $policy): float
+    {
+        return (float) $policy->billing_multiplier > 0 ? (float) $policy->billing_multiplier : 2.0;
     }
 
     private function cachedTokens(array $usage): int

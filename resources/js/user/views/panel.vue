@@ -62,6 +62,7 @@ const menuItems: MenuItem[] = [
         icon: Users,
         children: [
           { title: '朋友圈', route: '/ai/workflow?type=private_domain_moments' },
+          { title: '形象照生成', icon: Camera, route: '/ai/workflow?type=GenRolePicture' },
           { title: '社群内容', route: '/content/community', badge: '即将上线' },
           { title: '私聊话术', route: '/content/private-chat', badge: '即将上线' },
         ],
@@ -92,7 +93,6 @@ const menuItems: MenuItem[] = [
     children: [
       { title: '视频生成', icon: Video, route: '/ai/video' },
       { title: '图片生成', icon: Image, route: '/ai/image' },
-      { title: '形象照生成', icon: Camera, route: '/ai/workflow?type=GenRolePicture' },
       { title: '数字人', icon: Mic2, route: '/tools/digital-human' },
       { title: '文案爬取和对标创作', icon: PenTool, route: '/ai/workflow?type=copywriting_extract' },
       { title: 'AI客服', icon: MessageCircle, route: '/tools/wechat-service' },

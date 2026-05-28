@@ -72,6 +72,7 @@
                                 <Coins class="h-4 w-4" />
                                 <span>-{{ record.cost }} 余额</span>
                             </div>
+                            <span v-else-if="record.status === -2" class="text-xs font-bold text-amber-500">待充值结算</span>
                             <span v-else class="text-sm font-medium text-slate-300">--</span>
                         </td>
 
@@ -86,7 +87,7 @@
                             <span
                                 v-else
                                 class="text-xs font-medium text-slate-400"
-                                >生成中/失败</span
+                                >{{ record.status === -2 ? '余额不足，结果已留存' : '生成中/失败' }}</span
                             >
                         </td>
                     </tr>
@@ -132,7 +133,7 @@ const router = useRouter();
 
 // 🚨 救命的函数 1：把数字状态转成文字
 const statusText = (s) => {
-    return { 2: '成功', 1: '进行中', [-1]: '失败' }[s] || '未知';
+    return { 2: '成功', 1: '进行中', [-1]: '失败', [-2]: '待充值结算' }[s] || '未知';
 };
 
 // 🚨 救命的函数 2：把状态变成漂亮的颜色徽章（报错就是因为它丢了）
@@ -140,6 +141,7 @@ const statusBadgeClass = (s) => {
     const base = 'px-3 py-1 rounded-full text-xs font-black uppercase ';
     if (s === 2) return base + 'bg-green-100 text-green-600';
     if (s === 1) return base + 'bg-blue-100 text-blue-600 animate-pulse';
+    if (s === -2) return base + 'bg-amber-100 text-amber-700';
     return base + 'bg-red-100 text-red-600';
 };
 // 🚨 新增函数 3：格式化 W3C 时间为友好格式
