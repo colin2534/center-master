@@ -136,7 +136,7 @@ export default defineComponent({
         return;
       }
       if (!this.aesKey) {
-        alert('登录错误，客户端初始化失败');
+        alert('登录初始化失败，请刷新页面后重试');
         return;
       }
       this.loading = true;
@@ -177,10 +177,10 @@ export default defineComponent({
 <template>
   <div class="page-account-login2">
     <div class="flex flex-row justify-center">
-      <img src="../../../../assets/sz-logo2.jpg" width="100" />
+      <img class="login-logo" src="../../../../assets/blue-whale.svg" alt="鲸贝" />
     </div>
     <div class="title1">鲸贝</div>
-    <div class="title2">请登录您的账号</div>
+    <div class="title2">登录或注册你的账号</div>
 
     <div id="captcha-element"></div>
 
@@ -224,6 +224,12 @@ export default defineComponent({
   background: #fff;
   box-shadow: #d9d9d9 0 0 10px 5px;
   border-radius: 16px;
+
+  .login-logo {
+    width: 104px;
+    height: 104px;
+    display: block;
+  }
 
   .title1,
   .title2 {
