@@ -31,6 +31,6 @@ function defaultInfo(): AccountInfo {
 
 export const Account = reactive({
   login: false,
+  checked: false,
   info: defaultInfo() as AccountInfo,
 });
-

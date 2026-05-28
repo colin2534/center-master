@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Models\UserGroup;
 use App\Models\UserTransaction;
 use App\Services\CacheKey;
+use App\Services\ApiKeyProvisioner;
 use App\Services\UserActions;
 use Carbon\Carbon;
 use Darabonba\OpenApi\Models\Config;
@@ -113,6 +114,7 @@ class Account extends Controller
 
             Auth::guard('web')->login($user, true);
             $request->session()->regenerate();
+            app(ApiKeyProvisioner::class)->ensureDefaultForUser($user);
 
             return $this->Success([
                 'user_id' => $user->id,
@@ -140,6 +142,8 @@ class Account extends Controller
         if (! $user) {
             return $this->NeedLogin();
         }
+
+        app(ApiKeyProvisioner::class)->ensureDefaultForUser($user);
 
         $group = null;
         if ($user->group_id) {

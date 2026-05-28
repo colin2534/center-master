@@ -51,6 +51,7 @@ if (app()->environment('local')) {
 
         Auth::guard('web')->login($user, true);
         request()->session()->regenerate();
+        app(\App\Services\ApiKeyProvisioner::class)->ensureDefaultForUser($user);
 
         return redirect('/user');
     });
@@ -73,6 +74,7 @@ Route::group([
     $router->post('/api-keys', 'ApiKeyController@create');
     $router->patch('/api-keys/{id}/enable', 'ApiKeyController@enable')->where('id', '[0-9]+');
     $router->patch('/api-keys/{id}/disable', 'ApiKeyController@disable')->where('id', '[0-9]+');
+    $router->patch('/api-keys/{id}/default', 'ApiKeyController@setDefault')->where('id', '[0-9]+');
     $router->post('/api-keys/{id}/reset', 'ApiKeyController@reset')->where('id', '[0-9]+');
     $router->delete('/api-keys/{id}', 'ApiKeyController@destroy')->where('id', '[0-9]+');
     $router->get('/api-usage', 'ApiKeyController@usage');

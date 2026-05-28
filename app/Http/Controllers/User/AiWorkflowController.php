@@ -3,11 +3,16 @@
 namespace App\Http\Controllers\User;
 
 use App\Http\Controllers\Controller;
+use App\Models\UserTransaction;
+use App\Models\User;
 use App\Models\UserWorkflow;
+use App\Services\UserActions;
 use App\Services\Workflow\MomentsContentPrompt;
 use App\Services\Workflow\ProductAssetCleanerPrompt;
 use App\Services\Workflow\XianyuRewritePrompt;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -36,6 +41,10 @@ class AiWorkflowController extends Controller
         $user = auth()->user();
         if (!$user) {
             return response()->json(['code' => 401, 'msg' => '请登录后操作']);
+        }
+
+        if ($balanceResponse = $this->ensureSufficientBalance($user, $workflowConfig)) {
+            return $balanceResponse;
         }
 
         $inputData = $request->input('input_data', []);
@@ -69,7 +78,7 @@ class AiWorkflowController extends Controller
             $recordInputData['_client_request_id'] = $clientRequestId;
         }
 
-        return response()->stream(function () use ($messages, $model, $user, $type, $recordInputData) {
+        return response()->stream(function () use ($messages, $model, $user, $type, $recordInputData, $workflowConfig) {
             @set_time_limit(max(360, (int) config('center.workflow.yunwu.chat_timeout', 300) + 60));
             $fullText = '';
             $usage = 0;
@@ -94,6 +103,8 @@ class AiWorkflowController extends Controller
                     'token_usage' => $usage,
                     'cost' => 0,
                 ]);
+
+                $this->chargeWorkflowBaseFee($user, $record, $workflowConfig);
 
                 $this->emitSse('done', [
                     'record_id' => (int) $record->id,
@@ -139,9 +150,8 @@ class AiWorkflowController extends Controller
         $user = auth()->user();
         if (!$user) return $this->Error('请登录后操作', 401);
 
-        $baseFee = $workflowConfig['base_fee'] ?? 0;
-        if (($user->wallet?->balance ?? 0) < $baseFee) {
-            return $this->Error("余额不足，需要 {$baseFee}，当前仅有 " . ($user->wallet?->balance ?? 0), 400);
+        if ($balanceResponse = $this->ensureSufficientBalance($user, $workflowConfig)) {
+            return $balanceResponse;
         }
 
         // --- 🚀 核心逻辑重构开始 ---
@@ -240,6 +250,8 @@ class AiWorkflowController extends Controller
                     'token_usage' => $result['token_usage'] ?? 0,
                     'cost' => 0,
                 ]);
+
+                $this->chargeWorkflowBaseFee($user, $record, $workflowConfig);
 
                 return response()->json([
                     'code' => 200,
@@ -580,6 +592,68 @@ class AiWorkflowController extends Controller
         }
 
         return null;
+    }
+
+    private function ensureSufficientBalance(User $user, array $workflowConfig): ?\Illuminate\Http\JsonResponse
+    {
+        $wallet = $user->wallet()->firstOrCreate(['id' => $user->id]);
+        $balance = (float) ($wallet->balance ?? 0);
+        $baseFee = $this->workflowBaseFee($workflowConfig);
+
+        if ($balance <= 0) {
+            return response()->json([
+                'code' => 402,
+                'msg' => '余额不足，充值功能开通中，请联系微信 colin2534 进行人工充值。',
+            ], 402);
+        }
+
+        if ($baseFee > 0 && $balance < $baseFee) {
+            return response()->json([
+                'code' => 402,
+                'msg' => "余额不足，本次需要 {$baseFee}，当前余额 {$balance}。请联系微信 colin2534 进行人工充值。",
+            ], 402);
+        }
+
+        return null;
+    }
+
+    private function chargeWorkflowBaseFee(User $user, UserWorkflow $record, array $workflowConfig): void
+    {
+        $baseFee = $this->workflowBaseFee($workflowConfig);
+        if ($baseFee <= 0) {
+            return;
+        }
+
+        DB::transaction(function () use ($user, $record, $workflowConfig, $baseFee) {
+            (new UserActions())->walletChange(
+                point_type: 'balance',
+                user_id: (int) $user->id,
+                type: false,
+                price: $baseFee,
+                detail: 'AI工作流消耗：'.($workflowConfig['name'] ?? $record->type),
+                order_id: null,
+                transaction_type: UserTransaction::TransactionType_workflow,
+                transaction_data: [
+                    'source' => 'ai_workflow',
+                    'record_id' => (int) $record->id,
+                    'workflow_type' => (string) $record->type,
+                    'workflow_name' => $workflowConfig['name'] ?? null,
+                    'base_fee' => $baseFee,
+                ],
+                transaction_at: Carbon::now()
+            );
+
+            $record->forceFill([
+                'is_fixed_fee' => true,
+                'fixed_fee_amount' => (int) round($baseFee),
+                'cost' => $baseFee,
+            ])->save();
+        });
+    }
+
+    private function workflowBaseFee(array $workflowConfig): float
+    {
+        return max(0, (float) ($workflowConfig['base_fee'] ?? 0));
     }
 
     private function isTruthy(mixed $value): bool
@@ -950,6 +1024,11 @@ PROMPT;
      */
     public function recharge(Request $request)
     {
+        return response()->json([
+            'code' => 403,
+            'msg' => '充值功能开通中，请联系微信 colin2534 进行人工充值。',
+        ]);
+
         $validated = $request->validate([
             'amount' => 'required|numeric|min:0.01',
         ], [

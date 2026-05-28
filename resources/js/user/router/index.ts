@@ -1,4 +1,6 @@
 import { createRouter, createWebHashHistory } from 'vue-router';
+import axios from 'axios';
+import { Account } from '@/user/account';
 
 const comingSoon = () => import('../views/ComingSoon.vue');
 
@@ -97,6 +99,53 @@ const router = createRouter({
       ],
     },
   ],
+});
+
+async function ensureUserSession(): Promise<boolean> {
+  if (Account.checked && Account.login) {
+    return true;
+  }
+
+  try {
+    const response = await axios.get('/user/info', {
+      headers: { Accept: 'application/json' },
+    });
+
+    if (response.data?.status === 'success') {
+      Account.login = true;
+      Account.checked = true;
+      Account.info = response.data.data;
+      return true;
+    }
+  } catch (error) {
+    // Keep navigation deterministic; failed auth checks are treated as logged out.
+  }
+
+  Account.login = false;
+  Account.checked = true;
+  return false;
+}
+
+router.beforeEach(async (to) => {
+  if (to.path === '/account/login') {
+    const loggedIn = await ensureUserSession();
+    if (loggedIn) {
+      return { path: '/', replace: true };
+    }
+
+    return true;
+  }
+
+  const loggedIn = await ensureUserSession();
+  if (!loggedIn) {
+    return {
+      path: '/account/login',
+      query: { back: to.fullPath },
+      replace: true,
+    };
+  }
+
+  return true;
 });
 
 export default router;

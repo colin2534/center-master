@@ -17,6 +17,8 @@ class PlatformApiKey extends Model
         'key_prefix',
         'key_hash',
         'status',
+        'is_default',
+        'plain_key_encrypted',
         'allowed_models',
         'daily_limit',
         'monthly_limit',
@@ -31,6 +33,8 @@ class PlatformApiKey extends Model
     {
         return [
             'allowed_models' => 'array',
+            'is_default' => 'boolean',
+            'plain_key_encrypted' => 'encrypted',
             'last_used_at' => 'datetime',
             'expires_at' => 'datetime',
             'revoked_at' => 'datetime',
