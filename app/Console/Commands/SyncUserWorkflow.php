@@ -142,7 +142,7 @@ class SyncUserWorkflow extends Command
             UserWorkflow::where('id', $item->id)->update([
                 'status' => -2,
                 'output_data' => $history,
-                'cost' => 0,
+                'cost' => $finalCost,
                 'token_usage' => $tokenCount,
             ]);
 

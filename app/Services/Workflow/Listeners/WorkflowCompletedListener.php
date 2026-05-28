@@ -26,7 +26,7 @@ class WorkflowCompletedListener
         }
 
         // 🚨 新增：动态挂载处理器进行数据清洗
-        $config = config("center.workflow.{$workflow->type}");
+        $config = config("center.workflow.{$workflow->type}") ?: [];
         $handlerClass = $config['handler_class'] ?? null;
         $finalData = $cozeResult; // 默认保留原始数据
 
@@ -41,6 +41,14 @@ class WorkflowCompletedListener
                 $workflow->update(['status' => -1]);
                 return;
             }
+        }
+
+        $tokenCount = (int) (data_get($cozeResult, 'usage.token_count', data_get($cozeResult, 'token', 0)) ?? 0);
+        if (($config['billing_mode'] ?? 'fixed') === 'token') {
+            $ratio = $config['token_ratio'] ?? 100;
+            $finalCost = $tokenCount > 0 ? (int) ceil($tokenCount / $ratio) : 0;
+        } else {
+            $finalCost = (float) ($config['base_fee'] ?? 0);
         }
 
         try {
@@ -98,11 +106,10 @@ class WorkflowCompletedListener
             Log::info("【Listener 成功】数据库已更新，状态已变为 2");
 
         } catch (RunException $e) {
-            $tokenCount = (int) (data_get($cozeResult, 'usage.token_count', data_get($cozeResult, 'token', 0)) ?? 0);
             $workflow->forceFill([
                 'status' => -2,
                 'output_data' => $finalData,
-                'cost' => 0,
+                'cost' => $finalCost,
                 'token_usage' => $tokenCount,
             ])->save();
 

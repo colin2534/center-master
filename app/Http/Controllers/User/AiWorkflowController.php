@@ -84,6 +84,8 @@ class AiWorkflowController extends Controller
             @set_time_limit(max(360, (int) config('center.workflow.yunwu.chat_timeout', 300) + 60));
             $fullText = '';
             $usage = [];
+            $billing = [];
+            $record = null;
 
             try {
                 $this->streamYunwuChatText($messages, $model, function (string $delta) use (&$fullText) {
@@ -118,8 +120,8 @@ class AiWorkflowController extends Controller
                     'output_data' => $record->output_data,
                 ]);
             } catch (RunException $e) {
-                if (isset($record) && $record instanceof UserWorkflow) {
-                    $record->forceFill(['status' => -2, 'cost' => 0])->save();
+                if ($record instanceof UserWorkflow) {
+                    $this->markWorkflowPendingSettlement($record, $billing);
                 }
                 $this->emitSse('error', ['message' => '余额不足，请联系微信 colin2534 进行人工充值。']);
             } catch (\Throwable $e) {
@@ -232,6 +234,8 @@ class AiWorkflowController extends Controller
 
                 $existing = $this->findRecentDuplicateWorkflow($user->id, $type, $clientRequestId);
                 if ($existing) {
+                    $existing = $this->settlePendingWorkflowIfPossible($existing, $workflowConfig);
+
                     return response()->json([
                         'code' => 200,
                         'msg' => '提交成功',
@@ -267,7 +271,7 @@ class AiWorkflowController extends Controller
                     $this->chargeWorkflowUsage($user, $record, $workflowConfig, $result['billing'] ?? []);
                     $record = $record->fresh();
                 } catch (RunException $e) {
-                    $record->forceFill(['status' => -2, 'cost' => 0])->save();
+                    $this->markWorkflowPendingSettlement($record, $result['billing'] ?? []);
 
                     return response()->json([
                         'code' => 402,
@@ -346,6 +350,9 @@ class AiWorkflowController extends Controller
         if (!$workflow) {
             return response()->json(['code' => 400, 'msg' => '未找到该工作流记录']);
         }
+
+        $workflowConfig = config("center.workflow.{$workflow->type}", []);
+        $workflow = $this->settlePendingWorkflowIfPossible($workflow, is_array($workflowConfig) ? $workflowConfig : []);
 
         // 🚨 统一成功响应，前端依赖 res.data.status 判断进度
         return response()->json([
@@ -663,7 +670,7 @@ class AiWorkflowController extends Controller
 
     private function chargeWorkflowUsage(User $user, UserWorkflow $record, array $workflowConfig, array $billing): void
     {
-        $finalCost = round((float) ($billing['billable_cost'] ?? 0), 4);
+        $finalCost = $this->workflowBillingCost($billing);
         if ($finalCost <= 0) {
             return;
         }
@@ -693,6 +700,70 @@ class AiWorkflowController extends Controller
                 'cost' => $finalCost,
             ])->save();
         });
+    }
+
+    private function markWorkflowPendingSettlement(UserWorkflow $record, array $billing): void
+    {
+        $record->forceFill([
+            'status' => -2,
+            'is_fixed_fee' => false,
+            'fixed_fee_amount' => 0,
+            'cost' => $this->workflowBillingCost($billing),
+        ])->save();
+    }
+
+    private function settlePendingWorkflowIfPossible(UserWorkflow $workflow, array $workflowConfig): UserWorkflow
+    {
+        if ((int) $workflow->status !== -2) {
+            return $workflow;
+        }
+
+        $pendingCost = round((float) ($workflow->cost ?? 0), 4);
+        if ($pendingCost <= 0 || ! $workflow->user) {
+            return $workflow;
+        }
+
+        try {
+            DB::transaction(function () use ($workflow, $workflowConfig, $pendingCost) {
+                $locked = UserWorkflow::where('id', $workflow->id)->lockForUpdate()->first();
+                if (! $locked || (int) $locked->status !== -2) {
+                    return;
+                }
+
+                (new UserActions())->walletChange(
+                    point_type: 'balance',
+                    user_id: (int) $locked->user_id,
+                    type: false,
+                    price: $pendingCost,
+                    detail: 'AI工作流待结算扣费：'.($workflowConfig['name'] ?? $locked->type),
+                    order_id: null,
+                    transaction_type: UserTransaction::TransactionType_workflow,
+                    transaction_data: [
+                        'source' => 'ai_workflow_pending_settlement',
+                        'record_id' => (int) $locked->id,
+                        'workflow_type' => (string) $locked->type,
+                        'workflow_name' => $workflowConfig['name'] ?? null,
+                    ],
+                    transaction_at: Carbon::now()
+                );
+
+                $locked->forceFill([
+                    'status' => 2,
+                    'is_fixed_fee' => false,
+                    'fixed_fee_amount' => 0,
+                    'cost' => $pendingCost,
+                ])->save();
+            });
+        } catch (RunException) {
+            return $workflow->fresh() ?: $workflow;
+        }
+
+        return $workflow->fresh() ?: $workflow;
+    }
+
+    private function workflowBillingCost(array $billing): float
+    {
+        return round((float) ($billing['billable_cost'] ?? 0), 4);
     }
 
     private function yunwuBilling(): YunwuBilling
@@ -1008,6 +1079,10 @@ PROMPT;
 
         $items = $records->map(function ($item) use ($workflowConfigs) {
             $config = $workflowConfigs[$item->type] ?? [];
+            if ((int) $item->status === -2) {
+                $item = $this->settlePendingWorkflowIfPossible($item, is_array($config) ? $config : []);
+            }
+
             $modelName = $config['name'] ?? '未知工具';
             // 直接使用数据库中存储的 cost 字段
             $cost = $item->cost ?? 0;
@@ -1042,6 +1117,7 @@ PROMPT;
 
         // 2. 读取配置，方便前端知道该用哪个 Output 组件渲染
         $config = config('center.workflow.' . $record->type);
+        $record = $this->settlePendingWorkflowIfPossible($record, is_array($config) ? $config : []);
 
         return response()->json([
             'code' => 200,

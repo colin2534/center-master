@@ -72,7 +72,7 @@
                                 <Coins class="h-4 w-4" />
                                 <span>-{{ record.cost }} 余额</span>
                             </div>
-                            <span v-else-if="record.status === -2" class="text-xs font-bold text-amber-500">待充值结算</span>
+                            <span v-else-if="record.status === -2" class="text-xs font-bold text-amber-500">待结算 {{ record.cost }} 余额</span>
                             <span v-else class="text-sm font-medium text-slate-300">--</span>
                         </td>
 
