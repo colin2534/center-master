@@ -69,9 +69,9 @@ class Account extends Controller
                 'purpose' => $purpose,
             ]);
         } catch (\Throwable $e) {
-            Log::channel('error')->error($e->getMessage()."\r\n".$e->getTraceAsString());
+            Log::error($e->getMessage()."\r\n".$e->getTraceAsString());
 
-            return $this->Error($e->getMessage());
+            return $this->Error('短信发送失败，请稍后重试或联系管理员');
         }
     }
 
