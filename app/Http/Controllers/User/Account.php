@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers\User;
 
-use AlibabaCloud\Credentials\Credential;
 use AlibabaCloud\SDK\Captcha\V20230305\Captcha;
 use AlibabaCloud\SDK\Captcha\V20230305\Models\VerifyIntelligentCaptchaRequest;
 use AlibabaCloud\SDK\Dysmsapi\V20170525\Dysmsapi;
@@ -21,18 +20,10 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Psr\SimpleCache\InvalidArgumentException;
 
 class Account extends Controller
 {
-    /**
-     * h5登录，获取验证码
-     *
-     * @return JsonResponse
-     *
-     * @throws InvalidArgumentException
-     */
-    public function getCode(Request $request)
+    public function getCode(Request $request): JsonResponse
     {
         $validated = $request->validate([
             'phone' => 'required|regex:/^1[3-9]\d{9}$/',
@@ -46,140 +37,80 @@ class Account extends Controller
         ]);
 
         $phone = $validated['phone'];
-        $captcha_verify = $validated['captcha_verify'];
+        $captchaVerify = $validated['captcha_verify'];
         $key = $validated['key'];
 
-        // 解码aesKey
-        $priKey = openssl_get_privatekey(config('app.transport_crypto_private_key'));
-        openssl_private_decrypt(base64_decode($key), $aesKey, $priKey, OPENSSL_PKCS1_OAEP_PADDING);
-
         try {
-            // 阿里云验证码检验
-            $client = new Captcha(new Config([
-                'accessKeyId' => \config('aliyun.captcha.accesskey_id'),
-                'accessKeySecret' => \config('aliyun.captcha.accesskey_secret'),
-                'endpoint' => 'captcha.cn-shanghai.aliyuncs.com',
-                'connectTimeout' => 5000,
-                'readTimeout' => 5000,
-            ]));
-            $req = new VerifyIntelligentCaptchaRequest([
-                'sceneId' => \config('aliyun.captcha.sceneid.login'),
-                'captchaVerifyParam' => $captcha_verify,
+            $aesKey = $this->decryptAesKey($key);
+            if (! $aesKey) {
+                return $this->Error('登录失败，请刷新页面后重试');
+            }
+
+            if (! $this->verifyCaptcha($captchaVerify)) {
+                return $this->Error('验证码验证失败');
+            }
+
+            if (Cache::get(CacheKey::UserLoginSendCodeLock.$phone)) {
+                return $this->Error('验证码已发送，请 60 秒后重试');
+            }
+
+            $purpose = User::query()->where('phone', $phone)->exists() ? 'login' : 'reg';
+            $smsCode = (string) random_int(1000, 9999);
+            $this->sendSmsCode($phone, $smsCode, $purpose);
+
+            Cache::put(CacheKey::UserLoginSendCodeLock.$phone, true, 60);
+            Cache::put(CacheKey::UserLoginSendCode.$phone, [
+                'code' => $smsCode,
+                'aes_key' => $aesKey,
+                'purpose' => $purpose,
+            ], 600);
+
+            return $this->Success([
+                'purpose' => $purpose,
             ]);
-            $resp = $client->verifyIntelligentCaptcha($req);
-            if (! $resp->body->result->verifyResult) {
-                return $this->Error('验证码发送失败');
-            }
-
-            // 发送验证码，检查是否已过60s
-            $lock = Cache::get(CacheKey::UserLoginSendCodeLock.$phone);
-            if ($lock) {
-                return $this->Error('验证码发送失败，请'.(time() - $lock).'秒后重试');
-            }
-
-            $smsCode = rand(1000, 9999);
-            if (\config('aliyun.sms.debug')) { // 调试模式，将验证码写入日志
-                Log::debug('登录验证码: '.$smsCode);
-            } else {
-                $sms_client = new Dysmsapi(
-                    new Config([
-                        'credential' => new Credential,
-                        'accessKeyId' => \config('aliyun.sms.accesskey_id'),
-                        'accessKeySecret' => \config('aliyun.sms.accesskey_secret'),
-                        'endpoint' => 'dysmsapi.aliyuncs.com',
-                        'connectTimeout' => 5000,
-                        'readTimeout' => 5000,
-                    ])
-                );
-                $sendSmsRequest = new SendSmsRequest([
-                    'signName' => \config('aliyun.sms.sign_name'),
-                    'templateCode' => \config('aliyun.sms.template_code.checkcode'),
-                    'phoneNumbers' => $phone,
-                    'templateParam' => json_encode([
-                        'code' => $smsCode,
-                    ]),
-                ]);
-                $sms_client->sendSms($sendSmsRequest);
-            }
-
-            // 写入锁
-            Cache::set(CacheKey::UserLoginSendCodeLock.$phone, time() + 60, 60);
-            // 写入验证码
-            Cache::set(CacheKey::UserLoginSendCode.$phone, [$smsCode, $aesKey], 600); // 验证码10分钟内有效
-
-            return $this->Success('');
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
             Log::channel('error')->error($e->getMessage()."\r\n".$e->getTraceAsString());
 
             return $this->Error($e->getMessage());
         }
     }
 
-    /**
-     * 用户登录接口
-     */
     public function login(Request $request): JsonResponse
     {
         try {
-            // 验证请求参数
             $validated = $request->validate([
                 'phone' => 'required|regex:/^1[3-9]\d{9}$/',
                 'code' => 'required|array',
-                'share' => 'numeric',
+                'share' => 'nullable|numeric',
             ], [
                 'phone.required' => '请输入手机号',
                 'phone.regex' => '手机号格式不正确',
                 'code.required' => '请输入验证码',
                 'code.array' => '请输入验证码',
             ]);
+
             $phone = $validated['phone'];
             $code = $validated['code'];
-            $share = $validated['share'];
-            // 加载缓存内保存的验证码和加密key
-            $d = Cache::get(CacheKey::UserLoginSendCode.$phone);
-            if (! $d) {
+            $share = (int) ($validated['share'] ?? 0);
+
+            $cachedCode = Cache::get(CacheKey::UserLoginSendCode.$phone);
+            if (! $cachedCode) {
+                return $this->Error('验证码错误或已过期');
+            }
+
+            $plainCode = $this->decryptSmsCode($code, $cachedCode['aes_key'] ?? null);
+            if ($plainCode === false || $plainCode !== (string) ($cachedCode['code'] ?? '')) {
                 return $this->Error('验证码错误');
             }
-            // 解密客户端提交的code
-            $decode = openssl_decrypt(
-                data: base64_decode($code['data']),
-                cipher_algo: 'aes-256-cbc',
-                passphrase: base64_decode($d[1]),
-                options: OPENSSL_RAW_DATA,
-                iv: base64_decode($code['iv'])
-            );
-            // 比对
-            if ($decode === false || $decode != $d[0]) {
-                return $this->Error('验证码错误');
-            }
-            // 检查账号信息
+
             $user = User::query()->where('phone', $phone)->first();
             if (! $user) {
-                // 新注册
                 $user = User::RegisterNewUser($phone, substr($phone, 0, 3).'****'.substr($phone, -4));
-                if ($share) { // 有邀请人
-                    DB::transaction(function () use ($share, $user) {
-                        $share_user = User::find($share);
-                        if ($share_user) {
-                            $action = new UserActions;
-                            $action->walletChange(
-                                point_type: 'balance',
-                                user_id: $share_user->id,
-                                type: true,
-                                price: 5,
-                                detail: '邀请新用户获赠余额',
-                                order_id: null,
-                                transaction_type: UserTransaction::TransactionType_SystemGift,
-                                transaction_data: [
-                                    'new_user_id' => $user->id,
-                                ],
-                                transaction_at: Carbon::now()
-                            );
-                        }
-                    });
-                }
+                $this->rewardInviter($share, $user);
             }
-            // 登录用户
+
+            Cache::forget(CacheKey::UserLoginSendCode.$phone);
+
             Auth::guard('web')->login($user, true);
             $request->session()->regenerate();
 
@@ -189,14 +120,11 @@ class Account extends Controller
                 'nick_name' => $user->nick_name,
                 'group_id' => $user->group_id,
             ], '登录成功');
-        } catch (\Exception $exception) {
+        } catch (\Throwable $exception) {
             return $this->Error($exception->getMessage());
         }
     }
 
-    /**
-     * 用户登出接口
-     */
     public function logout(Request $request): JsonResponse
     {
         Auth::logout();
@@ -205,9 +133,6 @@ class Account extends Controller
         return $this->Success(null, '登出成功');
     }
 
-    /**
-     * 获取当前登录用户信息
-     */
     public function info(Request $request): JsonResponse
     {
         $user = $request->user('web');
@@ -221,20 +146,127 @@ class Account extends Controller
             $group = UserGroup::find($user->group_id);
         }
 
-        $r = [
+        $wallet = $user->wallet;
+
+        return $this->Success([
             'user_id' => $user->id,
             'phone' => $user->phone,
             'nick_name' => $user->nick_name,
             'created_at' => $user->created_at->format(DATE_W3C),
             'group_id' => $user->group_id,
             'group_name' => $user->group_id ? ($group?->name ?? '注册会员') : '注册会员',
-        ];
-        $wallet = $user->wallet;
-        $r['wallet'] = [
-            'balance' => $wallet->balance ?? 0,
-            'workflow_points' => $wallet->workflow_points ?? 0,
-        ];
+            'wallet' => [
+                'balance' => $wallet->balance ?? 0,
+                'workflow_points' => $wallet->workflow_points ?? 0,
+            ],
+        ]);
+    }
 
-        return $this->Success($r);
+    private function decryptAesKey(string $key): ?string
+    {
+        $privateKey = openssl_get_privatekey(config('app.transport_crypto_private_key'));
+        if (! $privateKey) {
+            return null;
+        }
+
+        $ok = openssl_private_decrypt(base64_decode($key), $aesKey, $privateKey, OPENSSL_PKCS1_OAEP_PADDING);
+
+        return $ok ? $aesKey : null;
+    }
+
+    private function verifyCaptcha(string $captchaVerify): bool
+    {
+        $client = new Captcha(new Config([
+            'accessKeyId' => config('aliyun.captcha.accesskey_id'),
+            'accessKeySecret' => config('aliyun.captcha.accesskey_secret'),
+            'endpoint' => 'captcha.cn-shanghai.aliyuncs.com',
+            'connectTimeout' => 5000,
+            'readTimeout' => 5000,
+        ]));
+
+        $request = new VerifyIntelligentCaptchaRequest([
+            'sceneId' => config('aliyun.captcha.sceneid.login'),
+            'captchaVerifyParam' => $captchaVerify,
+        ]);
+
+        $response = $client->verifyIntelligentCaptcha($request);
+
+        return (bool) ($response->body->result->verifyResult ?? false);
+    }
+
+    private function sendSmsCode(string $phone, string $smsCode, string $purpose): void
+    {
+        if (config('aliyun.sms.debug')) {
+            Log::debug("User {$purpose} sms code for {$phone}: {$smsCode}");
+
+            return;
+        }
+
+        $templateCode = config("aliyun.sms.template_code.{$purpose}")
+            ?: config('aliyun.sms.template_code.checkcode');
+
+        if (! $templateCode) {
+            throw new \RuntimeException('短信模板未配置');
+        }
+
+        $client = new Dysmsapi(new Config([
+            'accessKeyId' => config('aliyun.sms.accesskey_id'),
+            'accessKeySecret' => config('aliyun.sms.accesskey_secret'),
+            'endpoint' => 'dysmsapi.aliyuncs.com',
+            'connectTimeout' => 5000,
+            'readTimeout' => 5000,
+        ]));
+
+        $client->sendSms(new SendSmsRequest([
+            'signName' => config('aliyun.sms.sign_name'),
+            'templateCode' => $templateCode,
+            'phoneNumbers' => $phone,
+            'templateParam' => json_encode([
+                'code' => $smsCode,
+            ]),
+        ]));
+    }
+
+    private function decryptSmsCode(array $code, ?string $aesKey): string|false
+    {
+        if (! $aesKey || empty($code['data']) || empty($code['iv'])) {
+            return false;
+        }
+
+        return openssl_decrypt(
+            data: base64_decode($code['data']),
+            cipher_algo: 'aes-256-cbc',
+            passphrase: base64_decode($aesKey),
+            options: OPENSSL_RAW_DATA,
+            iv: base64_decode($code['iv'])
+        );
+    }
+
+    private function rewardInviter(int $share, User $user): void
+    {
+        if (! $share) {
+            return;
+        }
+
+        DB::transaction(function () use ($share, $user) {
+            $shareUser = User::find($share);
+            if (! $shareUser) {
+                return;
+            }
+
+            (new UserActions)->walletChange(
+                point_type: 'balance',
+                user_id: $shareUser->id,
+                type: true,
+                price: 5,
+                detail: '邀请新用户获赠余额',
+                order_id: null,
+                transaction_type: UserTransaction::TransactionType_SystemGift,
+                transaction_data: [
+                    'new_user_id' => $user->id,
+                ],
+                transaction_at: Carbon::now()
+            );
+        });
     }
 }

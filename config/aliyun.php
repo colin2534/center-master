@@ -1,24 +1,27 @@
 <?php
 
-/**
- * 阿里云短信发送配置
- */
 return [
-    'sms' => [ // 短信配置
-        'debug' => env('SMSSEND_DEBUG', false), // 调试模式下，发送内容会写入日志
+    'sms' => [
+        'debug' => env('SMSSEND_DEBUG', false),
         'accesskey_id' => env('ALIYUN_SENDSMS_ACCESSKEY_ID'),
         'accesskey_secret' => env('ALIYUN_SENDSMS_ACCESSKEY_SECRET'),
-        'sign_name' => env('ALIYUN_SENDSMS_SIGNNAME'), // 短信签名
-        'template_code' => [ // 短信模板代码
-            'checkcode' => env('ALIYUN_SENDSMS_TEMPLATECODE_CHECKCODE'), // 登录验证码模板
+        'sign_name' => env('ALIYUN_SENDSMS_SIGNNAME'),
+        'template_code' => [
+            'checkcode' => env('ALIYUN_SENDSMS_TEMPLATECODE_CHECKCODE'),
+            'reg' => env('ALIYUN_SENDSMS_TEMPLATECODE_REG', env('ALIYUN_SENDSMS_TEMPLATECODE_CHECKCODE')),
+            'login' => env('ALIYUN_SENDSMS_TEMPLATECODE_LOGIN', env('ALIYUN_SENDSMS_TEMPLATECODE_CHECKCODE')),
+            'modify' => env('ALIYUN_SENDSMS_TEMPLATECODE_MODIFY'),
+            'reset' => env('ALIYUN_SENDSMS_TEMPLATECODE_RESET'),
+            'notify' => env('ALIYUN_SENDSMS_TEMPLATECODE_NOTIFY'),
+            'mp_bind' => env('ALIYUN_SENDSMS_TEMPLATECODE_MP_BIND'),
         ],
     ],
-    'captcha' => [ // 验证码配置
+    'captcha' => [
         'accesskey_id' => env('ALIYUN_CAPTCHA_ACCESSKEY_ID'),
         'accesskey_secret' => env('ALIYUN_CAPTCHA_ACCESSKEY_SECRET'),
-        'sceneid' => [ // 场景id
-            'login' => env('ALIYUN_CAPTCHA_LOGIN_SCENEID'), // 登录页
-            'testcard_login' => env('ALIYUN_CAPTCHA_TESTCARD_LOGIN_SCENEID'), // 测评卡登录页
+        'sceneid' => [
+            'login' => env('ALIYUN_CAPTCHA_LOGIN_SCENEID'),
+            'testcard_login' => env('ALIYUN_CAPTCHA_TESTCARD_LOGIN_SCENEID'),
         ],
     ],
 ];
