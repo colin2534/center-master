@@ -14,6 +14,10 @@ return [
     'default_monthly_limit' => (int) env('AI_GATEWAY_DEFAULT_MONTHLY_LIMIT', 10000),
     'default_daily_image_limit' => (int) env('AI_GATEWAY_DEFAULT_DAILY_IMAGE_LIMIT', 20),
     'default_monthly_image_limit' => (int) env('AI_GATEWAY_DEFAULT_MONTHLY_IMAGE_LIMIT', 200),
-    'default_chat_cost' => (float) env('AI_GATEWAY_DEFAULT_CHAT_COST', 1),
+    'default_chat_cost' => (float) env('AI_GATEWAY_DEFAULT_CHAT_COST', 0.01),
+    'default_chat_input_token_price' => (float) env('AI_GATEWAY_DEFAULT_CHAT_INPUT_TOKEN_PRICE', 5),
+    'default_chat_cached_input_token_price' => (float) env('AI_GATEWAY_DEFAULT_CHAT_CACHED_INPUT_TOKEN_PRICE', 0.5),
+    'default_chat_output_token_price' => (float) env('AI_GATEWAY_DEFAULT_CHAT_OUTPUT_TOKEN_PRICE', 30),
+    'default_chat_token_price_unit' => (int) env('AI_GATEWAY_DEFAULT_CHAT_TOKEN_PRICE_UNIT', 1000000),
     'default_image_cost' => (float) env('AI_GATEWAY_DEFAULT_IMAGE_COST', 20),
 ];

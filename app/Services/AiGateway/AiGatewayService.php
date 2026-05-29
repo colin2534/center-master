@@ -207,7 +207,11 @@ class AiGatewayService
                 'upstream_model' => $model,
                 'type' => $requestType === 'chat' ? 'chat' : 'image',
                 'enabled' => true,
-                'request_price' => $requestType === 'chat' ? (float) config('ai_gateway.default_chat_cost', 1) : 0,
+                'input_token_price' => $requestType === 'chat' ? $this->defaultChatInputPrice() : 0,
+                'output_token_price' => $requestType === 'chat' ? $this->defaultChatOutputPrice() : 0,
+                'cached_input_token_price' => $requestType === 'chat' ? $this->defaultChatCachedInputPrice() : 0,
+                'token_price_unit' => $requestType === 'chat' ? $this->defaultChatTokenPriceUnit() : 1000000,
+                'request_price' => 0,
                 'image_price' => $requestType === 'chat' ? 0 : (float) config('ai_gateway.default_image_cost', 20),
                 'billing_multiplier' => 2,
             ]);
@@ -287,18 +291,15 @@ class AiGatewayService
         }
 
         if ($usage && (($usage['prompt_tokens'] ?? 0) || ($usage['completion_tokens'] ?? 0))) {
-            $unit = max(1, (int) ($policy->token_price_unit ?: 1000000));
+            $unit = max(1, (int) ($policy->token_price_unit ?: $this->defaultChatTokenPriceUnit()));
             $cachedTokens = $this->cachedTokens($usage);
             $promptTokens = max(0, (int) ($usage['prompt_tokens'] ?? 0) - $cachedTokens);
             $completionTokens = (int) ($usage['completion_tokens'] ?? 0);
 
-            $input = ($promptTokens / $unit) * (float) $policy->input_token_price;
-            $cachedInput = ($cachedTokens / $unit) * (float) $policy->cached_input_token_price;
-            $output = ($completionTokens / $unit) * (float) $policy->output_token_price;
-            $tokenCost = ($input + $output) * (float) $policy->billing_multiplier;
-            if ($cachedInput > 0) {
-                $tokenCost = ($input + $cachedInput + $output) * (float) $policy->billing_multiplier;
-            }
+            $input = ($promptTokens / $unit) * $this->policyOrDefaultPrice($policy->input_token_price, $this->defaultChatInputPrice());
+            $cachedInput = ($cachedTokens / $unit) * $this->policyOrDefaultPrice($policy->cached_input_token_price, $this->defaultChatCachedInputPrice());
+            $output = ($completionTokens / $unit) * $this->policyOrDefaultPrice($policy->output_token_price, $this->defaultChatOutputPrice());
+            $tokenCost = ($input + $cachedInput + $output) * $this->billingMultiplier($policy);
             if ($tokenCost > 0) {
                 return round($tokenCost, 4);
             }
@@ -306,7 +307,7 @@ class AiGatewayService
 
         $upstream = (float) $policy->request_price > 0
             ? (float) $policy->request_price
-            : (float) config('ai_gateway.default_chat_cost', 1);
+            : (float) config('ai_gateway.default_chat_cost', 0.01);
 
         return round($upstream * $this->billingMultiplier($policy), 4);
     }
@@ -323,7 +324,7 @@ class AiGatewayService
 
         $upstream = (float) $policy->request_price > 0
             ? (float) $policy->request_price
-            : (float) config('ai_gateway.default_chat_cost', 1);
+            : (float) config('ai_gateway.default_chat_cost', 0.01);
 
         return round($upstream * $this->billingMultiplier($policy), 4);
     }
@@ -331,6 +332,31 @@ class AiGatewayService
     private function billingMultiplier(AiGatewayModelPolicy $policy): float
     {
         return (float) $policy->billing_multiplier > 0 ? (float) $policy->billing_multiplier : 2.0;
+    }
+
+    private function policyOrDefaultPrice(mixed $policyPrice, float $defaultPrice): float
+    {
+        return is_numeric($policyPrice) && (float) $policyPrice > 0 ? (float) $policyPrice : $defaultPrice;
+    }
+
+    private function defaultChatInputPrice(): float
+    {
+        return (float) config('ai_gateway.default_chat_input_token_price', 5);
+    }
+
+    private function defaultChatCachedInputPrice(): float
+    {
+        return (float) config('ai_gateway.default_chat_cached_input_token_price', 0.5);
+    }
+
+    private function defaultChatOutputPrice(): float
+    {
+        return (float) config('ai_gateway.default_chat_output_token_price', 30);
+    }
+
+    private function defaultChatTokenPriceUnit(): int
+    {
+        return max(1, (int) config('ai_gateway.default_chat_token_price_unit', 1000000));
     }
 
     private function cachedTokens(array $usage): int

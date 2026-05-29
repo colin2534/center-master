@@ -124,7 +124,11 @@ class YunwuBilling
             'upstream_model' => $model,
             'type' => $type,
             'enabled' => true,
-            'request_price' => $type === 'chat' ? (float) config('ai_gateway.default_chat_cost', 1) : 0,
+            'input_token_price' => $type === 'chat' ? $this->defaultChatInputPrice() : 0,
+            'output_token_price' => $type === 'chat' ? $this->defaultChatOutputPrice() : 0,
+            'cached_input_token_price' => $type === 'chat' ? $this->defaultChatCachedInputPrice() : 0,
+            'token_price_unit' => $type === 'chat' ? $this->defaultChatTokenPriceUnit() : 1000000,
+            'request_price' => $type === 'chat' ? 0 : 0,
             'image_price' => $type === 'image' ? (float) config('ai_gateway.default_image_cost', 20) : 0,
             'billing_multiplier' => 2,
         ]);
@@ -164,13 +168,13 @@ class YunwuBilling
     private function policyChatUpstreamCost(AiGatewayModelPolicy $policy, array $usage): float
     {
         if (($usage['prompt_tokens'] ?? 0) || ($usage['completion_tokens'] ?? 0)) {
-            $unit = max(1, (int) ($policy->token_price_unit ?: 1000000));
+            $unit = max(1, (int) ($policy->token_price_unit ?: $this->defaultChatTokenPriceUnit()));
             $cachedTokens = $this->cachedTokens($usage);
             $promptTokens = max(0, (int) ($usage['prompt_tokens'] ?? 0) - $cachedTokens);
             $completionTokens = (int) ($usage['completion_tokens'] ?? 0);
-            $inputCost = ($promptTokens / $unit) * (float) $policy->input_token_price;
-            $cachedCost = ($cachedTokens / $unit) * (float) $policy->cached_input_token_price;
-            $outputCost = ($completionTokens / $unit) * (float) $policy->output_token_price;
+            $inputCost = ($promptTokens / $unit) * $this->policyOrDefaultPrice($policy->input_token_price, $this->defaultChatInputPrice());
+            $cachedCost = ($cachedTokens / $unit) * $this->policyOrDefaultPrice($policy->cached_input_token_price, $this->defaultChatCachedInputPrice());
+            $outputCost = ($completionTokens / $unit) * $this->policyOrDefaultPrice($policy->output_token_price, $this->defaultChatOutputPrice());
             $tokenCost = $inputCost + $cachedCost + $outputCost;
 
             if ($tokenCost > 0) {
@@ -180,7 +184,7 @@ class YunwuBilling
 
         return (float) $policy->request_price > 0
             ? (float) $policy->request_price
-            : (float) config('ai_gateway.default_chat_cost', 1);
+            : (float) config('ai_gateway.default_chat_cost', 0.01);
     }
 
     private function policyImageUpstreamCost(AiGatewayModelPolicy $policy): float
@@ -199,6 +203,31 @@ class YunwuBilling
     private function multiplier(AiGatewayModelPolicy $policy): float
     {
         return (float) $policy->billing_multiplier > 0 ? (float) $policy->billing_multiplier : 2.0;
+    }
+
+    private function policyOrDefaultPrice(mixed $policyPrice, float $defaultPrice): float
+    {
+        return is_numeric($policyPrice) && (float) $policyPrice > 0 ? (float) $policyPrice : $defaultPrice;
+    }
+
+    private function defaultChatInputPrice(): float
+    {
+        return (float) config('ai_gateway.default_chat_input_token_price', 5);
+    }
+
+    private function defaultChatCachedInputPrice(): float
+    {
+        return (float) config('ai_gateway.default_chat_cached_input_token_price', 0.5);
+    }
+
+    private function defaultChatOutputPrice(): float
+    {
+        return (float) config('ai_gateway.default_chat_output_token_price', 30);
+    }
+
+    private function defaultChatTokenPriceUnit(): int
+    {
+        return max(1, (int) config('ai_gateway.default_chat_token_price_unit', 1000000));
     }
 
     private function cachedTokens(array $usage): int
