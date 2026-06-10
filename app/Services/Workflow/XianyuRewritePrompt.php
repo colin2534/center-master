@@ -9,7 +9,7 @@ class XianyuRewritePrompt
         return [
             [
                 'role' => 'system',
-                'content' => self::systemPrompt(),
+                'content' => self::systemPrompt()."\n\n".HumanizerPrompt::textLayer('xianyu'),
             ],
             [
                 'role' => 'user',

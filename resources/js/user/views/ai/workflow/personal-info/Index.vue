@@ -94,29 +94,40 @@
               <section>
                 <h4 class="text-xs font-black text-blue-600 uppercase tracking-widest mb-3">个人基础信息</h4>
                 <ul class="text-sm space-y-3 text-slate-600 font-medium">
-                  <li><span class="text-slate-400">所属行业：</span>教育培训行业，用科学测评与全程陪跑帮助全学段学生突破学习瓶颈、实现提分冲刺与长效规划</li>
-                  <li><span class="text-slate-400">职业身份：</span>我是“鲸贝·中高考提分冲刺营”的创始人/主理人，负责提分营的招生、运营以及学生与家长双轨全周期交付</li>
-                  <li><span class="text-slate-400">核心产品：</span>提供阶梯式提分方案：①基础版·提分靶点诊断包（2,980元）：1次ANPS测评+1v1解读+专属方案，适配需精准定位学习问题的全学段家庭；②进阶版·学生家长双维赋能包（3,980元）：基础版+家庭教养效能测评及1v1解读，适配提分遇阻且亲子沟通矛盾并存的全学段家庭；③卓越版·8周全周期提分训练营（7,980元）：学生端1次测评+4次解读+直播/录播课+社群/工具箱，家长端测评/解读+直播课+社群+AI智能体，适配中高考前8周左右短期密集冲刺提分的家庭；④尊享版·半年学业赋能陪跑计划（15,800元）：卓越版权益+半年1v1专属深度咨询（每月1-2次）+季度测评解读，适配需6个月系统干预的全学段家庭；⑤至尊版·全年学业赋能陪跑计划（29,800元）：卓越版权益+全年1v1专属深度咨询（每月1-2次）+季度测评解读，适配需12个月全周期陪伴的全学段家庭。通过“测-学-练-调-辅”五位一体闭环实现提分</li>
-                  <li><span class="text-slate-400">业务特色：</span>品牌拥有泰斗级学术基因，传承自中国天才儿童培养之父肖计划教授，汇聚哈佛、中大等顶尖专家；获国家版权局独家认证及20+项知识产权；行业首创“学生提分+家长赋能”双轨并行模式；全学科覆盖，因材施教；十年深耕已帮助100万+学子突破瓶颈。核心理念：用科学重塑教育，用方法点亮潜能，让每个孩子花最少的精力，拿最高的分数。没有提不了的分数，只有没找对方法的冲刺。</li>
+                  <li><span class="text-slate-400">所属行业：</span>英语教育行业，在线外教一对一平台，主要面向小初学生做英语启蒙、口语训练和校内英语辅助提升</li>
+                  <li><span class="text-slate-400">职业身份：</span>我是“鲸贝英语”品牌创始人，负责产品研发、流量运营，以及学员从咨询、排课、学习规划到交付反馈的全周期管理</li>
+                  <li><span class="text-slate-400">核心产品/服务：</span>自开发在线平台外教一对一课程，配套专属督学管家服务，包含专属排课、个性化学习规划、课后巩固练习、学习效果反馈和家长沟通</li>
+                  <li><span class="text-slate-400">业务特色：</span>固定外教、固定时间、免抢课；微信内直接上课；25 分钟短时高频；菲律宾外教高性价比，也可安排欧美外教；外教需持 TESOL/TEFL 等证书；助教跟进排课、提醒、反馈和异常处理</li>
                 </ul>
               </section>
 
               <section>
                 <h4 class="text-xs font-black text-fuchsia-600 uppercase tracking-widest mb-3">目标用户画像</h4>
                 <ul class="text-sm space-y-3 text-slate-600 font-medium">
-                  <li><span class="text-slate-400">年龄段：</span>全学段（重点为初一至高三）学生的家长（对外沟通对象为家长，学生为服务成果体现者）</li>
-                  <li><span class="text-slate-400">消费力：</span>客单价 2,980元 - 29,800元不等，覆盖短期诊断、8周冲刺到半年/全年长效陪跑需求。</li>
-                  <li><span class="text-slate-400">用户特征：</span>面临升学压力或希望提前打牢基础的家庭；孩子成绩陷入瓶颈期，家长高度重视教育但缺乏科学辅导方法，家庭因陪考产生严重内耗和焦虑。</li>
+                  <li><span class="text-slate-400">年龄段：</span>主力决策人是 25-45 岁妈妈，孩子多为 4-15 岁，重点覆盖幼儿园到初中阶段</li>
+                  <li><span class="text-slate-400">消费水平：</span>主力套餐可参考 3698 元/105 次课；菲律宾外教长期课包可做到 30+ 元/节；闲鱼侧可用 6.6 元体验课筛选真实意向</li>
+                  <li><span class="text-slate-400">地域：</span>线上承接全国订单，重点关注北上广深、新一线和二线重点城市的教育消费家庭</li>
+                  <li><span class="text-slate-400">用户特征：</span>高认知职场妈妈或全职妈妈，重视英语底层能力，关注新课标、听说能力、校内成绩和孩子未来真实交流能力</li>
+                  <li><span class="text-slate-400">决策关系：</span>妈妈通常是主要发起人和日常管理者，爸爸可能参与最终付款和长期套餐决策</li>
                 </ul>
               </section>
 
               <section>
                 <h4 class="text-xs font-black text-amber-600 uppercase tracking-widest mb-3">用户痛点与需求</h4>
                 <ul class="text-sm space-y-3 text-slate-600 font-medium">
-                  <li><span class="text-slate-400">现状：</span>学生端：盲目刷题效率低下，熬夜苦学但分数卡壳；方法错误导致假性掌握，一听就懂一做就错；心态崩盘，考前焦虑考场失准。家长端：焦虑无助成为压力源，不知如何有效帮助孩子；沟通无效导致亲子对立，关心则乱；盲目报班花费巨大但成绩不见提升。</li>
-                  <li><span class="text-slate-400">困扰：</span>眼看考试逼近，孩子成绩死活上不去，家长干着急使不上劲；传统补习班只灌输知识不解决底层学习能力，换了几个老师都没用；一管学习家里就鸡飞狗跳，孩子逆反，家长心力交瘁，陷入“越催越差，越差越催”的死循环。</li>
-                  <li><span class="text-slate-400">需求：</span>需要一套能精准定位孩子底层学习问题、不走弯路的科学提分方案；希望有专家全程陪跑指导，既教孩子“怎么学”，又教家长“怎么陪”；渴望短期内看到分数实质性跃升或长效激发学习动力，同时缓解家庭焦虑，让家从内耗战场变成提分港湾。</li>
-                  <li><span class="text-slate-400">障碍：</span>市面上提分营太多，担心是单纯灌输知识的传统补课班、难以落地的通用方法课，或只有情绪价值的励志课；觉得孩子平时上课已经很累，怕增加额外负担占用核心复习时间；怀疑“脑科学”和“潜能测评”是噱头，不相信能有跨越式突破；担心线上训练营缺乏监督，孩子不配合打卡学习最终钱打水漂。</li>
+                  <li><span class="text-slate-400">现状：</span>孩子学校英语学了几年，单词和笔试还可以，但听力口语弱，遇到真人外教容易卡；家长自己发音不准或没时间陪练</li>
+                  <li><span class="text-slate-400">困扰：</span>担心孩子变成“哑巴英语”；试过大班课或 App，但互动不足、没人监督；其他平台好老师难抢、老师经常换、课后反馈少</li>
+                  <li><span class="text-slate-400">需求：</span>想要固定外教、固定时间、微信内上课、课后有反馈；希望孩子不仅能应付考试，也能逐渐敢听、敢回应、敢表达</li>
+                  <li><span class="text-slate-400">障碍：</span>担心菲教口音、老师资质、线上课走神、平台服务跟不上、长线套餐试错成本高、孩子坚持不下来</li>
+                </ul>
+              </section>
+
+              <section>
+                <h4 class="text-xs font-black text-emerald-600 uppercase tracking-widest mb-3">内容与转化资产</h4>
+                <ul class="text-sm space-y-3 text-slate-600 font-medium">
+                  <li><span class="text-slate-400">内容线：</span>线索广告负责咨询转化；萌宠英语故事、幽蓝奇幻绘本、轻知识陪伴负责停留、关注、收藏和账号记忆点</li>
+                  <li><span class="text-slate-400">常用 CTA：</span>发孩子年龄、年级、英语基础，我帮你判断适不适合外教体验课；纠结菲教/欧美外教，也可以发预算和目标</li>
+                  <li><span class="text-slate-400">风险边界：</span>不承诺包开口、包提分、包过考试；不编造学员结果；不说菲教完全没口音；AI 数据中心等未稳定能力暂不宣传</li>
                 </ul>
               </section>
             </div>
@@ -132,10 +143,20 @@
               v-model="rawInput"
               class="w-full h-full min-h-[500px] bg-slate-50 border-2 border-slate-100 rounded-[2.5rem] p-10 pt-12 text-slate-700 text-lg leading-relaxed focus:bg-white focus:border-blue-500/30 focus:ring-4 focus:ring-blue-500/5 transition-all outline-none resize-none"
               placeholder="请参考左侧模板，在此处详细输入您的业务逻辑。例如：
-我的行业是...
-我的产品特色有...
-我的客户主要是...
-他们面临的痛点是..."
+所属行业：
+职业身份：
+核心产品/服务：
+业务特色：
+
+目标用户画像：
+用户现状：
+用户困扰：
+用户需求：
+购买障碍：
+
+价格/体验/售后规则：
+内容方向与转化动作：
+禁止或谨慎表达："
             ></textarea>
 
             <div class="absolute bottom-6 right-10 text-[10px] text-slate-300 font-mono">
@@ -169,6 +190,7 @@
           <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
             <div v-for="(opt, idx) in aiResult.motifs" :key="idx" @click="selectMotif(idx)" class="p-8 rounded-[2rem] border-2 cursor-pointer transition-all hover:-translate-y-1 flex flex-col justify-between" :class="selectedMotifIndex === idx ? 'border-fuchsia-600 bg-fuchsia-50/50 shadow-lg shadow-fuchsia-100' : 'border-slate-100 bg-white hover:border-slate-300'">
               <div class="w-8 h-8 rounded-full flex items-center justify-center font-black mb-4" :class="selectedMotifIndex === idx ? 'bg-fuchsia-600 text-white' : 'bg-slate-100 text-slate-400'">{{ idx + 1 }}</div>
+              <div class="text-xs font-black text-fuchsia-500 mb-3">{{ motifLabels[idx] }}</div>
               <p class="text-sm leading-relaxed text-slate-700 font-bold flex-1 whitespace-pre-wrap">{{ opt }}</p>
               <div v-if="selectedMotifIndex === idx" class="mt-4 text-xs font-black text-fuchsia-600 flex items-center gap-1"><CheckCircle :size="14"/> 已选中</div>
             </div>
@@ -225,6 +247,7 @@ export default defineComponent({
         panorama: '',
         motifs: [] as string[]
       },
+      motifLabels: ['痛点解决型', '身份认同型', '价值成长型'],
       selectedMotifIndex: null as number | null
     };
   },

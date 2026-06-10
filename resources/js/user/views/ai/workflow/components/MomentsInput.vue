@@ -40,21 +40,6 @@
               </div>
             </div>
 
-            <div class="flex items-center gap-2 px-3 py-1.5 bg-slate-50 rounded-xl border border-slate-200">
-              <span class="text-xs font-bold text-slate-600 flex items-center gap-1.5">
-                <ImageIcon size="14" class="text-indigo-500" /> 自动配图
-              </span>
-              <label class="relative inline-flex items-center cursor-pointer">
-                <input
-                  type="checkbox"
-                  class="sr-only peer"
-                  :checked="modelValue.need_image === true"
-                  @change="updateField('need_image', $event.target.checked)"
-                >
-                <div class="w-9 h-5 bg-slate-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500 shadow-inner"></div>
-              </label>
-            </div>
-
           </div>
         </div>
       </div>
@@ -83,15 +68,15 @@
 </template>
 
 <script>
-import { Sparkles, Target, Image as ImageIcon, Database, Fingerprint } from 'lucide-vue-next';
+import { Sparkles, Target, Database, Fingerprint } from 'lucide-vue-next';
 
 export default {
   name: 'MomentsInput',
-  components: { Sparkles, Target, ImageIcon, Database, Fingerprint },
+  components: { Sparkles, Target, Database, Fingerprint },
   props: {
     modelValue: {
       type: Object,
-      default: () => ({ prompt: '', conversion_goal: '灵感型', need_image: false })
+      default: () => ({ prompt: '', conversion_goal: '灵感型' })
     },
     config: { type: Object, default: () => ({}) }
   },
@@ -122,12 +107,6 @@ export default {
           this.updateField('conversion_goal', newGoals[0]);
         }
       }
-    }
-  },
-  mounted() {
-    // 确保生图开关默认存在且为 false
-    if (typeof this.modelValue.need_image === 'undefined') {
-      this.updateField('need_image', false);
     }
   },
   methods: {

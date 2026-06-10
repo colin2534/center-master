@@ -16,6 +16,7 @@ import {
   Mic2,
   Package,
   PenTool,
+  Radar,
   Settings,
   Sparkles,
   Smartphone,
@@ -44,6 +45,7 @@ const expandedMenus = ref<string[]>(['IP资产库', '内容生产', '私域', '�
 
 const menuItems: MenuItem[] = [
   { title: '工作台', icon: Home, route: '/' },
+  { title: '鲸贝英语运营地图', icon: Radar, route: '/operation/gemsbaby' },
   { title: '模型中转', icon: KeyRound, route: '/settings/api-gateway' },
   {
     title: 'IP资产库',

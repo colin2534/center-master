@@ -122,6 +122,7 @@ Route::group([
     $router->get('/ai/workflow/config', 'WorkflowConfigController@index'); // 1. 获取工作流配置列表 (刚才 404 的那个)
     $router->post('/ai/workflow/run', 'AiWorkflowController@run'); // 2. 创建 AI工作流任务
     $router->post('/ai/workflow/stream', 'AiWorkflowController@stream'); // 2.1 流式创建 AI工作流任务
+    $router->post('/ai/workflow/moments-image', 'AiWorkflowController@generateMomentsImage'); // 2.2 确认朋友圈文案后补图
     $router->post('/ai/workflow/check', 'AiWorkflowController@check'); // 3. 检查AI工作流任务状态
     $router->get('/ai/workflow/records', 'AiWorkflowController@records'); // 4. 获取运行记录列表 (把这一行也挪进来，保持整齐)
     $router->post('/attachment/upload', 'AttachmentController@upload');  // 5.附件上传

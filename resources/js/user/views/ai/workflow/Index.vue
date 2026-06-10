@@ -64,9 +64,6 @@
             <img :src="currentConfig.cover" class="h-20 w-20 rounded-3xl object-cover bg-slate-50" />
             <div>
               <h2 class="text-2xl font-black text-slate-900">{{ currentConfig.name }}</h2>
-              <p class="mt-1 text-xs font-bold text-blue-600 uppercase">
-                {{ currentConfig.is_fixed_fee ? `固定消耗 ${currentConfig.base_fee || currentConfig.fee || 0} 余额` : '按云雾实际消耗 × 2 扣除余额' }}
-              </p>
             </div>
           </div>
 
@@ -127,7 +124,29 @@
                       ]"
                     >
                       <div class="whitespace-pre-wrap">{{ message.content }}<span v-if="message.streaming" class="ml-1 inline-block h-4 w-2 animate-pulse rounded bg-cyan-500 align-middle"></span></div>
-                      <div class="mt-2 flex justify-end gap-3 text-xs text-slate-400">
+                      <div v-if="message.imageLoading || message.imageUrl || message.imageError" class="mt-4 rounded-2xl border border-slate-100 bg-slate-50 p-3">
+                        <div v-if="message.imageLoading" class="flex items-center gap-2 text-xs font-bold text-cyan-600">
+                          <span class="inline-block h-3 w-3 animate-spin rounded-full border-2 border-cyan-200 border-t-cyan-600"></span>
+                          配图生成中...
+                        </div>
+                        <div v-else-if="message.imageUrl" class="space-y-3">
+                          <img :src="message.imageUrl" alt="朋友圈配图" class="aspect-square w-full max-w-[320px] rounded-2xl object-cover shadow-sm" />
+                          <div class="flex flex-wrap gap-2">
+                            <button class="rounded-xl bg-cyan-600 px-3 py-2 text-xs font-bold text-white hover:bg-cyan-700" @click="downloadMessageImage(message.imageUrl)">下载配图</button>
+                            <button class="rounded-xl bg-white px-3 py-2 text-xs font-bold text-slate-500 hover:bg-slate-100" @click="generateImageForMessage(message)">重新补图</button>
+                          </div>
+                        </div>
+                        <div v-else class="text-xs font-bold text-red-500">{{ message.imageError }}</div>
+                      </div>
+                      <div class="mt-2 flex flex-wrap justify-end gap-3 text-xs text-slate-400">
+                        <button
+                          v-if="selectedType === 'private_domain_moments' && message.role === 'assistant' && message.content && !message.streaming"
+                          class="hover:text-cyan-600 disabled:cursor-not-allowed disabled:text-slate-300"
+                          :disabled="message.imageLoading"
+                          @click="generateImageForMessage(message)"
+                        >
+                          {{ message.imageUrl ? '重新补图' : '确认文案并补图' }}
+                        </button>
                         <button v-if="message.role === 'assistant' && message.content" class="hover:text-cyan-600" @click="copyMessage(message.content)">复制</button>
                         <button v-if="message.role === 'user'" class="hover:text-cyan-600" @click="editMessage(message.content)">编辑</button>
                       </div>
@@ -332,6 +351,7 @@ export default {
           if (this.$route.query.type) {
             this.selectedType = this.$route.query.type;
             this.resetTask();
+            this.applyRoutePrefill();
             this.loadConversations();
           }
         }
@@ -349,6 +369,7 @@ export default {
       // 如果是带 type 的 URL，直接进入执行界面（小绿书等）
       this.selectedType = type;
       this.currentStep = 'execution';
+      this.applyRoutePrefill();
       this.loadConversations();
     } else if (category) {
       // 如果是带 category 的 URL，进入列表选择界面（视频生成等）
@@ -357,6 +378,31 @@ export default {
     }
   },
   methods: {
+    applyRoutePrefill() {
+      const query = this.$route.query || {};
+      const nextData = {};
+
+      if (typeof query.prompt === 'string' && query.prompt.trim()) {
+        nextData.prompt = query.prompt;
+      }
+      if (typeof query.target === 'string' && query.target.trim()) {
+        nextData.target = query.target;
+      }
+      if (typeof query.conversion_goal === 'string' && query.conversion_goal.trim()) {
+        nextData.conversion_goal = query.conversion_goal;
+      }
+      if (typeof query.project === 'string' && query.project.trim()) {
+        nextData.project = query.project;
+      }
+      if (query.need_image === '1' || query.need_image === 'true') {
+        nextData.need_image = true;
+        nextData.is_need_image = true;
+      }
+
+      if (Object.keys(nextData).length > 0) {
+        this.formData = { ...this.formData, ...nextData };
+      }
+    },
     fetchTemplates() {
       this.configLoading = true;
       const self = this;
@@ -643,6 +689,78 @@ export default {
         textArea.select();
         document.execCommand('copy');
         document.body.removeChild(textArea);
+      }
+    },
+    extractMomentScript(text) {
+      const value = String(text || '').trim();
+      const match = value.match(/【朋友圈文案】\s*([\s\S]*?)(?:\n\s*【策略分析】|$)/);
+      return (match ? match[1] : value).trim();
+    },
+    async generateImageForMessage(message) {
+      if (!message || !message.content || message.imageLoading) return;
+
+      message.imageLoading = true;
+      message.imageError = '';
+      this.saveActiveConversation();
+
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 360000);
+
+      try {
+        const response = await fetch('/user/ai/workflow/moments-image', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+          },
+          signal: controller.signal,
+          body: JSON.stringify({
+            script: this.extractMomentScript(message.content),
+            input_data: this.formData || {},
+            client_request_id: `${this.buildClientRequestId()}_img_${Date.now()}`,
+          }),
+        });
+
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || data.code !== 200) {
+          throw new Error(data.msg || '图片生成失败，请稍后重试');
+        }
+
+        message.imageUrl = data.data?.image_url || data.data?.output_data?.ImageUrl || '';
+        message.imagePrompt = data.data?.image_prompt || data.data?.output_data?.ImagePrompt || '';
+        if (!message.imageUrl) {
+          throw new Error('图片生成结果为空，请重试');
+        }
+      } catch (e) {
+        message.imageError = e.name === 'AbortError'
+          ? '图片生成超过 6 分钟仍未返回，请稍后重试。'
+          : (e.message || '图片生成失败，请稍后重试');
+      } finally {
+        window.clearTimeout(timeoutId);
+        message.imageLoading = false;
+        this.saveActiveConversation();
+      }
+    },
+    async downloadMessageImage(imageUrl) {
+      if (!imageUrl) return;
+      try {
+        const response = await fetch(imageUrl);
+        const blob = await response.blob();
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `moment_image_${Date.now()}.png`;
+        document.body.appendChild(a);
+        a.click();
+        window.URL.revokeObjectURL(url);
+        document.body.removeChild(a);
+      } catch (e) {
+        const a = document.createElement('a');
+        a.href = imageUrl;
+        a.download = `moment_image_${Date.now()}.png`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
       }
     },
     editMessage(text) {
