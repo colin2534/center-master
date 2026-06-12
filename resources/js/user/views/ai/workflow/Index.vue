@@ -48,6 +48,13 @@
           <span>←</span> 返回工作流中心
         </button>
 
+        <LocalMaterialPanel
+          v-if="localMaterialSource"
+          :source="localMaterialSource"
+          :workflow-type="selectedType"
+          @use-material="applyLocalMaterial"
+        />
+
         <div v-if="currentConfig" class="rounded-[3rem] border border-gray-50 bg-white p-8 md:p-12 shadow-[0_30px_80px_rgba(0,0,0,0.04)] relative overflow-hidden">
 
           <transition name="fade">
@@ -256,6 +263,7 @@ import CopywritingExtractInput from './components/CopywritingExtractInput.vue';
 import CopywritingExtractOutput from './components/CopywritingExtractOutput.vue';
 import GenRolePictureInput from './components/GenRolePictureInput.vue';
 import GenRolePictureOutput from './components/GenRolePictureOutput.vue';
+import LocalMaterialPanel from './components/LocalMaterialPanel.vue';
 
 export default {
   name: 'AiWorkflowIndex',
@@ -263,7 +271,7 @@ export default {
     Database, ArrowLeft, Sparkles,
     MomentsInput, MomentsOutput, AiPlusInput, AiPlusOutput,
     CopywritingInput, CopywritingOutput, ImageInput, ImageOutput, XiaohongshuInput, XiaohongshuOutput, XianyuInput, XianyuOutput, VideoTextToVideoInput,
-    VideoChannelInput, VideoChannelOutput,DouyinInput,DouyinOutput,CopywritingExtractInput, CopywritingExtractOutput,GenRolePictureInput,GenRolePictureOutput,
+    VideoChannelInput, VideoChannelOutput,DouyinInput,DouyinOutput,CopywritingExtractInput, CopywritingExtractOutput,GenRolePictureInput,GenRolePictureOutput,LocalMaterialPanel,
   },
   data() {
     return {
@@ -307,6 +315,11 @@ export default {
     },
     isStreamWorkflow() {
       return this.streamTypes.includes(this.selectedType);
+    },
+    localMaterialSource() {
+      if (this.selectedType === 'xiaohongshu_bomb') return 'xhs';
+      if (this.selectedType === 'public_domain_xianyu_rewrite') return 'xianyu';
+      return '';
     },
     canSubmit() {
       // 兼容所有表单：只要 formData 里面有值（比如 prompt 或者 content 填了）就可以提交
@@ -378,6 +391,41 @@ export default {
     }
   },
   methods: {
+    applyLocalMaterial(payload) {
+      const prompt = payload?.prompt || '';
+      if (!prompt) return;
+
+      this.outputData = null;
+      this.error = null;
+      this.chatMessages = [];
+      this.chatInput = '';
+      this.activeConversationId = '';
+
+      if (this.selectedType === 'xiaohongshu_bomb') {
+        this.formData = {
+          ...(this.formData || {}),
+          prompt,
+          target: '种草安利',
+          conversion_goal: '种草转化',
+          need_image: this.formData?.need_image ?? false,
+        };
+        return;
+      }
+
+      if (this.selectedType === 'public_domain_xianyu_rewrite') {
+        this.formData = {
+          ...(this.formData || {}),
+          prompt,
+          conversion_goal: '提升咨询转化',
+        };
+        return;
+      }
+
+      this.formData = {
+        ...(this.formData || {}),
+        prompt,
+      };
+    },
     applyRoutePrefill() {
       const query = this.$route.query || {};
       const nextData = {};
@@ -660,6 +708,32 @@ export default {
         throw new Error(payload.message || 'AI 服务暂时繁忙，请稍后重试');
       } else if (eventName === 'done') {
         this.recordId = payload.record_id || this.recordId;
+        if (!assistantMessage.content) {
+          assistantMessage.content = this.extractStreamDoneContent(payload);
+          this.saveActiveConversation();
+          this.scrollChatToBottom();
+        }
+      }
+    },
+    extractStreamDoneContent(payload) {
+      const output = payload?.output_data || payload?.data?.output_data || payload || {};
+      if (typeof output === 'string') return output;
+
+      const candidates = [
+        output.Script,
+        output.script,
+        output.output,
+        output.Output,
+        output.content,
+        output.text,
+      ];
+      const value = candidates.find(item => typeof item === 'string' && item.trim());
+      if (value) return value;
+
+      try {
+        return JSON.stringify(output, null, 2);
+      } catch (e) {
+        return '';
       }
     },
     sendRevision() {

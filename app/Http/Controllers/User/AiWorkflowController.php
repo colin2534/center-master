@@ -12,6 +12,7 @@ use App\Services\Workflow\MomentsContentPrompt;
 use App\Services\Workflow\HumanizerPrompt;
 use App\Services\Workflow\ProductAssetCleanerPrompt;
 use App\Services\Workflow\YunwuBilling;
+use App\Services\Workflow\XiaohongshuContentPrompt;
 use App\Services\Workflow\XianyuRewritePrompt;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
@@ -89,6 +90,7 @@ class AiWorkflowController extends Controller
             try {
                 $this->streamYunwuChatText($messages, $model, function (string $delta) use (&$fullText) {
                     $fullText .= $delta;
+                    $this->emitSse('delta', ['content' => $delta]);
                 }, $usage);
 
                 $billing = $this->yunwuBilling()->chat($model, $usage, ['usage' => $usage]);
@@ -109,10 +111,6 @@ class AiWorkflowController extends Controller
 
                 $this->chargeWorkflowUsage($user, $record, $workflowConfig, $billing);
                 $record = $record->fresh();
-
-                if ($fullText !== '') {
-                    $this->emitSse('delta', ['content' => $fullText]);
-                }
 
                 $this->emitSse('done', [
                     'record_id' => (int) $record->id,
@@ -225,7 +223,7 @@ class AiWorkflowController extends Controller
         }
 
         $provider = $workflowConfig['provider'] ?? null;
-        if (in_array($provider, ['yunwu_chat', 'yunwu_moments', 'yunwu_xianyu', 'yunwu_image'], true)) {
+        if (in_array($provider, ['yunwu_chat', 'yunwu_moments', 'yunwu_xiaohongshu', 'yunwu_xianyu', 'yunwu_image'], true)) {
             try {
                 @set_time_limit(max(360, (int) config('center.workflow.yunwu.chat_timeout', 300) + 60));
 
@@ -248,6 +246,7 @@ class AiWorkflowController extends Controller
 
                 $result = match ($provider) {
                     'yunwu_moments' => $this->callYunwuMomentsGenerator($normalizedInput, $workflowConfig),
+                    'yunwu_xiaohongshu' => $this->callYunwuXiaohongshuGenerator($normalizedInput, $workflowConfig),
                     'yunwu_xianyu' => $this->callYunwuXianyuRewrite($normalizedInput, $workflowConfig),
                     'yunwu_image' => $this->callYunwuImageWorkflow($normalizedInput, $workflowConfig),
                     default => $this->callYunwuProductAssetCleaner($normalizedInput, $workflowConfig),
@@ -717,6 +716,52 @@ PROMPT;
             ],
             'token_usage' => (int) ($chat['usage']['total_tokens'] ?? 0),
             'billing' => $chat['billing'] ?? [],
+        ];
+    }
+
+    private function callYunwuXiaohongshuGenerator(array $normalizedInput, array $workflowConfig): array
+    {
+        $model = (string) ($workflowConfig['model'] ?? config('center.workflow.yunwu.chat_model', 'gpt-5.5'));
+        $imageModel = (string) ($workflowConfig['image_model'] ?? config('center.workflow.yunwu.image_model', 'gpt-image-2'));
+
+        $chat = $this->callYunwuChatJson(
+            XiaohongshuContentPrompt::messages($normalizedInput),
+            $model,
+            0.45
+        );
+
+        $output = $this->parseYunwuJsonContent((string) $chat['content']);
+        foreach (['Script', 'StructureAnalysis'] as $key) {
+            if (!isset($output[$key]) || trim((string) $output[$key]) === '') {
+                throw new \RuntimeException('AI 生成结果不完整，请重试');
+            }
+        }
+
+        $imageUrl = '';
+        $imagePrompt = trim((string) ($output['ImagePrompt'] ?? ''));
+        $billings = [$chat['billing'] ?? []];
+        if ($this->isTruthy($normalizedInput['is_need_image'] ?? false) && $imagePrompt !== '') {
+            $image = $this->callYunwuImage($imagePrompt, $imageModel);
+            $imageUrl = (string) ($image['url'] ?? '');
+            $billings[] = $image['billing'] ?? [];
+        }
+
+        return [
+            'execute_id' => 'ai_'.str_replace('-', '', (string) \Illuminate\Support\Str::uuid()),
+            'output_data' => [
+                'Script' => (string) $output['Script'],
+                'StructureAnalysis' => (string) $output['StructureAnalysis'],
+                'TitleOptions' => is_array($output['TitleOptions'] ?? null) ? $output['TitleOptions'] : [],
+                'CoverTextOptions' => is_array($output['CoverTextOptions'] ?? null) ? $output['CoverTextOptions'] : [],
+                'Tags' => is_array($output['Tags'] ?? null) ? $output['Tags'] : [],
+                'CommentGuide' => (string) ($output['CommentGuide'] ?? ''),
+                'PrivateMessageScript' => (string) ($output['PrivateMessageScript'] ?? ''),
+                'ImagePlan' => is_array($output['ImagePlan'] ?? null) ? $output['ImagePlan'] : [],
+                'ImagePrompt' => $imagePrompt,
+                'ImageUrl' => $imageUrl,
+            ],
+            'token_usage' => (int) ($chat['usage']['total_tokens'] ?? 0),
+            'billing' => $this->yunwuBilling()->combine($billings),
         ];
     }
 

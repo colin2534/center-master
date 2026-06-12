@@ -384,18 +384,21 @@ return [
     'group_name' => '1. AI 获客流量联盟',
         'cover' => '/assets/xiaohongshu.png',
     'icon' => '📕',
-    // 计费配置（你可以根据实际情况调整）
     'token_ratio' => 15,
-    'base_fee' => 300,
+    'base_fee' => 0,
     'input_component' => 'XiaohongshuInput',
     'output_component' => 'XiaohongshuOutput',
     'require_personal_info' => true,
     'handler_class' => \App\Services\Workflow\Handlers\CopywritingCreateHandler::class,
-    'workflow_id' => '7627146507666800691',
+    'provider' => 'yunwu_xiaohongshu',
+    'model' => env('YUNWU_CHAT_MODEL', env('YUNWU_DEFAULT_MODEL', 'gpt-5.5')),
+    'image_model' => env('YUNWU_IMAGE_MODEL', 'gpt-image-2'),
+    'workflow_id' => 'yunwu_xiaohongshu_bomb',
     'category' => 'AI+流量获客',
     'input_mapping' => [
         'fields' => [
             'prompt'          => 'prompt',
+            'target'          => 'conversion_goal',
             'conversion_goal' => 'conversion_goal', // 👈 匹配你前端真实的传参名
             'need_image'      => 'is_need_image',   // 👈 生图开关的正确映射
             'panorama'        => 'panorama',

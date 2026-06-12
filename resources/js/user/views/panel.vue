@@ -96,6 +96,7 @@ const menuItems: MenuItem[] = [
       { title: '视频生成', icon: Video, route: '/ai/video' },
       { title: '图片生成', icon: Image, route: '/ai/image' },
       { title: '数字人', icon: Mic2, route: '/tools/digital-human' },
+      { title: '音色克隆', icon: Mic2, route: '/tools/voice-clone' },
       { title: '文案爬取和对标创作', icon: PenTool, route: '/ai/workflow?type=copywriting_extract' },
       { title: 'AI客服', icon: MessageCircle, route: '/tools/wechat-service' },
     ],

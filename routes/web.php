@@ -127,6 +127,14 @@ Route::group([
     $router->get('/ai/workflow/records', 'AiWorkflowController@records'); // 4. 获取运行记录列表 (把这一行也挪进来，保持整齐)
     $router->post('/attachment/upload', 'AttachmentController@upload');  // 5.附件上传
     $router->get('/ai/workflow/record/{id}', 'AiWorkflowController@show'); // 6.查看使用记录 // 查看单条明细
+    $router->get('/local-materials', 'LocalMaterialController@index');
+    $router->post('/local-materials/path', 'LocalMaterialController@updatePath');
+    $router->get('/local-materials/{source}/{id}', 'LocalMaterialController@show')->where(['source' => '[a-zA-Z0-9_-]+', 'id' => '[a-zA-Z0-9_-]+']);
+    $router->get('/local-materials/{source}/{id}/image/{index}', 'LocalMaterialController@image')->where(['source' => '[a-zA-Z0-9_-]+', 'id' => '[a-zA-Z0-9_-]+', 'index' => '[0-9]+']);
+
+    $router->get('/voice-clone/voices', 'VoiceCloneController@voices');
+    $router->post('/voice-clone/voices', 'VoiceCloneController@createVoice');
+    $router->post('/voice-clone/tts', 'VoiceCloneController@synthesize');
 
     // AI 获客 - 个性化信息知识库CRUD
     $router->get('personal-info/list', 'UserPersonalInfoController@index');

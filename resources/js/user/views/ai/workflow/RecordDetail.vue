@@ -90,6 +90,7 @@ import AiPlusOutput from './components/AiPlusOutput.vue';
 import HiddenOutput from './components/HiddenOutput.vue';
 import MomentsOutput from './components/MomentsOutput.vue';
 import XiaohongshuOutput from './components/XiaohongshuOutput.vue';
+import XianyuOutput from './components/XianyuOutput.vue';
 import VideoChannelOutput from './components/VideoChannelOutput.vue';
 import DouyinOutput from  './components/DouyinOutput.vue';
 import CopywritingExtractOutput from './components/CopywritingExtractOutput.vue';
@@ -112,6 +113,7 @@ const componentMap = {
   Hidden: HiddenOutput,
   MomentsOutput,
   XiaohongshuOutput,
+  XianyuOutput,
   VideoChannelOutput,
   DouyinOutput,
   CopywritingExtractOutput,

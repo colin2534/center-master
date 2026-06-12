@@ -41,11 +41,11 @@ class YunwuBilling
             return $this->minimumCharge('image', $model);
         }
 
-        if (in_array($provider, ['yunwu_chat', 'yunwu_moments', 'yunwu_xianyu'], true)) {
+        if (in_array($provider, ['yunwu_chat', 'yunwu_moments', 'yunwu_xiaohongshu', 'yunwu_xianyu'], true)) {
             $model = (string) ($workflowConfig['model'] ?? config('center.workflow.yunwu.chat_model', 'gpt-5.5'));
             $charge = $this->minimumCharge('chat', $model);
 
-            if ($provider === 'yunwu_moments' && $this->isTruthy($normalizedInput['is_need_image'] ?? false)) {
+            if (in_array($provider, ['yunwu_moments', 'yunwu_xiaohongshu'], true) && $this->isTruthy($normalizedInput['is_need_image'] ?? false)) {
                 $imageModel = (string) ($workflowConfig['image_model'] ?? config('center.workflow.yunwu.image_model', 'gpt-image-2'));
                 $charge += $this->minimumCharge('image', $imageModel);
             }
