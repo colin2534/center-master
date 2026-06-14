@@ -9,6 +9,9 @@
 
 <body class="font-sans antialiased">
 <div id="app"></div>
+<script>
+    window.__SERVER_TRANSPORT_CRYPTO_PUBLIC_KEY__ = @json(config('app.transport_crypto_public_key'));
+</script>
 @vite(['resources/js/user/main.ts'])
 </body>
 </html>

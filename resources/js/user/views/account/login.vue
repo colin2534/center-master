@@ -7,6 +7,12 @@ import {
   RSAImportKey,
 } from '@/util/tools';
 
+declare global {
+  interface Window {
+    __SERVER_TRANSPORT_CRYPTO_PUBLIC_KEY__?: string;
+  }
+}
+
 export default defineComponent({
   name: 'UserAccountLogin',
   data() {
@@ -82,7 +88,15 @@ export default defineComponent({
 
       this.loading = true;
       try {
-        const publicKey = import.meta.env.VITE_SERVER_TRANSPORT_CRYPTO_PUBLIC_KEY
+        const publicKeySource =
+          window.__SERVER_TRANSPORT_CRYPTO_PUBLIC_KEY__ ||
+          import.meta.env.VITE_SERVER_TRANSPORT_CRYPTO_PUBLIC_KEY;
+
+        if (!publicKeySource) {
+          throw new Error('Missing transport public key');
+        }
+
+        const publicKey = publicKeySource
           .replace('\r', '')
           .replace('\n', '')
           .replace('-----BEGIN PUBLIC KEY-----', '')
