@@ -26,11 +26,16 @@ class Account extends Controller
 {
     public function getCode(Request $request): JsonResponse
     {
-        $validated = $request->validate([
+        $rules = [
             'phone' => 'required|regex:/^1[3-9]\d{9}$/',
-            'captcha_verify' => 'required',
             'key' => 'required',
-        ], [
+        ];
+
+        if (config('aliyun.captcha.enabled')) {
+            $rules['captcha_verify'] = 'required';
+        }
+
+        $validated = $request->validate($rules, [
             'phone.required' => '请输入手机号',
             'phone.regex' => '手机号格式不正确',
             'captcha_verify.required' => '验证码错误',
@@ -38,7 +43,7 @@ class Account extends Controller
         ]);
 
         $phone = $validated['phone'];
-        $captchaVerify = $validated['captcha_verify'];
+        $captchaVerify = (string) ($validated['captcha_verify'] ?? '');
         $key = $validated['key'];
 
         try {
@@ -47,7 +52,7 @@ class Account extends Controller
                 return $this->Error('登录失败，请刷新页面后重试');
             }
 
-            if (! $this->verifyCaptcha($captchaVerify)) {
+            if (config('aliyun.captcha.enabled') && ! $this->verifyCaptcha($captchaVerify)) {
                 return $this->Error('验证码验证失败');
             }
 

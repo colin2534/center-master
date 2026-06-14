@@ -41,7 +41,15 @@ type MenuItem = {
 const router = useRouter();
 const route = useRoute();
 const mobileMenuOpen = ref(false);
-const expandedMenus = ref<string[]>(['IP资产库', '内容生产', '私域', '半公域', '公域', '附加小工具']);
+const expandedMenus = ref<string[]>([
+  'IP资产库',
+  '内容生产',
+  '私域',
+  '半公域',
+  '公域',
+  '附加小工具',
+  '图片生成',
+]);
 
 const menuItems: MenuItem[] = [
   { title: '工作台', icon: Home, route: '/' },
@@ -94,7 +102,14 @@ const menuItems: MenuItem[] = [
     icon: Bot,
     children: [
       { title: '视频生成', icon: Video, route: '/ai/video' },
-      { title: '图片生成', icon: Image, route: '/ai/image' },
+      {
+        title: '图片生成',
+        icon: Image,
+        children: [
+          { title: '图片生成', route: '/ai/image' },
+          { title: '提示词模板', route: '/ai/image/templates' },
+        ],
+      },
       { title: '数字人', icon: Mic2, route: '/tools/digital-human' },
       { title: '音色克隆', icon: Mic2, route: '/tools/voice-clone' },
       { title: '文案爬取和对标创作', icon: PenTool, route: '/ai/workflow?type=copywriting_extract' },
@@ -274,7 +289,8 @@ const logOut = async () => {
 
       <div class="border-t border-slate-100 p-4">
         <button class="flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-bold text-slate-500 transition hover:bg-slate-50 hover:text-slate-950" @click="logOut">
-          <LogOut :size="18" /> 退出登录
+          <LogOut :size="18" />
+          退出登录
         </button>
       </div>
     </aside>

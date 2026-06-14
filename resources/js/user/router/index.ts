@@ -16,7 +16,7 @@ const router = createRouter({
       children: [
         { path: '', name: 'Index', component: () => import('../views/index.vue'), meta: { title: '工作台' } },
         { path: 'operation/gemsbaby', name: 'GemsbabyOperationPlan', component: () => import('../views/operation/GemsbabyPlan.vue'), meta: { title: '鲸贝英语运营地图' } },
-        // IP资产库
+
         { path: 'assets/product', name: 'ProductAssets', component: () => import('../views/ai/workflow/personal-info/Index.vue'), meta: { title: '产品资产' } },
         {
           path: 'assets/real-ip',
@@ -29,14 +29,12 @@ const router = createRouter({
         },
         { path: 'ai/personal-info', redirect: '/assets/product' },
 
-        // 订单与充值保留
         { path: 'address/list', name: 'AddressList', component: () => import('../views/address/list.vue'), meta: { title: '收货地址管理' } },
         { path: 'address/form', name: 'AddressForm', component: () => import('../views/address/form.vue'), meta: { title: '收货地址编辑' } },
         { path: 'shop', name: 'Shop', component: () => import('../views/shop/index.vue'), meta: { title: '商店' } },
         { path: 'shop/package/:id', name: 'ShopPackageDetail', component: () => import('../views/shop/packageDetail.vue'), meta: { title: '商品详情' } },
         { path: 'order/list', name: 'OrderList', component: () => import('../views/order/list.vue'), meta: { title: '订单列表' } },
 
-        // 内容生产预留项
         {
           path: 'content/community',
           name: 'CommunityContent',
@@ -56,14 +54,14 @@ const router = createRouter({
           },
         },
 
-        // AI工作流
         { path: 'ai/records', name: 'AiRecords', component: () => import('../views/ai/workflow/Records.vue'), meta: { title: '运行记录' } },
         { path: 'ai/record/detail', name: 'AiRecordDetail', component: () => import('../views/ai/workflow/RecordDetail.vue'), meta: { title: '明细详情' } },
         { path: 'ai/workflow/recharge', name: 'AiWorkflowRecharge', component: () => import('../views/ai/workflow/Recharge.vue'), meta: { title: '余额充值' } },
         { path: 'ai/workflow', name: 'AiWorkflowGeneric', component: () => import('../views/ai/workflow/Index.vue'), meta: { title: 'AI 工作流' } },
+        { path: 'ai/image', name: 'ImageStudio', component: () => import('../views/tools/ImageStudio.vue'), meta: { title: '图片生成' } },
+        { path: 'ai/image/templates', name: 'ImagePromptGallery', component: () => import('../views/tools/ImagePromptGallery.vue'), meta: { title: '提示词模板' } },
         { path: 'ai/:category', name: 'AiWorkflow', component: () => import('../views/ai/workflow/Index.vue'), meta: { title: 'AI 内容生产' } },
 
-        // 附加小工具预留项
         {
           path: 'tools/digital-human',
           name: 'DigitalHumanTool',
@@ -86,11 +84,9 @@ const router = createRouter({
         { path: 'ai/digital-human', redirect: '/tools/digital-human' },
         { path: 'ai/wechat', redirect: '/tools/wechat-service' },
 
-        // 设置
         { path: 'settings', name: 'Settings', component: () => import('../views/settings/Index.vue'), meta: { title: '设置' } },
         { path: 'settings/api-gateway', name: 'ApiGatewaySettings', component: () => import('../views/settings/ApiGateway.vue'), meta: { title: '模型中转' } },
 
-        // 旧AI心镜路由保留但不放入新菜单
         { path: 'archive/list', name: 'ArchiveList', component: () => import('../views/archive/List.vue'), meta: { title: '档案管理' } },
         { path: 'archive/consult', name: 'ArchiveConsult', component: () => import('../views/archive/Consult.vue'), meta: { title: 'AI咨询' } },
         { path: 'archive/data/form', name: 'ArchiveDataForm', component: () => import('../views/archive/DataForm.vue'), meta: { title: '资料编辑' } },
@@ -119,7 +115,7 @@ async function ensureUserSession(): Promise<boolean> {
       return true;
     }
   } catch (error) {
-    // Keep navigation deterministic; failed auth checks are treated as logged out.
+    // Failed auth checks are treated as logged out.
   }
 
   Account.login = false;

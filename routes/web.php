@@ -59,6 +59,10 @@ if (app()->environment('local')) {
 Route::post('/user/login', '\App\Http\Controllers\User\Account@login'); // 登录接口（无需登录验证）
 Route::post('/user/getCode', '\App\Http\Controllers\User\Account@getCode'); // 获取登录验证码
 Route::post('/v1/chat/completions', '\App\Http\Controllers\Gateway\OpenAiGatewayController@chatCompletions');
+Route::post('/v1/images/generations', '\App\Http\Controllers\Gateway\OpenAiGatewayController@imageGenerations');
+Route::post('/user/getCode', '\App\Http\Controllers\User\Account@getCode');
+Route::post('/v1/chat/completions', '\App\Http\Controllers\Gateway\OpenAiGatewayController@chatCompletions');
+Route::post('/user/image-studio/generate', '\App\Http\Controllers\User\ImageStudioController@generate')->middleware('auth:web');
 Route::post('/v1/images/edits', '\App\Http\Controllers\Gateway\OpenAiGatewayController@imageEdits');
 // 该组内所有接口都要求登录才能访问
 Route::group([

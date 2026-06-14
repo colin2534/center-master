@@ -65,6 +65,34 @@ class OpenAiGatewayController extends Controller
         }
     }
 
+    public function imageGenerations(Request $request, AiGatewayService $gateway)
+    {
+        $startedAt = microtime(true);
+        $apiKey = null;
+        $limit = null;
+        $policy = null;
+
+        try {
+            @set_time_limit(360);
+            $apiKey = $gateway->authenticate($request);
+            [$limit, $policy] = $gateway->prepareAccess($apiKey, 'image_generation', $request->input('model'), $request);
+            $response = $gateway->forwardImageGeneration($request, $policy);
+            $gateway->recordResult($request, $apiKey, $limit, $policy, 'image_generation', '/v1/images/generations', $startedAt, $response);
+            if (!$response->successful()) {
+                return $gateway->openAiError('AI image service is temporarily unavailable. Please try again later.', 502);
+            }
+
+            return response($response->body(), $response->status())
+                ->withHeaders(['Content-Type' => $response->header('Content-Type', 'application/json')]);
+        } catch (RuntimeException $e) {
+            if ($apiKey && $limit && $policy) {
+                $gateway->recordResult($request, $apiKey, $limit, $policy, 'image_generation', '/v1/images/generations', $startedAt, null, $e->getMessage());
+            }
+
+            return $gateway->openAiError($e->getMessage(), $this->statusForError($e->getMessage()));
+        }
+    }
+
     private function statusForError(string $message): int
     {
         if (str_contains($message, 'Rate limit')) {

@@ -1,6 +1,5 @@
 <script lang="ts">
 import { defineComponent } from 'vue';
-import { libLoad } from '@/plugins/h5lib';
 import {
   AESEncrypt,
   AESGenerateKey,
@@ -9,7 +8,7 @@ import {
 } from '@/util/tools';
 
 export default defineComponent({
-  name: 'UserAccountLogin2',
+  name: 'UserAccountLogin',
   data() {
     return {
       form: {
@@ -21,75 +20,74 @@ export default defineComponent({
       sender: {
         wait: false,
         timeout: 60,
-      },
-      captcha: {
-        init: false,
-        instance: null as any | null,
+        timer: 0 as number | ReturnType<typeof setInterval>,
       },
       loading: false,
       share: 0,
     };
   },
-  created(): any {
+  created() {
     if (this.$route.query?.share && Number(this.$route.query.share)) {
       this.share = Number(this.$route.query.share);
       localStorage.setItem('user_share', String(this.share));
-    } else {
-      const lss = localStorage.getItem('user_share');
-      if (lss) {
-        this.share = Number(lss);
-      }
+      return;
+    }
+
+    const savedShare = localStorage.getItem('user_share');
+    if (savedShare) {
+      this.share = Number(savedShare);
     }
   },
   async mounted() {
-    AESGenerateKey().then(async (res) => {
-      this.form.key = res.str;
-      this.aesKey = res.cyptoKey;
-    });
-
-    // 载入阿里云验证码js
-    libLoad('aliyun_captcha', () => {
-      (globalThis as any).initAliyunCaptcha({
-        SceneId: import.meta.env.VITE_ALIYUN_CAPTCHA_LOGIN_SCENEID, // 场景ID。根据步骤二新建验证场景后，您可以在验证码场景列表，获取该场景的场景ID
-        mode: 'popup', // 验证码模式，popup表示弹出式，embed表示嵌入式。无需修改
-        element: '#captcha-element', // 页面上预留的渲染验证码的元素，与原代码中预留的页面元素保持一致。
-        button: '#captcha-verify-btn', // 触发验证码弹窗或无痕验证的元素
-        success: (captchaVerifyParam: any) => {
-          // 验证码验证通过回调函数
-          this.getCaptcha(captchaVerifyParam);
-        },
-        fail: (result: any) => {
-          // 验证码验证不通过回调函数
-          console.error(result);
-        },
-        getInstance: (instance: any) => {
-          // 绑定验证码实例回调函数，该回调会在验证码初始化成功后调用
-          this.captcha.instance = instance;
-          this.captcha.init = true;
-        },
-        slideStyle: {
-          // 滑块验证和一点即过的验证形态触发框体样式，支持自定义宽度和高度，单位为px。
-          width: 360,
-          height: 40,
-        },
-      });
-    });
+    const res = await AESGenerateKey();
+    this.form.key = res.str;
+    this.aesKey = res.cyptoKey;
   },
   beforeUnmount() {
-    this.captcha.instance?.destroyCaptcha();
+    if (this.sender.timer) {
+      clearInterval(this.sender.timer);
+    }
   },
   methods: {
-    async getCaptcha(captchaVerifyParam: string) {
-      if (captchaVerifyParam && this.form.phone) {
-        const rsaKey = await RSAImportKey(
-          import.meta.env.VITE_SERVER_TRANSPORT_CRYPTO_PUBLIC_KEY.replace(
-            '\r',
-            '',
-          )
-            .replace('\n', '')
-            .replace('-----BEGIN PUBLIC KEY-----', '')
-            .replace('-----END PUBLIC KEY-----', ''),
-        );
+    validatePhone() {
+      if (!/^1[3-9]\d{9}$/.test(this.form.phone)) {
+        alert('请输入正确的手机号');
+        return false;
+      }
+
+      return true;
+    },
+    startCountdown() {
+      this.sender.wait = true;
+      this.sender.timeout = 60;
+      if (this.sender.timer) {
+        clearInterval(this.sender.timer);
+      }
+
+      this.sender.timer = setInterval(() => {
+        this.sender.timeout -= 1;
+        if (this.sender.timeout <= 0) {
+          this.sender.wait = false;
+          clearInterval(this.sender.timer);
+        }
+      }, 1000);
+    },
+    async getCaptcha(captchaVerifyParam = 'captcha-disabled') {
+      if (this.sender.wait || this.loading) return;
+      if (!this.validatePhone()) return;
+      if (!this.form.key || !this.aesKey) {
+        alert('登录初始化未完成，请稍后再试');
+        return;
+      }
+
+      this.loading = true;
+      try {
+        const publicKey = import.meta.env.VITE_SERVER_TRANSPORT_CRYPTO_PUBLIC_KEY
+          .replace('\r', '')
+          .replace('\n', '')
+          .replace('-----BEGIN PUBLIC KEY-----', '')
+          .replace('-----END PUBLIC KEY-----', '');
+        const rsaKey = await RSAImportKey(publicKey);
         const enAESKey = await RSAEncrypt(rsaKey, this.form.key);
 
         this.$api.Request(
@@ -104,33 +102,25 @@ export default defineComponent({
           },
           (response) => {
             this.loading = false;
-            if (response.status == 'success') {
-              this.sender.wait = true;
-              this.sender.timeout = 60;
-              const timer = setInterval(() => {
-                this.sender.timeout--;
-                if (this.sender.timeout <= 0) {
-                  this.sender.wait = false;
-                  clearInterval(timer);
-                }
-              }, 1000);
-            } else {
-              this.captcha.instance?.refresh();
-              alert(response.message);
+            if (response.status === 'success') {
+              this.startCountdown();
+              return;
             }
+
+            alert(response.message || '验证码发送失败');
           },
           (fail) => {
             this.loading = false;
-            console.log(fail);
+            alert(fail?.response?.data?.message || '验证码发送失败，请稍后重试');
           },
         );
+      } catch (e) {
+        this.loading = false;
+        alert('验证码发送失败，请刷新页面后重试');
       }
     },
     async login() {
-      if (!this.form.phone) {
-        alert('请输入手机号');
-        return;
-      }
+      if (!this.validatePhone()) return;
       if (!this.form.code) {
         alert('请输入验证码');
         return;
@@ -139,6 +129,7 @@ export default defineComponent({
         alert('登录初始化失败，请刷新页面后重试');
         return;
       }
+
       this.loading = true;
       this.$api.Request(
         {
@@ -152,21 +143,18 @@ export default defineComponent({
         },
         (response) => {
           this.loading = false;
-          if (response.status == 'success') {
+          if (response.status === 'success') {
             this.$event_push('Account.Login', '');
             const backUrl = (this.$route.query?.back as string) ?? '';
-            if (backUrl) {
-              location.hash = backUrl;
-            } else {
-              location.hash = '/';
-            }
-          } else {
-            alert(response.message);
+            location.hash = backUrl || '/';
+            return;
           }
+
+          alert(response.message || '登录失败');
         },
         (fail) => {
           this.loading = false;
-          console.debug(fail);
+          alert(fail?.response?.data?.message || '登录失败，请稍后重试');
         },
       );
     },
@@ -175,14 +163,12 @@ export default defineComponent({
 </script>
 
 <template>
-  <div class="page-account-login2">
+  <div class="page-account-login">
     <div class="flex flex-row justify-center">
       <img class="login-logo" src="../../../../assets/blue-whale.svg" alt="鲸贝" />
     </div>
     <div class="title1">鲸贝</div>
     <div class="title2">登录或注册你的账号</div>
-
-    <div id="captcha-element"></div>
 
     <div class="login-box">
       <div class="sz-input-group">
@@ -192,24 +178,26 @@ export default defineComponent({
 
       <div
         class="sz-input-group"
-        :style="{ display: form.phone.length == 11 ? '' : 'none' }"
+        :style="{ display: form.phone.length === 11 ? '' : 'none' }"
       >
         <input v-model="form.code" placeholder="请输入验证码" />
-        <div v-if="sender.wait" class="text-label">
-          等待 {{ sender.timeout }} s
-        </div>
+        <div v-if="sender.wait" class="text-label">等待 {{ sender.timeout }} s</div>
         <button
+          v-else
           class="text-label cursor-pointer"
-          :style="{ display: sender.wait ? 'none' : '' }"
-          id="captcha-verify-btn"
+          type="button"
+          :disabled="loading"
+          @click="getCaptcha()"
         >
-          获取验证码
+          {{ loading ? '发送中' : '获取验证码' }}
         </button>
       </div>
 
-      <div style="text-align: center; margin-top: 30px">
+      <div class="mt-[30px] text-center">
         <div class="button-sty1">
-          <button :disabled="!captcha.init" @click="login">登录 & 注册</button>
+          <button :disabled="loading || !aesKey" @click="login">
+            {{ loading ? '处理中...' : '登录 & 注册' }}
+          </button>
         </div>
       </div>
     </div>
@@ -217,7 +205,7 @@ export default defineComponent({
 </template>
 
 <style lang="scss">
-.page-account-login2 {
+.page-account-login {
   padding: 30px;
   width: 400px;
   margin: 100px auto;
@@ -235,10 +223,12 @@ export default defineComponent({
   .title2 {
     text-align: center;
   }
+
   .title1 {
     font-size: 24px;
     margin-top: 20px;
   }
+
   .title2 {
     font-size: 18px;
     margin-top: 10px;
@@ -248,6 +238,7 @@ export default defineComponent({
 
   .sz-input-group {
     background-color: #fff;
+
     button {
       margin-right: 10px;
     }

@@ -89,6 +89,28 @@ class AiGatewayService
         return $client->post((string) config('ai_gateway.yunwu_base_url').'/images/edits', $payload);
     }
 
+    public function forwardImageGeneration(Request $request, AiGatewayModelPolicy $policy): Response
+    {
+        $payload = $request->only([
+            'prompt',
+            'size',
+            'quality',
+            'style',
+            'background',
+            'response_format',
+        ]);
+        $payload['model'] = $policy->upstream_model;
+        $payload['n'] = 1;
+
+        return Http::timeout(300)
+            ->withToken((string) config('ai_gateway.yunwu_api_key'))
+            ->withHeaders(['Content-Type' => 'application/json'])
+            ->post((string) config('ai_gateway.yunwu_base_url').'/images/generations', array_filter(
+                $payload,
+                static fn ($value) => $value !== null && $value !== ''
+            ));
+    }
+
     public function recordResult(
         Request $request,
         PlatformApiKey $apiKey,

@@ -17,6 +17,7 @@ return [
         ],
     ],
     'captcha' => [
+        'enabled' => env('ALIYUN_CAPTCHA_ENABLED', false),
         'accesskey_id' => env('ALIYUN_CAPTCHA_ACCESSKEY_ID'),
         'accesskey_secret' => env('ALIYUN_CAPTCHA_ACCESSKEY_SECRET'),
         'sceneid' => [
