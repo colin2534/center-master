@@ -351,6 +351,7 @@ refunded_at
 8. 配置 `/payment/shouqianba/return` 返回页。
 9. 后台增加订单流水和接口日志。
 10. 测试商户验收通过后，切换正式激活码重新激活。
+11. 部署时执行 `php artisan migrate --force`，确保订单字段和支付日志表已创建。
 
 ## 11. 关键踩坑点
 

@@ -157,6 +157,7 @@ Step "Clear Laravel cache and fix ownership"
 $remoteFinalize = @"
 set -euo pipefail
 cd '$RemotePath'
+php artisan migrate --force
 php artisan config:clear
 php artisan route:clear
 php artisan view:clear
