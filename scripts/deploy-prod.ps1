@@ -138,6 +138,8 @@ rsync -az $RsyncDryRun \
   --exclude='node_modules/' \
   --exclude='vendor/' \
   --exclude='storage/' \
+  --exclude='database/*.sqlite' \
+  --exclude='database/*.sqlite-*' \
   --exclude='public/hot' \
   --exclude='public/storage/' \
   ./ '${RemoteHost}:${RemotePath}/'
