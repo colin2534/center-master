@@ -12,6 +12,7 @@ const router = createRouter({
       children: [
         { path: '', name: 'Index', component: () => import('../views/index.vue') },
         { path: 'ai-gateway', name: 'AiGatewayAdmin', component: () => import('../views/AiGateway.vue') },
+        { path: 'orders', name: 'AdminOrders', component: () => import('../views/OrderManagement.vue') },
         { path: 'user/list', name: 'AdminUserList', component: () => import('../views/UserList.vue') },
         { path: 'user/stats', name: 'AdminUserStats', component: () => import('../views/ComingSoon.vue') },
         { path: 'setting/basic', name: 'AdminSettingBasic', component: () => import('../views/ComingSoon.vue') },

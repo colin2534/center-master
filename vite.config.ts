@@ -2,7 +2,6 @@ import tailwindcss from '@tailwindcss/vite';
 import vue from '@vitejs/plugin-vue';
 import laravel from 'laravel-vite-plugin';
 import { defineConfig } from 'vite';
-import fs from 'node:fs';
 
 export default defineConfig({
   plugins: [
@@ -31,9 +30,5 @@ export default defineConfig({
   },
   server: {
     port: 7884,
-    https: {
-      cert: fs.readFileSync('dev-tools/server.crt'),
-      key: fs.readFileSync('dev-tools/server.key'),
-    },
   },
 });

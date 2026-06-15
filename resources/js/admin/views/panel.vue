@@ -10,6 +10,7 @@ import {
   KeyRound,
   BarChart3,
   Loader2,
+  ReceiptText,
 } from 'lucide-vue-next'
 import { ApiPath } from '@/plugins/path'
 import type { ApiResponse } from '@/plugins/Api'
@@ -47,6 +48,7 @@ export default defineComponent({
     KeyRound,
     BarChart3,
     Loader2,
+    ReceiptText,
   },
   data() {
     return {
@@ -67,6 +69,11 @@ export default defineComponent({
           title: 'AI网关',
           icon: KeyRound,
           route: '/ai-gateway',
+        },
+        {
+          title: '订单流水',
+          icon: ReceiptText,
+          route: '/orders',
         },
         {
           title: '用户管理',

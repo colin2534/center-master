@@ -64,6 +64,8 @@ Route::post('/user/getCode', '\App\Http\Controllers\User\Account@getCode');
 Route::post('/v1/chat/completions', '\App\Http\Controllers\Gateway\OpenAiGatewayController@chatCompletions');
 Route::post('/user/image-studio/generate', '\App\Http\Controllers\User\ImageStudioController@generate')->middleware('auth:web');
 Route::post('/v1/images/edits', '\App\Http\Controllers\Gateway\OpenAiGatewayController@imageEdits');
+Route::post('/payment/shouqianba/notify', '\App\Http\Controllers\Payment\ShouqianbaNotifyController');
+Route::view('/payment/shouqianba/return', 'payment.shouqianba-return');
 // 该组内所有接口都要求登录才能访问
 Route::group([
     'namespace' => '\App\Http\Controllers\User',
@@ -147,6 +149,12 @@ Route::group([
 
     // 算力充值
     $router->post('/ai/workflow/recharge', 'AiWorkflowController@recharge'); // 7. 算力充值
+    $router->get('/recharge/options', 'RechargeController@options');
+    $router->post('/recharge/orders', 'RechargeController@create');
+    $router->get('/recharge/orders/pending', 'RechargeController@pending');
+    $router->get('/recharge/orders/history', 'RechargeController@history');
+    $router->post('/recharge/orders/{outTradeNo}/repay', 'RechargeController@repay')->where('outTradeNo', '[A-Za-z0-9\\-]+');
+    $router->get('/recharge/orders/{outTradeNo}', 'RechargeController@show')->where('outTradeNo', '[A-Za-z0-9\\-]+');
 
     // AI心境 - 档案管理模块
     // 档案管理
@@ -209,6 +217,13 @@ Route::group([
     $router->patch('/ai-gateway/users/{id}/enable', 'AiGatewayController@enableUser')->where('id', '[0-9]+');
     $router->patch('/ai-gateway/api-keys/{id}/disable', 'AiGatewayController@disableKey')->where('id', '[0-9]+');
     $router->patch('/ai-gateway/api-keys/{id}/enable', 'AiGatewayController@enableKey')->where('id', '[0-9]+');
+    $router->get('/orders', 'OrderController@index');
+    $router->get('/orders/{id}', 'OrderController@show')->where('id', '[0-9]+');
+    $router->get('/shouqianba/status', 'ShouqianbaController@status');
+    $router->post('/shouqianba/activate', 'ShouqianbaController@activate');
+    $router->post('/shouqianba/checkin', 'ShouqianbaController@checkin');
+    $router->post('/shouqianba/orders/{order}/refund', 'ShouqianbaController@refund')->where('order', '[0-9]+');
+    $router->get('/shouqianba/logs', 'ShouqianbaController@logs');
 });
 // ------------------------------- 后台管理面板 end
 

@@ -28,6 +28,11 @@ use Illuminate\Database\Eloquent\Model;
  * @property int|null $channel 支付渠道
  * @property float|null $channel_handling_fee 支付渠道手续费
  * @property string|null $channel_order_id 支付渠道订单号
+ * @property string|null $channel_trade_no 支付渠道交易号
+ * @property string|null $channel_payway 支付方式编码
+ * @property string|null $channel_payway_name 支付方式名称
+ * @property string|null $channel_sub_payway 支付子方式
+ * @property string|null $channel_order_status 支付渠道订单状态
  * @property array|null $channel_data 支付渠道数据
  * @property float|null $channel_payment 支付渠道入账金额
  * @property int|null $pay_type 支付方式
@@ -67,6 +72,11 @@ class Order extends Model
         'channel',
         'channel_handling_fee',
         'channel_order_id',
+        'channel_trade_no',
+        'channel_payway',
+        'channel_payway_name',
+        'channel_sub_payway',
+        'channel_order_status',
         'channel_data',
         'channel_payment',
         'pay_type',
@@ -179,6 +189,9 @@ class Order extends Model
     /** @var int 支付宝 */
     const Channel_alipay = 3;
 
+    /** @var int 收钱吧聚合支付 */
+    const Channel_shouqianba = 4;
+
     /**
      * 支付渠道列表
      */
@@ -186,6 +199,7 @@ class Order extends Model
         self::Channel_weixin => '微信支付',
         self::Channel_wallet => '钱包余额',
         self::Channel_alipay => '支付宝',
+        self::Channel_shouqianba => '收钱吧聚合支付',
     ];
 
     // ==================== 支付方式常量 ====================
