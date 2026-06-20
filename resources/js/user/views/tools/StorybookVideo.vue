@@ -127,7 +127,8 @@ const openingTitleCn = ref('小狐狸学会说“不”');
 const endingLineEn = ref('Can you be brave enough to say "no"?');
 const endingLineCn = ref('你也能勇敢地说“不”吗？');
 const legacyStyleAnchor = '16:9 横屏儿童绘本画面。角色主体偏大，轮廓线条清晰，表情明确，色彩明亮温暖，有水彩纸感但不要泥版画质感。小狐狸固定形象：橙色毛发、白色脸颊和白尾尖、黄色上衣、蓝色背带裤、红白格围巾、棕色小鞋。画面干净、可爱、适合短视频竖屏中展示横屏画面。不要文字、不要水印、不要乱码。';
-const defaultStyleAnchor = '高清横屏 16:9 儿童英语绘本动画风格。主体角色必须清晰突出，使用干净明确的深棕色或深灰色轮廓线，边缘清楚，五官大而可爱，表情明确，角色像动画角色一样站在前景。背景保持温馨森林绘本感，但必须降低细节密度，背景略微柔和、略虚化、低对比，不要抢主体。角色背后保留一块相对干净的深绿色或低饱和背景区域，用来衬托角色轮廓。色彩要求：角色颜色鲜明，背景颜色比角色更暗、更柔和；避免角色和背景使用同一色系导致融合。小狐狸固定形象：橙色毛发、白色脸颊和白尾尖、黄色上衣、蓝色背带裤、红白格围巾、棕色小鞋。画面构图：角色占画面高度 45%-60%，位于视觉中心或三分线附近，主体完整，不被字幕遮挡。背景只作为氛围，不要出现过多花草、树干、强烈光斑压住角色。整体明亮、童真、治愈，但主体必须第一眼被看到。风格关键词：children storybook animation, clear character silhouette, clean outline, cute expressive eyes, soft painted background, subject separation, gentle cinematic lighting。禁止：不要让角色融入背景；不要过度水彩晕染；不要背景比角色更清晰；不要强烈金黄色逆光；不要高密度花草树木贴着主体；不要模糊边缘；不要泥版画质感；不要低对比角色；不要文字、不要水印、不要乱码。';
+const digitalComicStyleAnchor = '高清横屏 16:9 儿童英语绘本动画风格。主体角色必须清晰突出，使用干净明确的深棕色或深灰色轮廓线，边缘清楚，五官大而可爱，表情明确，角色像动画角色一样站在前景。背景保持温馨森林绘本感，但必须降低细节密度，背景略微柔和、略虚化、低对比，不要抢主体。角色背后保留一块相对干净的深绿色或低饱和背景区域，用来衬托角色轮廓。色彩要求：角色颜色鲜明，背景颜色比角色更暗、更柔和；避免角色和背景使用同一色系导致融合。小狐狸固定形象：橙色毛发、白色脸颊和白尾尖、黄色上衣、蓝色背带裤、红白格围巾、棕色小鞋。画面构图：角色占画面高度 45%-60%，位于视觉中心或三分线附近，主体完整，不被字幕遮挡。背景只作为氛围，不要出现过多花草、树干、强烈光斑压住角色。整体明亮、童真、治愈，但主体必须第一眼被看到。风格关键词：children storybook animation, clear character silhouette, clean outline, cute expressive eyes, soft painted background, subject separation, gentle cinematic lighting。禁止：不要让角色融入背景；不要过度水彩晕染；不要背景比角色更清晰；不要强烈金黄色逆光；不要高密度花草树木贴着主体；不要模糊边缘；不要泥版画质感；不要低对比角色；不要文字、不要水印、不要乱码。';
+const defaultStyleAnchor = legacyStyleAnchor;
 const styleAnchor = ref(defaultStyleAnchor);
 const openingTitleEnabled = ref(false);
 const openingTitleText = ref('Little Fox Learns to Say No');
@@ -787,7 +788,7 @@ function loadDraft() {
     productionMode.value = data.productionMode ?? productionMode.value;
     outputPlatform.value = data.outputPlatform ?? outputPlatform.value;
     const savedStyleAnchor = String(data.styleAnchor || '').trim();
-    styleAnchor.value = savedStyleAnchor === '' || savedStyleAnchor === legacyStyleAnchor ? defaultStyleAnchor : savedStyleAnchor;
+    styleAnchor.value = savedStyleAnchor === '' || savedStyleAnchor === legacyStyleAnchor || savedStyleAnchor === digitalComicStyleAnchor ? defaultStyleAnchor : savedStyleAnchor;
     scriptText.value = data.scriptText ?? scriptText.value;
     openingTitleEn.value = data.openingTitleEn ?? openingTitleEn.value;
     openingTitleCn.value = data.openingTitleCn ?? openingTitleCn.value;
