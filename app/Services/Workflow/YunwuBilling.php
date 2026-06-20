@@ -41,7 +41,7 @@ class YunwuBilling
             return $this->minimumCharge('image', $model);
         }
 
-        if (in_array($provider, ['yunwu_chat', 'yunwu_moments', 'yunwu_xiaohongshu', 'yunwu_xianyu'], true)) {
+        if (in_array($provider, ['yunwu_chat', 'yunwu_moments', 'yunwu_xiaohongshu', 'yunwu_xianyu', 'yunwu_wechat_article'], true)) {
             $model = (string) ($workflowConfig['model'] ?? config('center.workflow.yunwu.chat_model', 'gpt-5.5'));
             $charge = $this->minimumCharge('chat', $model);
 

@@ -60,6 +60,7 @@ const router = createRouter({
         { path: 'ai/workflow', name: 'AiWorkflowGeneric', component: () => import('../views/ai/workflow/Index.vue'), meta: { title: 'AI 工作流' } },
         { path: 'ai/image', name: 'ImageStudio', component: () => import('../views/tools/ImageStudio.vue'), meta: { title: '图片生成' } },
         { path: 'ai/image/templates', name: 'ImagePromptGallery', component: () => import('../views/tools/ImagePromptGallery.vue'), meta: { title: '提示词模板' } },
+        { path: 'ai/video', name: 'VideoHub', component: () => import('../views/tools/VideoHub.vue'), meta: { title: '视频生成' } },
         { path: 'ai/:category', name: 'AiWorkflow', component: () => import('../views/ai/workflow/Index.vue'), meta: { title: 'AI 内容生产' } },
 
         {
@@ -81,6 +82,8 @@ const router = createRouter({
           },
         },
         { path: 'tools/voice-clone', name: 'VoiceCloneTool', component: () => import('../views/tools/VoiceClone.vue'), meta: { title: '音色克隆' } },
+        { path: 'tools/storybook-video', name: 'StorybookVideoTool', component: () => import('../views/tools/StorybookVideo.vue'), meta: { title: '绘本生成' } },
+        { path: 'tools/short-drama-video', name: 'ShortDramaVideoTool', component: () => import('../views/tools/ShortDramaVideo.vue'), meta: { title: '短剧生成' } },
         { path: 'ai/digital-human', redirect: '/tools/digital-human' },
         { path: 'ai/wechat', redirect: '/tools/wechat-service' },
 

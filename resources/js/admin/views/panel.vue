@@ -1,39 +1,28 @@
 <script lang="ts">
-import { defineComponent } from 'vue'
-import {
-  User,
-  Home,
-  ChevronDown,
-  Settings,
-  Users,
-  FileText,
-  KeyRound,
-  BarChart3,
-  Loader2,
-  ReceiptText,
-} from 'lucide-vue-next'
-import { ApiPath } from '@/plugins/path'
-import type { ApiResponse } from '@/plugins/Api'
+import { defineComponent } from 'vue';
+import { User, Home, ChevronDown, Settings, Users, FileText, KeyRound, BarChart3, Loader2, ReceiptText } from 'lucide-vue-next';
+import { ApiPath } from '@/plugins/path';
+import type { ApiResponse } from '@/plugins/Api';
 
 interface UserInfo {
-  user_id: number
-  phone: string
-  name: string
-  avatar: string | null
+  user_id: number;
+  phone: string;
+  name: string;
+  avatar: string | null;
 }
 
 interface MenuItemChild {
-  title: string
-  icon: any
-  route: string
+  title: string;
+  icon: any;
+  route: string;
 }
 
 interface MenuItem {
-  title: string
-  icon: any
-  route?: string
-  isHome?: boolean
-  children?: MenuItemChild[]
+  title: string;
+  icon: any;
+  route?: string;
+  isHome?: boolean;
+  children?: MenuItemChild[];
 }
 
 export default defineComponent({
@@ -92,25 +81,25 @@ export default defineComponent({
           ],
         },
       ] as MenuItem[],
-    }
+    };
   },
   methods: {
     // 切换菜单展开/收起
     toggleMenu(title: string) {
-      const index = this.expandedMenus.indexOf(title)
+      const index = this.expandedMenus.indexOf(title);
       if (index > -1) {
-        this.expandedMenus.splice(index, 1)
+        this.expandedMenus.splice(index, 1);
       } else {
-        this.expandedMenus.push(title)
+        this.expandedMenus.push(title);
       }
     },
     // 判断菜单是否展开
     isExpanded(title: string) {
-      return this.expandedMenus.includes(title)
+      return this.expandedMenus.includes(title);
     },
     // 获取用户信息
     fetchUserInfo() {
-      this.loading = true
+      this.loading = true;
       this.$api.Request(
         {
           url: ApiPath.admin.info,
@@ -118,61 +107,59 @@ export default defineComponent({
         },
         (response: ApiResponse) => {
           if (response.status === 'success') {
-            this.userInfo = response.data
+            this.userInfo = response.data;
           }
         },
         () => {
           // 请求失败，可能是未登录，保持 null
         },
         () => {
-          this.loading = false
-        }
-      )
+          this.loading = false;
+        },
+      );
     },
   },
   mounted() {
-    this.fetchUserInfo()
+    this.fetchUserInfo();
   },
-})
+});
 </script>
 
 <template>
   <div class="flex h-screen bg-gray-50">
     <!-- 左侧边栏 -->
-    <aside class="w-64 bg-white rounded-2xl m-4 mr-0 flex flex-col shadow-sm sticky top-4 h-[calc(100vh-2rem)] overflow-hidden">
+    <aside class="sticky top-4 m-4 mr-0 flex h-[calc(100vh-2rem)] w-64 flex-col overflow-hidden rounded-2xl bg-white shadow-sm">
       <!-- 用户信息展示 -->
-      <div class="p-6 text-center border-b border-gray-100">
+      <div class="border-b border-gray-100 p-6 text-center">
         <!-- 加载状态 -->
         <template v-if="loading">
-          <div class="w-20 h-20 mx-auto rounded-full bg-blue-100 flex items-center justify-center mb-3">
-            <Loader2 :size="40" class="text-blue-500 animate-spin" />
+          <div class="mx-auto mb-3 flex h-20 w-20 items-center justify-center rounded-full bg-blue-100">
+            <Loader2 :size="40" class="animate-spin text-blue-500" />
           </div>
-          <div class="h-5 w-24 mx-auto bg-gray-200 rounded animate-pulse mb-2"></div>
-          <div class="h-4 w-32 mx-auto bg-gray-200 rounded animate-pulse"></div>
+          <div class="mx-auto mb-2 h-5 w-24 animate-pulse rounded bg-gray-200"></div>
+          <div class="mx-auto h-4 w-32 animate-pulse rounded bg-gray-200"></div>
         </template>
         <!-- 已登录状态 -->
         <template v-else-if="userInfo">
           <!-- 头像 -->
-          <div class="w-20 h-20 mx-auto rounded-full bg-blue-100 flex items-center justify-center mb-3">
-            <img v-if="userInfo.avatar" :src="userInfo.avatar" class="w-full h-full rounded-full object-cover" />
+          <div class="mx-auto mb-3 flex h-20 w-20 items-center justify-center rounded-full bg-blue-100">
+            <img v-if="userInfo.avatar" :src="userInfo.avatar" class="h-full w-full rounded-full object-cover" />
             <User v-else :size="40" class="text-blue-500" />
           </div>
           <!-- 用户名 -->
           <h2 class="text-lg font-semibold text-gray-800">{{ userInfo.name }}</h2>
           <!-- 手机号 -->
-          <p class="text-sm text-gray-500 mt-1">
+          <p class="mt-1 text-sm text-gray-500">
             {{ userInfo.phone }}
           </p>
         </template>
         <!-- 未登录或获取失败 -->
         <template v-else>
-          <div class="w-20 h-20 mx-auto rounded-full bg-gray-100 flex items-center justify-center mb-3">
+          <div class="mx-auto mb-3 flex h-20 w-20 items-center justify-center rounded-full bg-gray-100">
             <User :size="40" class="text-gray-400" />
           </div>
           <h2 class="text-lg font-semibold text-gray-800">未登录</h2>
-          <p class="text-sm text-gray-500 mt-1">
-            请先登录
-          </p>
+          <p class="mt-1 text-sm text-gray-500">请先登录</p>
         </template>
       </div>
 
@@ -181,41 +168,24 @@ export default defineComponent({
         <ul class="space-y-1">
           <li v-for="item in menuItems" :key="item.title">
             <!-- 首页或无子菜单项 -->
-            <router-link
-              v-if="item.isHome || !item.children"
-              :to="item.route"
-              class="flex items-center gap-3 px-4 py-3 text-gray-700 rounded-lg hover:bg-blue-50 transition-colors"
-            >
+            <router-link v-if="item.isHome || !item.children" :to="item.route || '/'" class="flex items-center gap-3 rounded-lg px-4 py-3 text-gray-700 transition-colors hover:bg-blue-50">
               <component :is="item.icon" :size="20" class="text-gray-600" />
               <span class="text-sm font-medium">{{ item.title }}</span>
             </router-link>
 
             <!-- 可展开的一级菜单 -->
             <div v-else>
-              <button
-                @click="toggleMenu(item.title)"
-                class="w-full flex items-center justify-between px-4 py-3 text-gray-700 rounded-lg hover:bg-blue-50 transition-colors"
-              >
+              <button @click="toggleMenu(item.title)" class="flex w-full items-center justify-between rounded-lg px-4 py-3 text-gray-700 transition-colors hover:bg-blue-50">
                 <div class="flex items-center gap-3">
                   <component :is="item.icon" :size="20" class="text-gray-600" />
                   <span class="text-sm font-medium">{{ item.title }}</span>
                 </div>
-                <ChevronDown
-                  :size="16"
-                  class="text-gray-500 transition-transform duration-200"
-                  :class="{ 'rotate-180': isExpanded(item.title) }"
-                />
+                <ChevronDown :size="16" class="text-gray-500 transition-transform duration-200" :class="{ 'rotate-180': isExpanded(item.title) }" />
               </button>
               <!-- 二级菜单 -->
-              <ul
-                v-show="isExpanded(item.title)"
-                class="ml-4 mt-1 space-y-1"
-              >
+              <ul v-show="isExpanded(item.title)" class="mt-1 ml-4 space-y-1">
                 <li v-for="child in item.children" :key="child.title">
-                  <router-link
-                    :to="child.route"
-                    class="block px-4 py-2 text-sm text-gray-600 hover:text-blue-600 hover:bg-blue-50 rounded-lg transition-colors"
-                  >
+                  <router-link :to="child.route" class="block rounded-lg px-4 py-2 text-sm text-gray-600 transition-colors hover:bg-blue-50 hover:text-blue-600">
                     {{ child.title }}
                   </router-link>
                 </li>
@@ -227,7 +197,7 @@ export default defineComponent({
     </aside>
 
     <!-- 右侧内容区 -->
-    <main class="flex-1 overflow-y-auto bg-gray-50 rounded-l-2xl m-4 ml-0 p-8">
+    <main class="m-4 ml-0 flex-1 overflow-y-auto rounded-l-2xl bg-gray-50 p-8">
       <router-view />
     </main>
   </div>

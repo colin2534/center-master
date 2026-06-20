@@ -11,6 +11,7 @@ use App\Services\UserActions;
 use App\Services\Workflow\MomentsContentPrompt;
 use App\Services\Workflow\HumanizerPrompt;
 use App\Services\Workflow\ProductAssetCleanerPrompt;
+use App\Services\Workflow\WechatArticlePrompt;
 use App\Services\Workflow\YunwuBilling;
 use App\Services\Workflow\XiaohongshuContentPrompt;
 use App\Services\Workflow\XianyuRewritePrompt;
@@ -223,7 +224,7 @@ class AiWorkflowController extends Controller
         }
 
         $provider = $workflowConfig['provider'] ?? null;
-        if (in_array($provider, ['yunwu_chat', 'yunwu_moments', 'yunwu_xiaohongshu', 'yunwu_xianyu', 'yunwu_image'], true)) {
+        if (in_array($provider, ['yunwu_chat', 'yunwu_moments', 'yunwu_xiaohongshu', 'yunwu_xianyu', 'yunwu_wechat_article', 'yunwu_image'], true)) {
             try {
                 @set_time_limit(max(360, (int) config('center.workflow.yunwu.chat_timeout', 300) + 60));
 
@@ -248,6 +249,7 @@ class AiWorkflowController extends Controller
                     'yunwu_moments' => $this->callYunwuMomentsGenerator($normalizedInput, $workflowConfig),
                     'yunwu_xiaohongshu' => $this->callYunwuXiaohongshuGenerator($normalizedInput, $workflowConfig),
                     'yunwu_xianyu' => $this->callYunwuXianyuRewrite($normalizedInput, $workflowConfig),
+                    'yunwu_wechat_article' => $this->callYunwuWechatArticleGenerator($normalizedInput, $workflowConfig),
                     'yunwu_image' => $this->callYunwuImageWorkflow($normalizedInput, $workflowConfig),
                     default => $this->callYunwuProductAssetCleaner($normalizedInput, $workflowConfig),
                 };
@@ -719,6 +721,77 @@ PROMPT;
         ];
     }
 
+    private function callYunwuWechatArticleGenerator(array $normalizedInput, array $workflowConfig): array
+    {
+        $model = (string) ($workflowConfig['model'] ?? config('center.workflow.yunwu.chat_model', 'gpt-5.5'));
+
+        $chat = $this->callYunwuChatJson(
+            WechatArticlePrompt::messages($normalizedInput),
+            $model,
+            0.45
+        );
+
+        $output = $this->parseYunwuJsonContent((string) $chat['content']);
+        $articles = is_array($output['articles'] ?? null) ? array_values($output['articles']) : [];
+        if ($articles === []) {
+            throw new \RuntimeException('AI 生成结果不完整，请重试');
+        }
+
+        $theme = (string) ($normalizedInput['layout_theme'] ?? 'clean_wechat');
+        $renderedArticles = [];
+        $markdownParts = [];
+
+        foreach ($articles as $index => $article) {
+            if (!is_array($article)) {
+                continue;
+            }
+
+            $title = trim((string) ($article['title'] ?? ''));
+            $markdown = trim((string) ($article['markdown'] ?? ''));
+            if ($title === '' || $markdown === '') {
+                continue;
+            }
+
+            $article['slot'] = (string) ($article['slot'] ?? ($index === 0 ? '首篇' : '单篇'));
+            $article['digest'] = (string) ($article['digest'] ?? '');
+            $article['article_type'] = (string) ($article['article_type'] ?? ($normalizedInput['article_type'] ?? 'custom_rewrite'));
+            $article['wechat_cover_idea'] = (string) ($article['wechat_cover_idea'] ?? '');
+            $article['strategy_notes'] = (string) ($article['strategy_notes'] ?? '');
+
+            $renderedArticles[] = [
+                ...$article,
+                'title' => $title,
+                'markdown' => $markdown,
+                'html' => $this->renderWechatArticleHtml($article, $theme),
+            ];
+
+            $markdownParts[] = '# '.$title."\n\n".$markdown;
+        }
+
+        if ($renderedArticles === []) {
+            throw new \RuntimeException('AI 生成结果不完整，请重试');
+        }
+
+        $html = $this->wrapWechatArticleBundleHtml($renderedArticles, $theme);
+
+        return [
+            'execute_id' => 'ai_'.str_replace('-', '', (string) \Illuminate\Support\Str::uuid()),
+            'output_data' => [
+                'Title' => (string) ($renderedArticles[0]['title'] ?? ''),
+                'Digest' => (string) ($renderedArticles[0]['digest'] ?? ''),
+                'Markdown' => implode("\n\n---\n\n", $markdownParts),
+                'Html' => $html,
+                'Articles' => $renderedArticles,
+                'TopicCandidates' => is_array($output['topic_candidates'] ?? null) ? array_values($output['topic_candidates']) : [],
+                'StyleProfile' => (string) ($output['style_profile'] ?? ''),
+                'RiskNotes' => is_array($output['risk_notes'] ?? null) ? array_values($output['risk_notes']) : [],
+                'Theme' => $theme,
+            ],
+            'token_usage' => (int) ($chat['usage']['total_tokens'] ?? 0),
+            'billing' => $chat['billing'] ?? [],
+        ];
+    }
+
     private function callYunwuXiaohongshuGenerator(array $normalizedInput, array $workflowConfig): array
     {
         $model = (string) ($workflowConfig['model'] ?? config('center.workflow.yunwu.chat_model', 'gpt-5.5'));
@@ -869,6 +942,185 @@ PROMPT;
         }
 
         return null;
+    }
+
+    private function wrapWechatArticleBundleHtml(array $articles, string $theme): string
+    {
+        $style = $this->wechatThemeStyle($theme);
+        $html = array_map(fn ($article) => (string) ($article['html'] ?? ''), $articles);
+        $divider = '<section style="height:1px;background:'.$style['line'].';margin:32px 0;"></section>';
+
+        return '<section style="max-width:677px;margin:0 auto;padding:8px 0;color:'.$style['text'].';font-size:16px;line-height:1.85;">'
+            .implode($divider, array_filter($html))
+            .'</section>';
+    }
+
+    private function renderWechatArticleHtml(array $article, string $theme): string
+    {
+        $style = $this->wechatThemeStyle($theme);
+        $slot = trim((string) ($article['slot'] ?? '单篇'));
+        $title = trim((string) ($article['title'] ?? ''));
+        $digest = trim((string) ($article['digest'] ?? ''));
+        $markdown = trim((string) ($article['markdown'] ?? ''));
+
+        $slotHtml = $slot !== ''
+            ? '<section style="display:inline-block;border-radius:999px;background:'.$style['soft'].';color:'.$style['accent'].';font-size:13px;font-weight:700;padding:3px 12px;margin-bottom:12px;">'.$this->wechatEscape($slot).'</section>'
+            : '';
+        $digestHtml = $digest !== ''
+            ? '<p style="margin:12px 0 0;color:'.$style['muted'].';font-size:14px;line-height:1.8;">'.$this->renderWechatInline($digest).'</p>'
+            : '';
+
+        return '<section style="padding:4px 0 2px;">'
+            .$slotHtml
+            .'<h1 style="margin:0;color:'.$style['title'].';font-size:24px;line-height:1.35;font-weight:800;letter-spacing:0;">'.$this->renderWechatInline($title).'</h1>'
+            .$digestHtml
+            .'<section style="height:3px;width:42px;background:'.$style['accent'].';border-radius:999px;margin:18px 0 22px;"></section>'
+            .$this->renderWechatMarkdownBlocks($markdown, $style)
+            .'</section>';
+    }
+
+    private function renderWechatMarkdownBlocks(string $markdown, array $style): string
+    {
+        $lines = preg_split('/\r?\n/', trim($markdown));
+        $html = '';
+        $paragraph = [];
+        $listItems = [];
+
+        $flushParagraph = function () use (&$html, &$paragraph, $style) {
+            if ($paragraph === []) {
+                return;
+            }
+            $text = trim(implode('<br>', array_map(fn ($line) => $this->renderWechatInline($line), $paragraph)));
+            if ($text !== '') {
+                $html .= '<p style="margin:0 0 16px;color:'.$style['text'].';font-size:16px;line-height:1.9;">'.$text.'</p>';
+            }
+            $paragraph = [];
+        };
+
+        $flushList = function () use (&$html, &$listItems, $style) {
+            if ($listItems === []) {
+                return;
+            }
+            $html .= '<ul style="margin:0 0 18px;padding-left:1.2em;color:'.$style['text'].';font-size:16px;line-height:1.9;">';
+            foreach ($listItems as $item) {
+                $html .= '<li style="margin:0 0 8px;">'.$this->renderWechatInline($item).'</li>';
+            }
+            $html .= '</ul>';
+            $listItems = [];
+        };
+
+        foreach ($lines as $rawLine) {
+            $line = trim($rawLine);
+
+            if ($line === '') {
+                $flushParagraph();
+                $flushList();
+                continue;
+            }
+
+            if (preg_match('/^###\s+(.+)$/u', $line, $match)) {
+                $flushParagraph();
+                $flushList();
+                $html .= '<h3 style="margin:24px 0 12px;color:'.$style['title'].';font-size:18px;line-height:1.5;font-weight:800;">'.$this->renderWechatInline($match[1]).'</h3>';
+                continue;
+            }
+
+            if (preg_match('/^##\s+(.+)$/u', $line, $match)) {
+                $flushParagraph();
+                $flushList();
+                $html .= '<h2 style="margin:28px 0 14px;padding-left:12px;border-left:4px solid '.$style['accent'].';color:'.$style['title'].';font-size:20px;line-height:1.45;font-weight:800;">'.$this->renderWechatInline($match[1]).'</h2>';
+                continue;
+            }
+
+            if (preg_match('/^#\s+(.+)$/u', $line, $match)) {
+                $flushParagraph();
+                $flushList();
+                $html .= '<h2 style="margin:26px 0 14px;color:'.$style['title'].';font-size:20px;line-height:1.45;font-weight:800;">'.$this->renderWechatInline($match[1]).'</h2>';
+                continue;
+            }
+
+            if (preg_match('/^>\s*(.+)$/u', $line, $match)) {
+                $flushParagraph();
+                $flushList();
+                $html .= '<blockquote style="margin:18px 0;padding:12px 14px;border-left:4px solid '.$style['accent'].';background:'.$style['soft'].';color:'.$style['muted'].';font-size:15px;line-height:1.85;">'.$this->renderWechatInline($match[1]).'</blockquote>';
+                continue;
+            }
+
+            if (preg_match('/^[-*]\s+(.+)$/u', $line, $match)) {
+                $flushParagraph();
+                $listItems[] = $match[1];
+                continue;
+            }
+
+            $flushList();
+            $paragraph[] = $line;
+        }
+
+        $flushParagraph();
+        $flushList();
+
+        return $html;
+    }
+
+    private function renderWechatInline(string $text): string
+    {
+        $escaped = $this->wechatEscape($text);
+        $escaped = preg_replace('/\*\*(.+?)\*\*/u', '<strong style="font-weight:800;">$1</strong>', $escaped);
+
+        return $escaped;
+    }
+
+    private function wechatEscape(string $text): string
+    {
+        return htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+    }
+
+    private function wechatThemeStyle(string $theme): array
+    {
+        $themes = [
+            'clean_wechat' => [
+                'title' => '#0f172a',
+                'text' => '#1f2937',
+                'muted' => '#64748b',
+                'accent' => '#2563eb',
+                'soft' => '#eff6ff',
+                'line' => '#e5e7eb',
+            ],
+            'warm_editorial' => [
+                'title' => '#27272a',
+                'text' => '#3f3f46',
+                'muted' => '#71717a',
+                'accent' => '#d97706',
+                'soft' => '#fff7ed',
+                'line' => '#fed7aa',
+            ],
+            'green_note' => [
+                'title' => '#12352f',
+                'text' => '#1f3d36',
+                'muted' => '#52766d',
+                'accent' => '#059669',
+                'soft' => '#ecfdf5',
+                'line' => '#bbf7d0',
+            ],
+            'bold_black' => [
+                'title' => '#111827',
+                'text' => '#1f2937',
+                'muted' => '#6b7280',
+                'accent' => '#111827',
+                'soft' => '#f3f4f6',
+                'line' => '#d1d5db',
+            ],
+            'blue_card' => [
+                'title' => '#172554',
+                'text' => '#1e3a5f',
+                'muted' => '#55708f',
+                'accent' => '#0ea5e9',
+                'soft' => '#e0f2fe',
+                'line' => '#bae6fd',
+            ],
+        ];
+
+        return $themes[$theme] ?? $themes['clean_wechat'];
     }
 
     private function ensureSufficientBalance(User $user, array $workflowConfig, array $normalizedInput = []): ?\Illuminate\Http\JsonResponse

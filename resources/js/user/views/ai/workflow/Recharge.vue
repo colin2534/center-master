@@ -1,12 +1,7 @@
 <template>
   <div class="font-sans text-slate-900 md:p-10">
     <div class="mx-auto max-w-5xl">
-      <button
-        @click="goBack"
-        class="mb-8 flex items-center gap-2 text-sm font-bold text-slate-400 transition-all hover:text-blue-600"
-      >
-        <ArrowLeft :size="18" /> 返回工作台
-      </button>
+      <button @click="goBack" class="mb-8 flex items-center gap-2 text-sm font-bold text-slate-400 transition-all hover:text-blue-600"><ArrowLeft :size="18" /> 返回工作台</button>
 
       <div class="grid gap-6 lg:grid-cols-[1fr_0.82fr]">
         <section class="rounded-[2rem] border border-slate-100 bg-white p-6 shadow-[0_30px_80px_rgba(15,23,42,0.06)] sm:p-8">
@@ -14,9 +9,7 @@
             <div>
               <p class="text-sm font-bold text-blue-600">余额充值</p>
               <h1 class="mt-2 text-3xl font-black text-slate-950">选择金额，扫码到账</h1>
-              <p class="mt-3 text-sm leading-7 text-slate-500">
-                用于内容生成、图片生成和模型调用。支付成功后自动计入账户余额。
-              </p>
+              <p class="mt-3 text-sm leading-7 text-slate-500">用于内容生成、图片生成和模型调用。支付成功后自动计入账户余额。</p>
             </div>
             <div class="flex h-14 w-14 items-center justify-center rounded-2xl bg-blue-50 text-blue-600">
               <Wallet :size="30" />
@@ -45,14 +38,7 @@
 
             <div class="mt-4 rounded-2xl border border-dashed p-4" :class="customEnabled ? 'border-blue-200 bg-blue-50/40' : 'border-slate-200 bg-slate-50 opacity-70'">
               <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
-                <button
-                  class="rounded-xl px-4 py-3 text-sm font-black"
-                  :class="customMode ? 'bg-blue-600 text-white' : 'bg-white text-slate-700'"
-                  :disabled="!customEnabled"
-                  @click="enableCustom"
-                >
-                  自定义金额
-                </button>
+                <button class="rounded-xl px-4 py-3 text-sm font-black" :class="customMode ? 'bg-blue-600 text-white' : 'bg-white text-slate-700'" :disabled="!customEnabled" @click="enableCustom()">自定义金额</button>
                 <input
                   v-model="customAmount"
                   type="number"
@@ -65,20 +51,13 @@
                   class="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-blue-400 disabled:cursor-not-allowed disabled:bg-slate-100"
                 />
               </div>
-              <p class="mt-2 text-xs text-slate-500">
-                自定义金额仅本地开发开放，线上默认灰置。
-              </p>
+              <p class="mt-2 text-xs text-slate-500">自定义金额仅本地开发开放，线上默认灰置。</p>
             </div>
           </div>
 
           <div class="mt-6">
             <label class="mb-2 block text-sm font-black text-slate-900">代金券</label>
-            <input
-              v-model="couponCode"
-              maxlength="64"
-              placeholder="预留入口，暂未启用"
-              class="w-full rounded-2xl border border-slate-100 bg-slate-50 px-4 py-4 text-sm outline-none transition focus:border-blue-300 focus:bg-white"
-            />
+            <input v-model="couponCode" maxlength="64" placeholder="预留入口，暂未启用" class="w-full rounded-2xl border border-slate-100 bg-slate-50 px-4 py-4 text-sm transition outline-none focus:border-blue-300 focus:bg-white" />
           </div>
 
           <button
@@ -91,9 +70,7 @@
             {{ creating ? '正在生成订单...' : '去支付' }}
           </button>
 
-          <p v-if="!paymentEnabled" class="mt-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm font-bold text-amber-700">
-            当前支付通道暂未开通，已暂停生成收款码。
-          </p>
+          <p v-if="!paymentEnabled" class="mt-3 rounded-2xl bg-amber-50 px-4 py-3 text-sm font-bold text-amber-700">当前支付通道暂未开通，已暂停生成收款码。</p>
 
           <p v-if="error" class="mt-4 rounded-2xl bg-red-50 px-4 py-3 text-sm font-bold text-red-600">
             {{ error }}
@@ -118,18 +95,10 @@
             <div class="mt-2 text-xs text-slate-400">订单有效期约 4 分钟，页面会自动查询到账状态。</div>
 
             <div class="mt-6 grid gap-3 sm:grid-cols-2">
-              <button
-                class="w-full rounded-2xl border border-slate-200 px-4 py-3 text-sm font-black text-slate-700 transition hover:border-blue-200 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-60"
-                :disabled="checking"
-                @click="checkOrder"
-              >
+              <button class="w-full rounded-2xl border border-slate-200 px-4 py-3 text-sm font-black text-slate-700 transition hover:border-blue-200 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-60" :disabled="checking" @click="checkOrder">
                 {{ checking ? '正在查询' : '我已支付，立即查询' }}
               </button>
-              <button
-                class="w-full rounded-2xl bg-blue-600 px-4 py-3 text-sm font-black text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-300"
-                :disabled="repaying"
-                @click="repayOrder"
-              >
+              <button class="w-full rounded-2xl bg-blue-600 px-4 py-3 text-sm font-black text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-300" :disabled="repaying" @click="repayOrder">
                 {{ repaying ? '正在发起' : '重新支付当前订单' }}
               </button>
             </div>
@@ -141,12 +110,7 @@
             </div>
             <h3 class="mt-4 text-xl font-black text-emerald-900">充值已到账</h3>
             <p class="mt-2 text-sm text-emerald-700">当前余额：{{ balanceText }}</p>
-            <button
-              class="mt-6 w-full rounded-2xl bg-emerald-600 px-4 py-3 text-sm font-black text-white transition hover:bg-emerald-700"
-              @click="goBack"
-            >
-              返回继续使用
-            </button>
+            <button class="mt-6 w-full rounded-2xl bg-emerald-600 px-4 py-3 text-sm font-black text-white transition hover:bg-emerald-700" @click="goBack">返回继续使用</button>
           </div>
 
           <div v-else-if="currentOrder && !currentOrder.paid && (currentOrder.closed || !currentOrder.can_repay)" class="mt-8 rounded-3xl bg-red-50 p-6 text-center">
@@ -159,9 +123,7 @@
 
           <div v-else class="mt-8 rounded-3xl border border-dashed border-slate-200 bg-slate-50 p-8 text-center">
             <QrCode class="mx-auto text-slate-300" :size="54" />
-            <p class="mt-4 text-sm leading-7 text-slate-500">
-              选择左侧金额后生成二维码。当前先支持固定金额；自定义金额只用于本地测试。
-            </p>
+            <p class="mt-4 text-sm leading-7 text-slate-500">选择左侧金额后生成二维码。当前先支持固定金额；自定义金额只用于本地测试。</p>
           </div>
 
           <div v-if="currentOrder" class="mt-6 rounded-2xl bg-slate-50 p-4 text-xs leading-6 text-slate-500">
@@ -179,21 +141,15 @@
             <p class="text-sm font-bold text-blue-600">充值流水</p>
             <h2 class="mt-1 text-2xl font-black text-slate-950">全部充值记录</h2>
           </div>
-          <button
-            class="rounded-2xl border border-slate-200 px-4 py-3 text-sm font-black text-slate-700 transition hover:border-blue-200 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-60"
-            :disabled="historyLoading"
-            @click="loadOrderHistory()"
-          >
+          <button class="rounded-2xl border border-slate-200 px-4 py-3 text-sm font-black text-slate-700 transition hover:border-blue-200 hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-60" :disabled="historyLoading" @click="loadOrderHistory()">
             {{ historyLoading ? '正在刷新' : '刷新流水' }}
           </button>
         </div>
 
-        <div v-if="orderHistory.length === 0" class="mt-6 rounded-3xl border border-dashed border-slate-200 bg-slate-50 p-8 text-center text-sm text-slate-500">
-          暂无充值记录。
-        </div>
+        <div v-if="orderHistory.length === 0" class="mt-6 rounded-3xl border border-dashed border-slate-200 bg-slate-50 p-8 text-center text-sm text-slate-500">暂无充值记录。</div>
 
         <div v-else class="mt-6 overflow-x-auto rounded-3xl border border-slate-100">
-          <table class="min-w-[980px] w-full text-left text-sm">
+          <table class="w-full min-w-[980px] text-left text-sm">
             <thead class="bg-slate-50 text-xs font-black text-slate-500">
               <tr>
                 <th class="px-4 py-3">用户ID</th>
@@ -208,12 +164,7 @@
               </tr>
             </thead>
             <tbody>
-              <tr
-                v-for="order in orderHistory"
-                :key="order.order_id"
-                class="border-t border-slate-100"
-                :class="currentOrder?.order_id === order.order_id ? 'bg-blue-50/50' : 'bg-white'"
-              >
+              <tr v-for="order in orderHistory" :key="order.order_id" class="border-t border-slate-100" :class="currentOrder?.order_id === order.order_id ? 'bg-blue-50/50' : 'bg-white'">
                 <td class="px-4 py-4 font-bold text-slate-700">{{ order.user_id }}</td>
                 <td class="px-4 py-4 text-slate-600">{{ order.user_name || '-' }}</td>
                 <td class="px-4 py-4 text-slate-500">{{ formatTime(order.created_at) }}</td>
@@ -229,14 +180,7 @@
                   </span>
                 </td>
                 <td class="px-4 py-4 text-right">
-                  <button
-                    v-if="order.can_repay"
-                    class="rounded-xl bg-blue-600 px-3 py-2 text-xs font-black text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-300"
-                    :disabled="repaying"
-                    @click="continuePay(order)"
-                  >
-                    重新支付
-                  </button>
+                  <button v-if="order.can_repay" class="rounded-xl bg-blue-600 px-3 py-2 text-xs font-black text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-slate-300" :disabled="repaying" @click="continuePay(order)">重新支付</button>
                   <span v-else class="text-xs text-slate-400">-</span>
                 </td>
               </tr>
@@ -247,23 +191,10 @@
         <div v-if="orderHistory.length > 0" class="mt-4 flex flex-col gap-3 text-sm text-slate-500 sm:flex-row sm:items-center sm:justify-between">
           <div>共 {{ pagination.total }} 条，第 {{ pagination.page }} / {{ pagination.last_page }} 页</div>
           <div class="flex gap-2">
-            <button
-              class="rounded-xl border border-slate-200 px-4 py-2 font-black text-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
-              :disabled="pagination.page <= 1 || historyLoading"
-              @click="changeHistoryPage(pagination.page - 1)"
-            >
-              上一页
-            </button>
-            <button
-              class="rounded-xl border border-slate-200 px-4 py-2 font-black text-slate-700 disabled:cursor-not-allowed disabled:opacity-40"
-              :disabled="pagination.page >= pagination.last_page || historyLoading"
-              @click="changeHistoryPage(pagination.page + 1)"
-            >
-              下一页
-            </button>
+            <button class="rounded-xl border border-slate-200 px-4 py-2 font-black text-slate-700 disabled:cursor-not-allowed disabled:opacity-40" :disabled="pagination.page <= 1 || historyLoading" @click="changeHistoryPage(pagination.page - 1)">上一页</button>
+            <button class="rounded-xl border border-slate-200 px-4 py-2 font-black text-slate-700 disabled:cursor-not-allowed disabled:opacity-40" :disabled="pagination.page >= pagination.last_page || historyLoading" @click="changeHistoryPage(pagination.page + 1)">下一页</button>
           </div>
         </div>
-
       </section>
     </div>
   </div>

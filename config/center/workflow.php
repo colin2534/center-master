@@ -226,33 +226,41 @@ return [
     // --- 文案与排版类工作流 ---
 
     'half_public_wechat' => [
-    'name' => '公众号文章生成',
-    'desc' => '输入文案或参考链接，自动排版并生成适配"壹伴"插件的公众号 HTML 源码',
+    'name' => '公众号推文生成',
+    'desc' => '支持今日热点候选、素材二创、风格记忆和公众号排版模板',
         'cover' => '/assets/gongzhonghao.png',
     'icon' => '📚',
     'category' => 'article',
     'group_name' => '1. AI 获客流量联盟',
-    'workflow_id' => '7618435637477310498', // 你的原版 Coze 工作流 ID
-    'input_component' => 'CopywritingInput', // 保留原汁原味的排版输入组件
-    'output_component' => 'CopywritingOutput', // 保留原汁原味的排版输出组件
+    'provider' => 'yunwu_wechat_article',
+    'model' => env('YUNWU_WECHAT_ARTICLE_MODEL', env('YUNWU_DEFAULT_MODEL', 'gpt-5.5')),
+    'workflow_id' => 'yunwu_wechat_article',
+    'input_component' => 'CopywritingInput',
+    'output_component' => 'CopywritingOutput',
     'handler_class' => \App\Services\Workflow\Handlers\CopywritingHandler::class,
-    // 'base_fee' => 0,
-    // 计费配置（你可以根据实际情况调整）
     'token_ratio' => 30,
     'is_fixed_fee' => false,
     'is_vip' => false,
-    // 输入映射保持原样，不需要注入知识库
+    'require_personal_info' => true,
     'input_mapping' => [
         'fields' => [
-            'prompt'       => 'article',
-            'url'          => 'url',
-            'theme_color'  => 'theme_color',
-            'rewrite_type' => 'rewrite_type',
+            'prompt'             => 'prompt',
+            'source_mode'        => 'source_mode',
+            'source_material'    => 'source_material',
+            'topic_direction'    => 'topic_direction',
+            'url'                => 'url',
+            'article_type'       => 'article_type',
+            'target_reader'      => 'target_reader',
+            'style_requirements' => 'style_requirements',
+            'style_name'         => 'style_name',
+            'layout_theme'       => 'layout_theme',
+            'remember_style'     => 'remember_style',
         ],
         'default_values' => [
-            'url'          => '',
-            'theme_color'  => '蓝色',
-            'rewrite_type' => '品牌介绍类文章生成',
+            'source_mode' => 'material',
+            'article_type' => 'hot_english_commentary',
+            'target_reader' => '25-45 岁关注孩子英语学习的妈妈',
+            'layout_theme' => 'clean_wechat',
         ],
     ],
 ],

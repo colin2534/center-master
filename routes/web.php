@@ -141,6 +141,8 @@ Route::group([
     $router->get('/voice-clone/voices', 'VoiceCloneController@voices');
     $router->post('/voice-clone/voices', 'VoiceCloneController@createVoice');
     $router->post('/voice-clone/tts', 'VoiceCloneController@synthesize');
+    $router->post('/storybook-video/bgm', 'StorybookVideoController@uploadBgm');
+    $router->post('/storybook-video/assemble', 'StorybookVideoController@assemble');
 
     // AI 获客 - 个性化信息知识库CRUD
     $router->get('personal-info/list', 'UserPersonalInfoController@index');

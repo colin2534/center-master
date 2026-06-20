@@ -1,31 +1,6 @@
 <script setup lang="ts">
 import axios from 'axios';
-import {
-  Bot,
-  Camera,
-  ChevronDown,
-  Clock,
-  Database,
-  FileText,
-  Home,
-  Image,
-  KeyRound,
-  LogOut,
-  Menu as MenuIcon,
-  MessageCircle,
-  Mic2,
-  Package,
-  PenTool,
-  Radar,
-  Settings,
-  Sparkles,
-  Smartphone,
-  User,
-  Users,
-  Video,
-  Wallet,
-  X,
-} from 'lucide-vue-next';
+import { Bot, Camera, ChevronDown, Clock, Database, FileText, Home, Image, KeyRound, LogOut, Menu as MenuIcon, MessageCircle, Mic2, Package, PenTool, Radar, Settings, Sparkles, Smartphone, User, Users, Video, Wallet, X } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Account } from '@/user/account';
@@ -41,15 +16,7 @@ type MenuItem = {
 const router = useRouter();
 const route = useRoute();
 const mobileMenuOpen = ref(false);
-const expandedMenus = ref<string[]>([
-  'IP资产库',
-  '内容生产',
-  '私域',
-  '半公域',
-  '公域',
-  '附加小工具',
-  '图片生成',
-]);
+const expandedMenus = ref<string[]>(['IP资产库', '内容生产', '私域', '半公域', '公域', '附加小工具', '图片生成']);
 
 const menuItems: MenuItem[] = [
   { title: '工作台', icon: Home, route: '/' },
@@ -209,9 +176,7 @@ const logOut = async () => {
               <div class="text-xs font-bold text-slate-400">当前余额</div>
               <div class="mt-1 text-2xl font-black">{{ balance.toLocaleString() }}</div>
             </div>
-            <button class="rounded-xl bg-cyan-500 px-3 py-2 text-xs font-bold transition hover:bg-cyan-400" @click="router.push('/ai/workflow/recharge')">
-              充值
-            </button>
+            <button class="rounded-xl bg-cyan-500 px-3 py-2 text-xs font-bold transition hover:bg-cyan-400" @click="router.push('/ai/workflow/recharge')">充值</button>
           </div>
         </div>
       </div>
@@ -219,21 +184,13 @@ const logOut = async () => {
       <nav class="flex-1 overflow-y-auto px-3 py-4">
         <ul class="space-y-1">
           <li v-for="item in menuItems" :key="item.title">
-            <button
-              v-if="!item.children"
-              class="flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left text-sm font-bold transition"
-              :class="isActiveRoute(item.route) ? 'bg-cyan-50 text-cyan-700' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950'"
-              @click="goTo(item.route)"
-            >
+            <button v-if="!item.children" class="flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left text-sm font-bold transition" :class="isActiveRoute(item.route) ? 'bg-cyan-50 text-cyan-700' : 'text-slate-600 hover:bg-slate-50 hover:text-slate-950'" @click="goTo(item.route)">
               <component :is="item.icon" :size="19" />
               <span>{{ item.title }}</span>
             </button>
 
             <div v-else>
-              <button
-                class="flex w-full items-center justify-between rounded-2xl px-4 py-3 text-left text-sm font-bold text-slate-600 transition hover:bg-slate-50 hover:text-slate-950"
-                @click="toggleMenu(item.title)"
-              >
+              <button class="flex w-full items-center justify-between rounded-2xl px-4 py-3 text-left text-sm font-bold text-slate-600 transition hover:bg-slate-50 hover:text-slate-950" @click="toggleMenu(item.title)">
                 <span class="flex items-center gap-3">
                   <component :is="item.icon" :size="19" />
                   <span>{{ item.title }}</span>
@@ -257,10 +214,7 @@ const logOut = async () => {
                   </button>
 
                   <div v-else>
-                    <button
-                      class="flex w-full items-center justify-between rounded-xl px-4 py-2.5 text-left text-sm font-bold text-slate-500 transition hover:bg-slate-50 hover:text-slate-900"
-                      @click="toggleMenu(child.title)"
-                    >
+                    <button class="flex w-full items-center justify-between rounded-xl px-4 py-2.5 text-left text-sm font-bold text-slate-500 transition hover:bg-slate-50 hover:text-slate-900" @click="toggleMenu(child.title)">
                       <span class="flex items-center gap-2">
                         <component :is="child.icon" :size="16" />
                         <span>{{ child.title }}</span>
@@ -269,11 +223,7 @@ const logOut = async () => {
                     </button>
                     <ul v-show="isExpanded(child.title)" class="mt-1 space-y-1 border-l border-slate-100 pl-4">
                       <li v-for="three in child.children" :key="three.title">
-                        <button
-                          class="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs transition"
-                          :class="isActiveRoute(three.route) ? 'bg-cyan-50 font-bold text-cyan-700' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'"
-                          @click="goTo(three.route)"
-                        >
+                        <button class="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs transition" :class="isActiveRoute(three.route) ? 'bg-cyan-50 font-bold text-cyan-700' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'" @click="goTo(three.route)">
                           <span class="truncate">{{ three.title }}</span>
                           <span v-if="three.badge" class="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-700">{{ three.badge }}</span>
                         </button>
@@ -311,12 +261,7 @@ const logOut = async () => {
         <nav class="flex-1 overflow-y-auto px-3 py-4">
           <ul class="space-y-1">
             <li v-for="item in menuItems" :key="'mobile-' + item.title">
-              <button
-                v-if="!item.children"
-                class="flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left text-sm font-bold transition"
-                :class="isActiveRoute(item.route) ? 'bg-cyan-50 text-cyan-700' : 'text-slate-600 hover:bg-slate-50'"
-                @click="goTo(item.route)"
-              >
+              <button v-if="!item.children" class="flex w-full items-center gap-3 rounded-2xl px-4 py-3 text-left text-sm font-bold transition" :class="isActiveRoute(item.route) ? 'bg-cyan-50 text-cyan-700' : 'text-slate-600 hover:bg-slate-50'" @click="goTo(item.route)">
                 <component :is="item.icon" :size="19" />
                 <span>{{ item.title }}</span>
               </button>
@@ -330,11 +275,7 @@ const logOut = async () => {
                 </button>
                 <ul v-show="isExpanded(item.title)" class="mt-1 space-y-1 pl-3">
                   <li v-for="child in item.children" :key="'mobile-child-' + child.title">
-                    <button
-                      v-if="!child.children"
-                      class="flex w-full items-center justify-between gap-3 rounded-xl px-4 py-2.5 text-left text-sm text-slate-500 hover:bg-slate-50"
-                      @click="goTo(child.route)"
-                    >
+                    <button v-if="!child.children" class="flex w-full items-center justify-between gap-3 rounded-xl px-4 py-2.5 text-left text-sm text-slate-500 hover:bg-slate-50" @click="goTo(child.route)">
                       <span>{{ child.title }}</span>
                       <span v-if="child.badge" class="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-700">{{ child.badge }}</span>
                     </button>
@@ -367,13 +308,7 @@ const logOut = async () => {
 
     <nav class="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 px-2 py-2 backdrop-blur lg:hidden">
       <div class="grid grid-cols-5 gap-1">
-        <button
-          v-for="item in bottomItems"
-          :key="item.title"
-          class="flex flex-col items-center justify-center gap-1 rounded-2xl px-2 py-2 text-[11px] font-bold transition"
-          :class="isActiveRoute(item.route) ? 'bg-cyan-50 text-cyan-700' : 'text-slate-500'"
-          @click="goTo(item.route)"
-        >
+        <button v-for="item in bottomItems" :key="item.title" class="flex flex-col items-center justify-center gap-1 rounded-2xl px-2 py-2 text-[11px] font-bold transition" :class="isActiveRoute(item.route) ? 'bg-cyan-50 text-cyan-700' : 'text-slate-500'" @click="goTo(item.route)">
           <component :is="item.icon" :size="19" />
           <span>{{ item.title }}</span>
         </button>

@@ -1,118 +1,150 @@
 <template>
-    <div
-        class="space-y-6 rounded-3xl border border-gray-100 bg-slate-50/50 p-6"
-    >
-        <div class="flex items-center gap-6 border-b border-gray-200 pb-4">
-            <label class="flex cursor-pointer items-center gap-2">
-                <input
-                    type="radio"
-                    v-model="inputType"
-                    value="text"
-                    class="h-4 w-4 text-blue-600 focus:ring-blue-500"
-                    @change="handleTypeChange"
-                />
-                <span class="text-sm font-bold text-slate-700"
-                    >直接输入文案</span
+    <div class="space-y-6 rounded-3xl border border-slate-100 bg-slate-50/70 p-6">
+        <div>
+            <div class="mb-3 text-sm font-black text-slate-800">选题来源</div>
+            <div class="grid grid-cols-2 gap-3">
+                <button
+                    type="button"
+                    :class="modeButtonClass('hotspots')"
+                    @click="updateData({ source_mode: 'hotspots' })"
                 >
-            </label>
-            <label class="flex cursor-pointer items-center gap-2">
-                <input
-                    type="radio"
-                    v-model="inputType"
-                    value="url"
-                    class="h-4 w-4 text-blue-600 focus:ring-blue-500"
-                    @change="handleTypeChange"
-                />
-                <span class="text-sm font-bold text-slate-700"
-                    >提取网页链接</span
+                    今日热点候选
+                </button>
+                <button
+                    type="button"
+                    :class="modeButtonClass('material')"
+                    @click="updateData({ source_mode: 'material' })"
                 >
-            </label>
+                    素材 / 二创
+                </button>
+            </div>
         </div>
 
-        <div v-show="inputType === 'text'">
-            <label class="mb-2 block text-sm font-bold text-slate-700"
-                >文章主题或内容大纲 <span class="text-red-500">*</span></label
-            >
+        <div v-if="modelValue.source_mode === 'hotspots'" class="space-y-3">
+            <label class="block text-sm font-black text-slate-800">热点方向</label>
             <textarea
-                :value="modelValue.prompt"
-                @input="handlePromptInput"
-                class="min-h-[160px] w-full rounded-2xl border border-gray-200 bg-white p-5 text-sm leading-relaxed transition-all outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
-                placeholder="请输入您要生成的文章核心内容、大纲，或者直接粘贴草稿..."
+                :value="modelValue.topic_direction"
+                @input="updateData({ topic_direction: $event.target.value })"
+                class="min-h-[120px] w-full rounded-2xl border border-slate-200 bg-white p-4 text-sm leading-7 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
+                placeholder="例如：教育政策、亲子沟通、AI学习、热门影视、社会情绪、英语表达拆解。留空则让 AI 给出可追方向。"
             ></textarea>
         </div>
 
-        <div v-show="inputType === 'url'">
-            <label class="mb-2 block text-sm font-bold text-slate-700"
-                >参考网页链接 (URL) <span class="text-red-500">*</span></label
-            >
-            <input
-                type="text"
-                :value="modelValue.url"
-                @input="handleUrlInput"
-                class="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm outline-none focus:border-blue-500"
-                placeholder="例如：https://mp.weixin.qq.com/s/..."
-            />
-            <p class="mt-2 text-xs text-slate-500">
-                💡 AI 将自动读取该网页的所有文本内容并进行重新排版
-            </p>
+        <div v-else class="space-y-3">
+            <label class="block text-sm font-black text-slate-800">素材内容</label>
+            <textarea
+                :value="modelValue.source_material"
+                @input="updateData({ source_material: $event.target.value })"
+                class="min-h-[180px] w-full rounded-2xl border border-slate-200 bg-white p-4 text-sm leading-7 outline-none transition focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
+                placeholder="粘贴文章、段落、选题方向、公众号参考文、或需要二创的原始素材。"
+            ></textarea>
         </div>
 
-        <div class="grid grid-cols-1 gap-6 md:grid-cols-2">
+        <div class="grid grid-cols-1 gap-4 md:grid-cols-2">
             <div>
-                <label class="mb-2 block text-sm font-bold text-slate-700"
-                    >改写类型 <span class="text-red-500">*</span></label
-                >
+                <label class="mb-2 block text-sm font-black text-slate-800">文章类型</label>
                 <select
-                    :value="modelValue.rewrite_type"
-                    @change="updateData({ rewrite_type: $event.target.value })"
-                    class="w-full rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm outline-none focus:border-blue-500"
+                    :value="modelValue.article_type"
+                    @change="updateData({ article_type: $event.target.value })"
+                    class="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-blue-500"
                 >
-                    <option value="品牌介绍类文章生成">
-                        默认: 品牌介绍类文章生成
-                    </option>
-                    <option value="心理学理论实践改写">
-                        心理学理论实践改写
-                    </option>
-                    <option value="心理行为解析改写">心理行为解析改写</option>
-                    <option value="心理危机与干预改写">
-                        心理危机与干预改写
-                    </option>
-                    <option value="人物介绍与课程改写">
-                        人物介绍与课程改写
-                    </option>
-                    <option value="家长面临问题结合产品改写">
-                        家长面临问题结合产品改写
-                    </option>
+                    <option value="hot_english_commentary">首篇：热点英语观点文</option>
+                    <option value="bilingual_reading">次篇：双语阅读</option>
+                    <option value="product_conversion">三篇：鲸贝外教课宣传</option>
+                    <option value="service_account_bundle">服务号三篇套装</option>
+                    <option value="custom_rewrite">自定义二创文章</option>
                 </select>
             </div>
 
             <div>
-                <label class="mb-2 block text-sm font-bold text-slate-700"
-                    >排版主题色 <span class="text-red-500">*</span></label
+                <label class="mb-2 block text-sm font-black text-slate-800">排版模板</label>
+                <select
+                    :value="modelValue.layout_theme"
+                    @change="updateData({ layout_theme: $event.target.value })"
+                    class="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-blue-500"
                 >
-                <div class="relative flex items-center">
-                    <div
-                        class="absolute left-3 flex items-center justify-center"
-                    >
-                        <input
-                            type="color"
-                            :value="getSafeHexColor()"
-                            @input="
-                                updateData({ theme_color: $event.target.value })
-                            "
-                            class="h-7 w-7 cursor-pointer border-0 bg-transparent p-0"
-                        />
-                    </div>
-                    <input
-                        type="text"
-                        :value="modelValue.theme_color"
-                        @input="
-                            updateData({ theme_color: $event.target.value })
-                        "
-                        class="w-full rounded-xl border border-gray-200 bg-white py-3 pr-4 pl-12 text-sm transition-all outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10"
-                        placeholder="输入文字（如：蓝色）或点击图标取色"
-                    />
+                    <option value="clean_wechat">清爽蓝</option>
+                    <option value="warm_editorial">暖色编辑</option>
+                    <option value="green_note">绿色笔记</option>
+                    <option value="bold_black">黑白强调</option>
+                    <option value="blue_card">蓝色卡片</option>
+                </select>
+            </div>
+        </div>
+
+        <div>
+            <label class="mb-2 block text-sm font-black text-slate-800">目标读者</label>
+            <input
+                type="text"
+                :value="modelValue.target_reader"
+                @input="updateData({ target_reader: $event.target.value })"
+                class="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-blue-500"
+                placeholder="例如：25-45 岁关注孩子英语学习的妈妈"
+            />
+        </div>
+
+        <div class="rounded-3xl border border-blue-100 bg-white p-5">
+            <div class="mb-4 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+                <div>
+                    <div class="text-sm font-black text-slate-800">风格要求</div>
+                    <p class="mt-1 text-xs text-slate-400">调满意后保存成固定风格，下次直接复用。</p>
                 </div>
+                <div class="flex flex-col gap-2 md:flex-row">
+                    <select
+                        :value="modelValue.style_name"
+                        @change="applySavedStyle($event.target.value)"
+                        class="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-bold text-slate-600 outline-none focus:border-blue-500"
+                    >
+                        <option value="">选择已保存风格</option>
+                        <option v-for="style in savedStyles" :key="style.name" :value="style.name">
+                            {{ style.name }}
+                        </option>
+                    </select>
+                    <button
+                        type="button"
+                        class="rounded-xl bg-slate-950 px-4 py-2 text-xs font-black text-white transition hover:bg-slate-800"
+                        @click="saveCurrentStyle"
+                    >
+                        保存风格
+                    </button>
+                </div>
+            </div>
+
+            <div class="mb-3">
+                <input
+                    type="text"
+                    :value="modelValue.style_name"
+                    @input="updateData({ style_name: $event.target.value })"
+                    class="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-blue-500"
+                    placeholder="给这个风格起个名字，例如：侃英语式热点观点"
+                />
+            </div>
+
+            <textarea
+                :value="modelValue.style_requirements"
+                @input="updateData({ style_requirements: $event.target.value })"
+                class="min-h-[150px] w-full rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm leading-7 outline-none transition focus:border-blue-500 focus:bg-white focus:ring-4 focus:ring-blue-500/10"
+                placeholder="例如：首句要有观点和立场；热点切入自然；英文知识占 10%；不要官话；像一个懂教育也懂互联网情绪的人在写。"
+            ></textarea>
+
+            <div class="mt-3 flex items-center justify-between">
+                <label class="flex items-center gap-2 text-xs font-bold text-slate-500">
+                    <input
+                        type="checkbox"
+                        :checked="isRememberStyle"
+                        class="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                        @change="updateData({ remember_style: $event.target.checked })"
+                    />
+                    本次生成后继续沿用这个风格
+                </label>
+                <button
+                    v-if="modelValue.style_name"
+                    type="button"
+                    class="text-xs font-bold text-red-500 hover:text-red-600"
+                    @click="deleteCurrentStyle"
+                >
+                    删除该风格
+                </button>
             </div>
         </div>
     </div>
@@ -129,68 +161,102 @@ export default {
     },
     data() {
         return {
-            inputType: 'text', // 仅用于控制前端UI显示
+            savedStyles: [],
         };
     },
+    computed: {
+        isRememberStyle() {
+            return this.modelValue.remember_style === true || this.modelValue.remember_style === 'true';
+        },
+    },
     created() {
-        // 组件初始化：保证所有字段都有值
-        const initData = { ...this.modelValue };
-        if (!initData.theme_color) initData.theme_color = '#2f57d0'; // 匹配你截图里的颜色
-        if (!initData.rewrite_type)
-            initData.rewrite_type = '品牌介绍类文章生成';
-        if (!initData.prompt) initData.prompt = '';
-        if (!initData.url) initData.url = '';
-
-        this.$emit('update:modelValue', initData);
+        this.loadSavedStyles();
+        this.updateData({
+            source_mode: this.modelValue.source_mode || 'material',
+            article_type: this.modelValue.article_type || 'hot_english_commentary',
+            layout_theme: this.modelValue.layout_theme || 'clean_wechat',
+            target_reader: this.modelValue.target_reader || '25-45 岁关注孩子英语学习的妈妈',
+            topic_direction: this.modelValue.topic_direction || '',
+            source_material: this.modelValue.source_material || this.modelValue.prompt || '',
+            style_requirements: this.modelValue.style_requirements || '',
+            style_name: this.modelValue.style_name || '',
+            remember_style: this.modelValue.remember_style ?? true,
+        });
     },
     methods: {
-        // 统一的数据更新出口，确保单向数据流
+        modeButtonClass(mode) {
+            const active = this.modelValue.source_mode === mode;
+            return [
+                'rounded-2xl px-4 py-4 text-sm font-black transition',
+                active
+                    ? 'bg-blue-600 text-white shadow-lg shadow-blue-100'
+                    : 'border border-slate-200 bg-white text-slate-500 hover:border-blue-200 hover:text-blue-600',
+            ];
+        },
         updateData(updates) {
-            this.$emit('update:modelValue', { ...this.modelValue, ...updates });
+            const next = { ...this.modelValue, ...updates };
+            next.prompt = this.buildPrompt(next);
+            this.$emit('update:modelValue', next);
         },
+        buildPrompt(data) {
+            if ((data.source_mode || 'material') === 'hotspots') {
+                return String(data.topic_direction || '查找今日可追热点候选').trim();
+            }
 
-        // 处理文案输入
-        handlePromptInput(e) {
-            this.updateData({ prompt: e.target.value });
+            return String(data.source_material || data.topic_direction || data.url || '').trim();
         },
-
-        // 🚨 核心魔法：处理 URL 输入
-        handleUrlInput(e) {
-            const urlVal = e.target.value;
-            // 只要输入了 URL，就强行给 prompt 赋一个占位值，瞬间点亮提交按钮！
+        storageKey() {
+            return 'wechat_article_style_profiles_v1';
+        },
+        loadSavedStyles() {
+            try {
+                const raw = localStorage.getItem(this.storageKey());
+                const list = raw ? JSON.parse(raw) : [];
+                this.savedStyles = Array.isArray(list) ? list : [];
+            } catch (e) {
+                this.savedStyles = [];
+            }
+        },
+        persistSavedStyles() {
+            localStorage.setItem(this.storageKey(), JSON.stringify(this.savedStyles.slice(0, 30)));
+        },
+        applySavedStyle(name) {
+            const style = this.savedStyles.find(item => item.name === name);
+            if (!style) {
+                this.updateData({ style_name: name });
+                return;
+            }
             this.updateData({
-                url: urlVal,
-                prompt: urlVal ? `【网页链接解析】${urlVal}` : '',
+                style_name: style.name,
+                style_requirements: style.requirements,
+                layout_theme: style.layout_theme || this.modelValue.layout_theme || 'clean_wechat',
             });
         },
-
-        // 切换输入模式
-        handleTypeChange() {
-            if (this.inputType === 'text') {
-                // 切换到文案模式：清空 URL，清空 Prompt 让人重填
-                this.updateData({ url: '', prompt: '' });
-            } else {
-                // 切换到链接模式：如果有 URL，填入占位符点亮按钮
-                this.updateData({
-                    prompt: this.modelValue.url
-                        ? `【网页链接解析】${this.modelValue.url}`
-                        : '',
-                });
+        saveCurrentStyle() {
+            const name = String(this.modelValue.style_name || '').trim();
+            const requirements = String(this.modelValue.style_requirements || '').trim();
+            if (!name || !requirements) {
+                alert('请先填写风格名称和风格要求。');
+                return;
             }
+
+            const nextStyle = {
+                name,
+                requirements,
+                layout_theme: this.modelValue.layout_theme || 'clean_wechat',
+                updated_at: new Date().toISOString(),
+            };
+
+            const others = this.savedStyles.filter(item => item.name !== name);
+            this.savedStyles = [nextStyle, ...others];
+            this.persistSavedStyles();
         },
-
-        // 获取安全的颜色代码用于色块预览
-        getSafeHexColor() {
-            const color = this.modelValue.theme_color;
-            if (
-                color &&
-                typeof color === 'string' &&
-                color.startsWith('#') &&
-                color.length === 7
-            ) {
-                return color;
-            }
-            return '#2f57d0';
+        deleteCurrentStyle() {
+            const name = String(this.modelValue.style_name || '').trim();
+            if (!name) return;
+            this.savedStyles = this.savedStyles.filter(item => item.name !== name);
+            this.persistSavedStyles();
+            this.updateData({ style_name: '', style_requirements: '' });
         },
     },
 };
