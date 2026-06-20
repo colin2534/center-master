@@ -649,9 +649,17 @@ async function assembleVideo() {
       body: form,
     });
 
-    const data = await response.json().catch(() => ({}));
+    const responseText = await response.text();
+    let data: any = {};
+    try {
+      data = responseText ? JSON.parse(responseText) : {};
+    } catch {
+      data = {};
+    }
     if (!response.ok || data.code !== 200) {
-      throw new Error(data.msg || '视频组装失败');
+      const detail = data.msg || responseText || `HTTP ${response.status}`;
+      const message = String(detail).slice(0, 600);
+      throw new Error(message.startsWith('视频合成失败') ? message : `视频合成失败：${message}`);
     }
 
     videoUrl.value = data.data?.url || '';

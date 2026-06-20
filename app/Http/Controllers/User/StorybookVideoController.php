@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Symfony\Component\Process\Process;
+use Throwable;
 
 class StorybookVideoController extends Controller
 {
@@ -122,8 +123,8 @@ class StorybookVideoController extends Controller
                     'used_bgm' => $bgmPath !== '',
                 ],
             ]);
-        } catch (RuntimeException $e) {
-            return response()->json(['code' => 500, 'msg' => $e->getMessage()], 500);
+        } catch (Throwable $e) {
+            return response()->json(['code' => 500, 'msg' => $this->formatAssembleError($e)], 500);
         }
     }
 
@@ -435,7 +436,7 @@ ASS;
         $vf = "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,{$subtitleFilter},format=yuv420p";
 
         $this->runProcess([
-            'ffmpeg',
+            $this->ffmpegBinary(),
             '-y',
             '-f', 'concat',
             '-safe', '0',
@@ -472,7 +473,7 @@ ASS;
         File::put($listPath, implode("\n", $lines)."\n");
 
         $this->runProcess([
-            'ffmpeg',
+            $this->ffmpegBinary(),
             '-y',
             '-f', 'concat',
             '-safe', '0',
@@ -487,7 +488,7 @@ ASS;
     {
         $path = $workDir.DIRECTORY_SEPARATOR.sprintf('silence_%03d.mp3', $index + 1);
         $this->runProcess([
-            'ffmpeg',
+            $this->ffmpegBinary(),
             '-y',
             '-f', 'lavfi',
             '-i', 'anullsrc=r=44100:cl=mono',
@@ -509,7 +510,7 @@ ASS;
 
         if ($voiceTrack !== '' && $bgmPath !== '') {
             $this->runProcess([
-                'ffmpeg',
+                $this->ffmpegBinary(),
                 '-y',
                 '-i', $video,
                 '-i', $voiceTrack,
@@ -530,7 +531,7 @@ ASS;
 
         if ($voiceTrack !== '') {
             $this->runProcess([
-                'ffmpeg',
+                $this->ffmpegBinary(),
                 '-y',
                 '-i', $video,
                 '-i', $voiceTrack,
@@ -547,7 +548,7 @@ ASS;
         }
 
         $this->runProcess([
-            'ffmpeg',
+            $this->ffmpegBinary(),
             '-y',
             '-i', $video,
             '-stream_loop', '-1',
@@ -567,7 +568,7 @@ ASS;
     private function probeDuration(string $path): float
     {
         $process = new Process([
-            'ffprobe',
+            $this->ffprobeBinary(),
             '-v', 'error',
             '-show_entries', 'format=duration',
             '-of', 'default=noprint_wrappers=1:nokey=1',
@@ -589,8 +590,54 @@ ASS;
         $process->run();
 
         if (!$process->isSuccessful()) {
-            throw new RuntimeException('视频合成失败：'.$process->getErrorOutput());
+            $error = trim($process->getErrorOutput()) ?: trim($process->getOutput()) ?: '命令没有返回错误详情。';
+            throw new RuntimeException('视频合成失败：'.$this->commandName($command).' 执行失败。详情：'.$error);
         }
+    }
+
+    private function ffmpegBinary(): string
+    {
+        return $this->mediaBinary('ffmpeg');
+    }
+
+    private function ffprobeBinary(): string
+    {
+        return $this->mediaBinary('ffprobe');
+    }
+
+    private function mediaBinary(string $name): string
+    {
+        $configured = trim((string) env(strtoupper($name).'_BINARY', ''));
+        if ($configured !== '' && is_executable($configured)) {
+            return $configured;
+        }
+
+        foreach (['/usr/local/bin/'.$name, '/usr/bin/'.$name, '/bin/'.$name] as $candidate) {
+            if (is_executable($candidate)) {
+                return $candidate;
+            }
+        }
+
+        return $name;
+    }
+
+    private function commandName(array $command): string
+    {
+        return basename((string) ($command[0] ?? 'command'));
+    }
+
+    private function formatAssembleError(Throwable $e): string
+    {
+        $message = trim($e->getMessage());
+        if ($message === '') {
+            $message = '未知错误。';
+        }
+
+        if (str_starts_with($message, '视频合成失败')) {
+            return $message;
+        }
+
+        return '视频合成失败：'.$message;
     }
 
     private function voiceApiKey(): string
