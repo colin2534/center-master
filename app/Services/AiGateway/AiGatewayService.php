@@ -216,27 +216,29 @@ class AiGatewayService
 
     private function resolveModelPolicy(string $requestType, ?string $model): AiGatewayModelPolicy
     {
+        $expectedType = $this->expectedPolicyType($requestType);
         $fallback = $requestType === 'chat'
             ? (string) config('ai_gateway.default_chat_model')
             : (string) config('ai_gateway.default_image_model');
 
         $model = $model ?: $fallback;
         $policy = AiGatewayModelPolicy::where('model', $model)->first();
+
         if (!$policy) {
-            $policy = AiGatewayModelPolicy::create([
-                'model' => $model,
-                'provider' => 'yunwu',
-                'upstream_model' => $model,
-                'type' => $requestType === 'chat' ? 'chat' : 'image',
-                'enabled' => true,
-                'input_token_price' => $requestType === 'chat' ? $this->defaultChatInputPrice() : 0,
-                'output_token_price' => $requestType === 'chat' ? $this->defaultChatOutputPrice() : 0,
-                'cached_input_token_price' => $requestType === 'chat' ? $this->defaultChatCachedInputPrice() : 0,
-                'token_price_unit' => $requestType === 'chat' ? $this->defaultChatTokenPriceUnit() : 1000000,
-                'request_price' => 0,
-                'image_price' => $requestType === 'chat' ? 0 : (float) config('ai_gateway.default_image_cost', 20),
-                'billing_multiplier' => 2,
-            ]);
+            $catalogItem = $this->configuredModel($model);
+            if (!$catalogItem) {
+                throw new RuntimeException('Model is not available.');
+            }
+
+            if (($catalogItem['type'] ?? null) !== $expectedType) {
+                throw new RuntimeException('Model is not available for this endpoint.');
+            }
+
+            $policy = $this->createPolicyFromCatalog($catalogItem);
+        }
+
+        if ($policy->type !== $expectedType) {
+            throw new RuntimeException('Model is not available for this endpoint.');
         }
 
         if (!$policy->enabled) {
@@ -244,6 +246,42 @@ class AiGatewayService
         }
 
         return $policy;
+    }
+
+    private function expectedPolicyType(string $requestType): string
+    {
+        return $requestType === 'chat' ? 'chat' : 'image';
+    }
+
+    private function configuredModel(string $model): ?array
+    {
+        foreach ((array) config('ai_gateway.model_catalog', []) as $item) {
+            if (($item['model'] ?? '') === $model) {
+                return $item;
+            }
+        }
+
+        return null;
+    }
+
+    private function createPolicyFromCatalog(array $item): AiGatewayModelPolicy
+    {
+        $type = (string) ($item['type'] ?? 'chat');
+
+        return AiGatewayModelPolicy::create([
+            'model' => (string) $item['model'],
+            'provider' => (string) ($item['provider'] ?? 'yunwu'),
+            'upstream_model' => (string) ($item['upstream_model'] ?? $item['model']),
+            'type' => $type,
+            'enabled' => (bool) ($item['enabled'] ?? true),
+            'input_token_price' => $type === 'chat' ? (float) ($item['input_token_price'] ?? $this->defaultChatInputPrice()) : 0,
+            'output_token_price' => $type === 'chat' ? (float) ($item['output_token_price'] ?? $this->defaultChatOutputPrice()) : 0,
+            'cached_input_token_price' => $type === 'chat' ? (float) ($item['cached_input_token_price'] ?? $this->defaultChatCachedInputPrice()) : 0,
+            'token_price_unit' => $type === 'chat' ? (int) ($item['token_price_unit'] ?? $this->defaultChatTokenPriceUnit()) : 1000000,
+            'request_price' => (float) ($item['request_price'] ?? 0),
+            'image_price' => $type === 'image' ? (float) ($item['image_price'] ?? config('ai_gateway.default_image_cost', 20)) : 0,
+            'billing_multiplier' => (float) ($item['billing_multiplier'] ?? 2),
+        ]);
     }
 
     private function assertModelAllowed(PlatformApiKey $apiKey, AiGatewayUserLimit $limit, string $model): void

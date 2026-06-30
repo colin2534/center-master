@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useRouter } from 'vue-router';
-import { BookOpen, Clapperboard, Film, Lock, PlayCircle, Sparkles } from 'lucide-vue-next';
+import { BookOpen, Clapperboard, Film, Lock, Megaphone, PlayCircle, Sparkles, Video } from 'lucide-vue-next';
 
 const router = useRouter();
 
@@ -19,8 +19,26 @@ const videoTypes = [
     status: '已接入',
     icon: Film,
     route: '/tools/short-drama-video',
-    desc: '参考 Jellyfish 的成熟流程，支持项目、章节、分镜准备、角色场景道具服装资产、镜头工作室、任务中心和剪辑输出。',
+    desc: '按完整短剧生产流程组织，支持项目、章节、分镜准备、角色场景道具服装资产、镜头工作室、任务中心和剪辑输出。',
     points: ['剧本拆解', '资产管理', '镜头工作室', '剪辑输出'],
+    enabled: true,
+  },
+  {
+    title: '动画绘本',
+    status: '测试中',
+    icon: Video,
+    route: '/tools/animated-storybook-video',
+    desc: '复制绘本生成流程，在分镜图确认后增加首帧图生视频。适合用 grok-imagine-video / pixverse-video 测试轻微表情、环境微动和缓慢镜头。',
+    points: ['分镜生图', '首帧图生视频', '动画确认', '混音组装'],
+    enabled: true,
+  },
+  {
+    title: '宣传片生成',
+    status: '已接入',
+    icon: Megaphone,
+    route: '/tools/promotion-video',
+    desc: '沉淀宣传片完整制作流程：Brief、旁白脚本、风格资产、分镜控制表、首帧与宫格参考、图生视频、配音音乐和交付制作包。',
+    points: ['策划拆解', '分镜控制表', '首帧宫格', '制作包导出'],
     enabled: true,
   },
   {
@@ -54,7 +72,7 @@ function openType(route: string) {
         </div>
       </header>
 
-      <div class="grid gap-5 lg:grid-cols-3">
+      <div class="grid gap-5 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5">
         <article v-for="item in videoTypes" :key="item.title" class="group overflow-hidden rounded-[2rem] border border-slate-100 bg-white shadow-sm transition" :class="item.enabled ? 'hover:-translate-y-0.5 hover:border-cyan-200 hover:shadow-md' : 'opacity-70'">
           <div class="border-b border-slate-100 bg-gradient-to-br from-slate-950 via-slate-900 to-cyan-900 p-5 text-white">
             <div class="flex items-start justify-between gap-4">

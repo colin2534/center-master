@@ -86,6 +86,15 @@ type RuntimeTask = {
 
 const storageKey = 'jingbei_short_drama_studio_draft_v1';
 
+const textModelOptions = [
+  { label: 'GPT 5.5（默认）', value: 'gpt-5.5' },
+  { label: 'DeepSeek V4 Fast（快速备选）', value: 'deepseek-v4-fast' },
+] as const;
+
+const imageModelOptions = [{ label: 'GPT Image 2', value: 'gpt-image-2' }] as const;
+
+const videoModelOptions = [{ label: 'HappyHorse 1.0（实验中）', value: 'happyhorse-1.0-video-edit' }] as const;
+
 const project = ref<StudioProject>({
   name: '英语外教线索短剧',
   description: '用短剧情节承接家长焦虑、孩子开口难、选课纠结等场景，最终服务于鲸贝英语线索获取。',
@@ -176,9 +185,9 @@ const shots = ref<ShotItem[]>([]);
 const tasks = ref<RuntimeTask[]>([]);
 
 const modelSettings = ref({
-  textModel: 'deepseek-chat',
+  textModel: 'gpt-5.5',
   imageModel: 'gpt-image-2',
-  videoModel: 'wan2.5 / happyhorse 备选',
+  videoModel: 'happyhorse-1.0-video-edit',
   defaultPrompt:
     '保持角色、场景和服装一致；镜头动作自然，不要过度戏剧化；画面要有真实生活感和短视频前三秒钩子。',
 });
@@ -501,6 +510,26 @@ function saveDraft(withNotice = true) {
   if (withNotice) showNotice('草稿已保存');
 }
 
+function normalizeModelSettings(value: any) {
+  const settings = {
+    ...modelSettings.value,
+    ...(value || {}),
+  };
+  const textValues = textModelOptions.map((item) => item.value);
+  const imageValues = imageModelOptions.map((item) => item.value);
+  const videoValues = videoModelOptions.map((item) => item.value);
+
+  if (settings.textModel === 'deepseek-chat') settings.textModel = 'deepseek-v4-fast';
+  if (settings.videoModel === 'wan2.5 / happyhorse 备选') settings.videoModel = 'happyhorse-1.0-video-edit';
+
+  return {
+    ...settings,
+    textModel: textValues.includes(settings.textModel) ? settings.textModel : 'gpt-5.5',
+    imageModel: imageValues.includes(settings.imageModel) ? settings.imageModel : 'gpt-image-2',
+    videoModel: videoValues.includes(settings.videoModel) ? settings.videoModel : 'happyhorse-1.0-video-edit',
+  };
+}
+
 function loadDraft() {
   const raw = localStorage.getItem(storageKey);
   if (!raw) {
@@ -523,7 +552,7 @@ function loadDraft() {
     costumes.value = Array.isArray(data.costumes) ? data.costumes : costumes.value;
     shots.value = Array.isArray(data.shots) ? data.shots : shots.value;
     tasks.value = Array.isArray(data.tasks) ? data.tasks : tasks.value;
-    modelSettings.value = data.modelSettings ?? modelSettings.value;
+    modelSettings.value = normalizeModelSettings(data.modelSettings);
     promptTemplates.value = Array.isArray(data.promptTemplates) ? data.promptTemplates : promptTemplates.value;
     if (!selectedShotId.value && shots.value[0]) selectedShotId.value = shots.value[0].id;
   } catch {
@@ -551,11 +580,11 @@ onMounted(loadDraft);
         <div>
           <div class="inline-flex items-center gap-2 rounded-full bg-violet-50 px-3 py-1 text-xs font-black text-violet-700">
             <Film :size="14" />
-            Jellyfish 短剧生产工作台
+            AI 短剧生产工作台
           </div>
           <h1 class="mt-3 text-3xl font-black tracking-tight">短剧生成</h1>
           <p class="mt-2 max-w-4xl text-sm leading-7 text-slate-500">
-            按 Jellyfish 的主流程组织：项目与章节、脚本理解、分镜准备、资产一致性、分镜工作室、任务中心、模型提示词和剪辑输出。
+            按完整短剧生产流程组织：项目与章节、脚本理解、分镜准备、资产一致性、分镜工作室、任务中心、模型提示词和剪辑输出。
           </p>
         </div>
         <div class="flex flex-wrap gap-2">
@@ -616,7 +645,7 @@ onMounted(loadDraft);
               <LayoutDashboard class="text-cyan-600" :size="22" />
               <div>
                 <h2 class="font-black text-slate-950">项目总览</h2>
-                <p class="mt-1 text-xs text-slate-400">对应 Jellyfish 的 Project overview。</p>
+                <p class="mt-1 text-xs text-slate-400">先确定项目定位、视觉风格和统一种子，后续分镜与资产围绕这里收束。</p>
               </div>
             </div>
             <div class="grid gap-4 lg:grid-cols-2">
@@ -681,7 +710,7 @@ onMounted(loadDraft);
                 <ListChecks class="text-cyan-600" :size="22" />
                 <div>
                   <h2 class="font-black text-slate-950">分镜准备</h2>
-                  <p class="mt-1 text-xs text-slate-400">对应 Jellyfish 的分镜编辑页：提取、确认、修正，不负责生成。</p>
+                  <p class="mt-1 text-xs text-slate-400">准备阶段只负责提取、确认、修正，不负责生成。</p>
                 </div>
               </div>
               <button class="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-black text-white" @click="markAllReady">
@@ -812,7 +841,7 @@ onMounted(loadDraft);
                 <Clapperboard class="text-cyan-600" :size="22" />
                 <div>
                   <h2 class="font-black text-slate-950">分镜工作室</h2>
-                  <p class="mt-1 text-xs text-slate-400">对应 Jellyfish 的生成区：关键帧、参考图、视频提示词、任务创建。</p>
+                  <p class="mt-1 text-xs text-slate-400">生成区负责关键帧、参考图、视频提示词和任务创建。</p>
                 </div>
               </div>
               <span class="rounded-full px-3 py-1 text-xs font-black" :class="canEnterStudio ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'">
@@ -912,21 +941,27 @@ onMounted(loadDraft);
               <Settings2 class="text-cyan-600" :size="22" />
               <div>
                 <h2 class="font-black text-slate-950">模型与提示词</h2>
-                <p class="mt-1 text-xs text-slate-400">对应 Jellyfish 的模型、默认设置和 Prompt Template。</p>
+                <p class="mt-1 text-xs text-slate-400">统一维护短剧生产使用的文本、图片、视频模型和提示词模板。</p>
               </div>
             </div>
             <div class="grid gap-4 lg:grid-cols-3">
               <label>
                 <span class="text-xs font-black text-slate-400">文本模型</span>
-                <input v-model="modelSettings.textModel" class="mt-2 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold outline-none focus:border-cyan-300" />
+                <select v-model="modelSettings.textModel" class="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold outline-none focus:border-cyan-300">
+                  <option v-for="item in textModelOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
+                </select>
               </label>
               <label>
                 <span class="text-xs font-black text-slate-400">图片模型</span>
-                <input v-model="modelSettings.imageModel" class="mt-2 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold outline-none focus:border-cyan-300" />
+                <select v-model="modelSettings.imageModel" class="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold outline-none focus:border-cyan-300">
+                  <option v-for="item in imageModelOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
+                </select>
               </label>
               <label>
                 <span class="text-xs font-black text-slate-400">视频模型</span>
-                <input v-model="modelSettings.videoModel" class="mt-2 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold outline-none focus:border-cyan-300" />
+                <select v-model="modelSettings.videoModel" class="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold outline-none focus:border-cyan-300">
+                  <option v-for="item in videoModelOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
+                </select>
               </label>
             </div>
             <label class="mt-4 block">

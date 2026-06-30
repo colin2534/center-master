@@ -405,13 +405,10 @@ function rebuildShots() {
   const previousByKey = new Map(shots.value.map((shot) => [shotStateKey(shot), shot]));
   const previousById = new Map(shots.value.map((shot) => [shot.id, shot]));
   const storyLines = splitScript(scriptText.value);
-  const nextShots: Shot[] = [
-    createShot(1, 'opening', openingTitleEn.value, openingTitleCn.value, 0),
-    ...storyLines.map((line, index) => createShot(index + 2, 'story', line, translationMap[line] || '', index)),
-  ].map((shot) => mergePreviousShotState(shot, previousByKey.get(shotStateKey(shot)) || previousById.get(shot.id)));
+  const nextShots: Shot[] = storyLines
+    .map((line, index) => createShot(index + 1, 'story', line, translationMap[line] || '', index))
+    .map((shot) => mergePreviousShotState(shot, previousByKey.get(shotStateKey(shot)) || previousById.get(shot.id)));
 
-  openingTitleText.value = openingTitleEn.value;
-  openingTitleSubtext.value = openingTitleCn.value;
   shots.value = nextShots;
   selectedShotId.value = nextShots[0]?.id || 1;
   saveDraft(false);
@@ -617,7 +614,7 @@ async function assembleVideo() {
     bgm_volume: bgmVolume.value,
     bgm_expected: Boolean(bgmStoredUrl.value || bgmFile.value),
     bgm_url: bgmStoredUrl.value,
-    title_pause: titlePause.value,
+    title_pause: 0,
     sentence_pause: sentencePause.value,
     subtitle_opacity: subtitleOpacity.value,
     opening_title_enabled: false,
@@ -692,7 +689,6 @@ function productionPackage() {
     `- 使用 TTS：${useTts.value ? '是' : '否'}`,
     `- BGM：${bgmName.value || '未上传'}`,
     `- BGM 音量：${bgmVolume.value}%`,
-    `- 片头停顿：${titlePause.value}s`,
     `- 句间停顿：${sentencePause.value}s`,
     `- 字幕框透明度：${subtitleOpacity.value}%`,
     '',
@@ -773,6 +769,17 @@ function hydrateShot(item: any): Shot {
   };
 }
 
+function normalizeStoryShots(items: any[]): Shot[] {
+  return items
+    .map(hydrateShot)
+    .filter((shot) => shot.kind === 'story')
+    .map((shot, index) => ({
+      ...shot,
+      id: index + 1,
+      kind: 'story',
+    }));
+}
+
 function loadDraft() {
   const raw = localStorage.getItem(storageKey);
   if (!raw) {
@@ -821,7 +828,7 @@ function loadDraft() {
     scenes.value = data.scenes ?? scenes.value;
     props.value = data.props ?? props.value;
     costumes.value = data.costumes ?? costumes.value;
-    shots.value = Array.isArray(data.shots) ? data.shots.map(hydrateShot) : [];
+    shots.value = Array.isArray(data.shots) ? normalizeStoryShots(data.shots) : [];
     selectedShotId.value = shots.value[0]?.id || 1;
     if (shots.value.length === 0) rebuildShots();
   } catch {
@@ -942,7 +949,7 @@ watch([characters, scenes, props, costumes, shots], scheduleAutoSave, { deep: tr
               </div>
               <div class="rounded-2xl bg-slate-50 p-3 text-slate-600">
                 <div class="font-black">合成</div>
-                <p>片头图不叠字、不配音；字幕底板按透明度渲染。</p>
+                <p>不生成片头片尾，视频直接从正文第一句开始。</p>
               </div>
             </div>
           </section>
@@ -956,26 +963,22 @@ watch([characters, scenes, props, costumes, shots], scheduleAutoSave, { deep: tr
               </div>
               <div>
                 <h2 class="font-black text-slate-950">01 脚本输入与分镜拆解</h2>
-                <p class="mt-1 text-xs text-slate-400">标题单独作为第一个画面，不参与朗读；正文一行一句最稳定。</p>
+                <p class="mt-1 text-xs text-slate-400">只输入正文脚本，一行一句最稳定；视频直接从第一句正文开始。</p>
               </div>
             </div>
-            <div class="grid gap-4 lg:grid-cols-[1fr_320px]">
+            <div class="grid gap-4 lg:grid-cols-[1fr_260px]">
               <label class="block">
                 <span class="text-xs font-black text-slate-400">正文脚本</span>
                 <textarea v-model="scriptText" rows="12" class="mt-2 w-full resize-none rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm leading-7 outline-none focus:border-cyan-300 focus:bg-white"></textarea>
               </label>
               <div class="space-y-3">
-                <label class="block">
-                  <span class="text-xs font-black text-slate-400">标题英文</span>
-                  <input v-model="openingTitleEn" class="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold outline-none focus:border-cyan-300" />
-                </label>
-                <label class="block">
-                  <span class="text-xs font-black text-slate-400">标题中文</span>
-                  <input v-model="openingTitleCn" class="mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold outline-none focus:border-cyan-300" />
-                </label>
+                <div class="rounded-2xl border border-cyan-100 bg-cyan-50 p-4 text-xs leading-6 text-cyan-800">
+                  <div class="font-black">分镜规则</div>
+                  <p class="mt-1">不生成标题图，不生成结尾引导图。正文第 1 行就是视频第 1 个镜头。</p>
+                </div>
                 <button class="flex w-full items-center justify-center gap-2 rounded-xl bg-cyan-600 px-4 py-3 text-sm font-black text-white hover:bg-cyan-700" @click="rebuildShots">
                   <Wand2 :size="17" />
-                  拆解分镜
+                  拆解正文分镜
                 </button>
               </div>
             </div>
@@ -1070,7 +1073,7 @@ watch([characters, scenes, props, costumes, shots], scheduleAutoSave, { deep: tr
                   <div class="space-y-3">
                     <div class="grid gap-3 md:grid-cols-2">
                       <label>
-                        <span class="text-xs font-black text-slate-400">{{ shot.kind === 'opening' ? '英文标题 / 不朗读' : '英文 / 配音' }}</span>
+                        <span class="text-xs font-black text-slate-400">英文 / 配音</span>
                         <input v-model="shot.english" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold outline-none focus:border-cyan-300" />
                       </label>
                       <label>
@@ -1208,7 +1211,7 @@ watch([characters, scenes, props, costumes, shots], scheduleAutoSave, { deep: tr
               <div class="space-y-4">
                 <div class="grid gap-3 md:grid-cols-2">
                   <label>
-                    <span class="text-xs font-black text-slate-400">{{ selectedShot.kind === 'opening' ? '英文标题 / 不朗读' : '英文字幕 / 朗读文本' }}</span>
+                    <span class="text-xs font-black text-slate-400">英文字幕 / 朗读文本</span>
                     <input v-model="selectedShot.english" class="mt-1 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold outline-none focus:border-cyan-300" />
                   </label>
                   <label>
@@ -1309,8 +1312,8 @@ watch([characters, scenes, props, costumes, shots], scheduleAutoSave, { deep: tr
               </div>
             </div>
             <div class="mb-5 rounded-2xl border border-cyan-100 bg-cyan-50 p-4 text-sm leading-6 text-cyan-800">
-              <div class="font-black">片头规则</div>
-              <p class="mt-1">第 1 张图作为标题图参与视频，但最终合成时不叠加任何文字，也不生成片头配音；该段只保留背景音乐。标题文字后续在剪映里手动添加。</p>
+              <div class="font-black">合成规则</div>
+              <p class="mt-1">不加入片头和片尾分镜；第 1 个正文镜头就是视频开头，正文镜头统一按句间停顿处理。</p>
             </div>
 
             <div class="grid gap-4 md:grid-cols-3">
@@ -1322,7 +1325,7 @@ watch([characters, scenes, props, costumes, shots], scheduleAutoSave, { deep: tr
                 <span class="text-sm font-black text-slate-700">使用音色朗读</span>
                 <div class="mt-3 flex items-center gap-3">
                   <input v-model="useTts" type="checkbox" class="h-5 w-5 accent-cyan-600" />
-                  <span class="text-xs text-slate-500">片头图固定不配音；正文镜头按此开关处理。</span>
+                  <span class="text-xs text-slate-500">全部正文镜头按此开关处理。</span>
                 </div>
               </label>
               <label>

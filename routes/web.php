@@ -143,6 +143,10 @@ Route::group([
     $router->post('/voice-clone/tts', 'VoiceCloneController@synthesize');
     $router->post('/storybook-video/bgm', 'StorybookVideoController@uploadBgm');
     $router->post('/storybook-video/assemble', 'StorybookVideoController@assemble');
+    $router->post('/animated-storybook-video/shot-video', 'StorybookVideoController@submitAnimatedShot');
+    $router->post('/animated-storybook-video/shot-video/status', 'StorybookVideoController@animatedShotStatusWithConfig');
+    $router->get('/animated-storybook-video/shot-video/{taskId}', 'StorybookVideoController@animatedShotStatus')->where('taskId', '[A-Za-z0-9_\\-]+');
+    $router->post('/animated-storybook-video/assemble', 'StorybookVideoController@assembleAnimated');
 
     // AI 获客 - 个性化信息知识库CRUD
     $router->get('personal-info/list', 'UserPersonalInfoController@index');

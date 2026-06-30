@@ -169,17 +169,30 @@ class ApiKeyController extends Controller
 
     private function availableModels(): array
     {
-        return AiGatewayModelPolicy::where('enabled', true)
-            ->orderBy('type')
-            ->orderBy('model')
+        $catalog = collect((array) config('ai_gateway.model_catalog', []))
+            ->filter(fn (array $item) => (bool) ($item['visible'] ?? false))
+            ->values();
+
+        $policies = AiGatewayModelPolicy::whereIn('model', $catalog->pluck('model')->all())
             ->get()
-            ->map(fn (AiGatewayModelPolicy $policy) => [
-                'model' => $policy->model,
-                'type' => $policy->type,
-                'billing_multiplier' => (float) $policy->billing_multiplier,
-                'request_price' => (float) $policy->request_price,
-                'image_price' => (float) $policy->image_price,
-            ])
+            ->keyBy('model');
+
+        return $catalog
+            ->map(function (array $item) use ($policies) {
+                $policy = $policies->get($item['model']);
+
+                return [
+                    'model' => $item['model'],
+                    'label' => $item['label'] ?? $item['model'],
+                    'type' => $item['type'] ?? 'chat',
+                    'description' => $item['description'] ?? '',
+                    'default' => (bool) ($item['default'] ?? false),
+                    'experimental' => (bool) ($item['experimental'] ?? false),
+                    'billing_multiplier' => (float) ($policy?->billing_multiplier ?? ($item['billing_multiplier'] ?? 2)),
+                    'request_price' => (float) ($policy?->request_price ?? ($item['request_price'] ?? 0)),
+                    'image_price' => (float) ($policy?->image_price ?? ($item['image_price'] ?? 0)),
+                ];
+            })
             ->values()
             ->all();
     }

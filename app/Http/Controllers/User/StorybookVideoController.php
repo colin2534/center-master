@@ -3,12 +3,14 @@
 namespace App\Http\Controllers\User;
 
 use App\Http\Controllers\Controller;
+use App\Services\VideoGeneration\WorkbenchVideoModelAdapter;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
 use Symfony\Component\Process\Process;
@@ -97,7 +99,7 @@ class StorybookVideoController extends Controller
 
             $voiceTrack = '';
             if (count($voiceFiles) > 0) {
-                $voiceTrack = $workDir.DIRECTORY_SEPARATOR.'voice_track.mp3';
+                $voiceTrack = $workDir.DIRECTORY_SEPARATOR.'voice_track.wav';
                 $this->renderVoiceTrack(
                     $voiceFiles,
                     $voiceTrack,
@@ -109,6 +111,251 @@ class StorybookVideoController extends Controller
             }
 
             $fileName = 'storybook-'.$uuid.'.mp4';
+            $output = $publicDir.DIRECTORY_SEPARATOR.$fileName;
+            $this->muxAudio($silentVideo, $output, $voiceTrack, $bgmPath, ((int) ($payload['bgm_volume'] ?? 75)) / 100);
+
+            return response()->json([
+                'code' => 200,
+                'msg' => 'success',
+                'data' => [
+                    'url' => $request->getSchemeAndHttpHost().'/uploads/videos/storybook/'.$fileName,
+                    'shots' => count($preparedShots),
+                    'duration' => round(array_sum(array_column($preparedShots, 'duration')), 1),
+                    'used_tts' => count($voiceFiles) > 0,
+                    'used_bgm' => $bgmPath !== '',
+                ],
+            ]);
+        } catch (Throwable $e) {
+            return response()->json(['code' => 500, 'msg' => $this->formatAssembleError($e)], 500);
+        }
+    }
+
+    public function submitAnimatedShot(Request $request): JsonResponse
+    {
+        @set_time_limit(600);
+
+        $validated = $request->validate([
+            'model' => 'nullable|string|max:80',
+            'model_config' => 'nullable|array',
+            'image_url' => 'required|string',
+            'prompt' => 'required|string|min:5|max:5000',
+            'aspect_ratio' => 'nullable|in:16:9,9:16,1:1',
+            'duration' => 'nullable|integer|min:4|max:15',
+            'resolution' => 'nullable|in:720p,1080p,720P,1080P',
+            'audio' => 'nullable|boolean',
+        ], [
+            'image_url.required' => '请先生成并确认分镜图。',
+            'prompt.required' => '请先填写动画提示词。',
+        ]);
+
+        try {
+            $model = (string) ($validated['model'] ?? config('ai_gateway.default_video_model', 'pixverse-video'));
+            $adapter = app(WorkbenchVideoModelAdapter::class);
+            $modelConfig = $this->resolveWorkbenchVideoConfig($validated['model_config'] ?? [], $model);
+            $clientBusinessId = 'animated_storybook_'.(int) $request->user()->id.'_'.Str::uuid()->toString();
+            $submitRequest = $adapter->buildSubmitRequest($modelConfig, [
+                'prompt' => trim((string) $validated['prompt']),
+                'first_frame_url' => (string) $validated['image_url'],
+                'aspect_ratio' => (string) ($validated['aspect_ratio'] ?? '16:9'),
+                'resolution' => strtolower((string) ($validated['resolution'] ?? '720p')),
+                'duration' => (int) ($validated['duration'] ?? 5),
+                'audio' => false,
+            ], fn (string $source, string $transport): string => $this->resolveVideoImageInput($source, $transport, $modelConfig['provider']));
+            if ($modelConfig['provider'] === 'apiz' && isset($submitRequest['payload']['params']) && is_array($submitRequest['payload']['params'])) {
+                $submitRequest['payload']['params']['client_business_id'] = $clientBusinessId;
+            } else {
+                $submitRequest['payload']['client_business_id'] = $clientBusinessId;
+            }
+
+            Log::info('animated_storybook_video_submit', [
+                'provider' => $modelConfig['provider'],
+                'model' => $modelConfig['model'],
+                'submit_path' => $modelConfig['submit_path'],
+                'payload_keys' => array_keys($submitRequest['payload']),
+                'payload_audio_exists' => array_key_exists('audio', $submitRequest['payload']) || data_get($submitRequest['payload'], 'params.audio') !== null,
+                'payload_audio' => $submitRequest['payload']['audio'] ?? data_get($submitRequest['payload'], 'params.audio'),
+                'payload_audio_type' => gettype($submitRequest['payload']['audio'] ?? data_get($submitRequest['payload'], 'params.audio')),
+                'client_business_id' => $clientBusinessId,
+            ]);
+
+            $response = $this->videoWorkbenchHttp($submitRequest)
+                ->post($submitRequest['url'], $submitRequest['payload']);
+
+            if (!$response->successful()) {
+                throw new RuntimeException($this->upstreamErrorMessage($response->json(), $response->body(), '动画任务提交失败'));
+            }
+
+            $data = $response->json();
+            $taskId = $adapter->extractTaskId($data, $modelConfig);
+            $videoUrl = $adapter->extractVideoUrl($data, $modelConfig);
+            if ((!is_string($taskId) || trim($taskId) === '') && $videoUrl !== '') {
+                return response()->json([
+                    'code' => 200,
+                    'msg' => 'success',
+                    'data' => [
+                        'task_id' => '',
+                        'raw_task_id' => '',
+                        'provider' => $modelConfig['provider'],
+                        'client_business_id' => $clientBusinessId,
+                        'status' => 'completed',
+                        'progress' => 100,
+                        'url' => $videoUrl,
+                        'video_url' => $videoUrl,
+                        'model' => (string) (data_get($data, 'model') ?? $modelConfig['model']),
+                        'diagnostics' => $submitRequest['diagnostics'],
+                    ],
+                ]);
+            }
+
+            if (!is_array($data) || !is_string($taskId) || trim($taskId) === '') {
+                throw new RuntimeException('动画任务提交成功，但没有返回任务 ID。上游返回：'.$this->responsePreview($data));
+            }
+
+            return response()->json([
+                'code' => 200,
+                'msg' => 'success',
+                'data' => [
+                    'task_id' => $this->encodeVideoTaskId($modelConfig['provider'], trim($taskId)),
+                    'raw_task_id' => trim($taskId),
+                    'provider' => $modelConfig['provider'],
+                    'client_business_id' => $clientBusinessId,
+                    'status' => (string) ($data['status'] ?? 'queued'),
+                    'progress' => (int) ($data['progress'] ?? 0),
+                    'model' => (string) ($data['model'] ?? $modelConfig['model']),
+                    'diagnostics' => $submitRequest['diagnostics'],
+                ],
+            ]);
+        } catch (Throwable $e) {
+            return response()->json(['code' => 500, 'msg' => $e->getMessage()], 500);
+        }
+    }
+
+    public function animatedShotStatus(string $taskId): JsonResponse
+    {
+        try {
+            [$provider, $rawTaskId] = $this->decodeVideoTaskId($taskId);
+            $response = $provider === 'yunwu'
+                ? $this->yunwuHttp()->get($this->yunwuUrl('/video/generations/'.rawurlencode($rawTaskId)))
+                : $this->toapisHttp()->get($this->toapisUrl('/videos/generations/'.rawurlencode($rawTaskId)));
+
+            if (!$response->successful()) {
+                throw new RuntimeException($this->upstreamErrorMessage($response->json(), $response->body(), '动画任务查询失败'));
+            }
+
+            $data = $this->normalizeVideoTask($response->json());
+            $data['provider'] = $provider;
+            $data['raw_task_id'] = $rawTaskId;
+            $data['task_id'] = $taskId;
+
+            return response()->json([
+                'code' => 200,
+                'msg' => 'success',
+                'data' => $data,
+            ]);
+        } catch (Throwable $e) {
+            return response()->json(['code' => 500, 'msg' => $e->getMessage()], 500);
+        }
+    }
+
+    public function animatedShotStatusWithConfig(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'task_id' => 'required|string',
+            'model' => 'nullable|string|max:80',
+            'model_config' => 'nullable|array',
+        ]);
+
+        try {
+            $model = (string) ($validated['model'] ?? config('ai_gateway.default_video_model', 'pixverse-video'));
+            $adapter = app(WorkbenchVideoModelAdapter::class);
+            $modelConfig = $this->resolveWorkbenchVideoConfig($validated['model_config'] ?? [], $model);
+            $statusRequest = $adapter->buildStatusRequest($modelConfig, trim((string) $validated['task_id']));
+
+            $http = $this->videoWorkbenchHttp($statusRequest);
+            $response = strtolower((string) ($statusRequest['method'] ?? 'get')) === 'post'
+                ? $http->post($statusRequest['url'], $statusRequest['payload'] ?? [])
+                : $http->get($statusRequest['url']);
+
+            if (!$response->successful()) {
+                throw new RuntimeException($this->withVideoDiagnostics(
+                    $this->upstreamErrorMessage($response->json(), $response->body(), '动画任务查询失败'),
+                    [
+                        'provider' => $modelConfig['provider'],
+                        'model' => $modelConfig['model'],
+                        'query_path' => $modelConfig['query_path'],
+                    ]
+                ));
+            }
+
+            $data = $adapter->normalizeTask($response->json(), $modelConfig);
+            $data['provider'] = $modelConfig['provider'];
+            $data['raw_task_id'] = trim((string) $validated['task_id']);
+
+            return response()->json([
+                'code' => 200,
+                'msg' => 'success',
+                'data' => $data,
+            ]);
+        } catch (Throwable $e) {
+            return response()->json(['code' => 500, 'msg' => $e->getMessage()], 500);
+        }
+    }
+
+    public function assembleAnimated(Request $request): JsonResponse
+    {
+        @set_time_limit(1200);
+
+        $payload = $this->decodePayload($request);
+        $shots = $payload['shots'] ?? [];
+        if (!is_array($shots) || count($shots) === 0) {
+            return response()->json(['code' => 422, 'msg' => '请先生成并确认动画分镜。'], 422);
+        }
+
+        $uuid = (string) Str::uuid();
+        $workDir = storage_path('app/storybook-videos/'.(int) $request->user()->id.'/'.$uuid);
+        $publicDir = public_path('uploads/videos/storybook');
+        File::ensureDirectoryExists($workDir);
+        File::ensureDirectoryExists($publicDir);
+
+        try {
+            $preparedShots = $this->prepareAnimatedShots($shots, $workDir);
+            $voiceFiles = [];
+
+            if ((bool) ($payload['use_tts'] ?? true)) {
+                $voiceId = trim((string) ($payload['voice_id'] ?? ''));
+                if ($voiceId === '') {
+                    throw new RuntimeException('已勾选配音，但没有填写音色 ID。');
+                }
+                $voiceFiles = $this->synthesizeShotAudios($preparedShots, $voiceId, $workDir);
+                $this->applyAudioDurations(
+                    $preparedShots,
+                    $voiceFiles,
+                    (float) ($payload['title_pause'] ?? 1),
+                    (float) ($payload['sentence_pause'] ?? 0.5),
+                );
+            }
+
+            $bgmPath = $this->storeBgm($request, $workDir, (bool) ($payload['bgm_expected'] ?? false));
+            $silentVideo = $workDir.DIRECTORY_SEPARATOR.'silent.mp4';
+            $subtitles = $workDir.DIRECTORY_SEPARATOR.'subtitles.ass';
+
+            $this->writeAssSubtitles($preparedShots, $subtitles, (int) ($payload['subtitle_opacity'] ?? 70), $payload);
+            $this->renderAnimatedVideo($preparedShots, $workDir, $silentVideo, $subtitles);
+
+            $voiceTrack = '';
+            if (count($voiceFiles) > 0) {
+                $voiceTrack = $workDir.DIRECTORY_SEPARATOR.'voice_track.wav';
+                $this->renderVoiceTrack(
+                    $voiceFiles,
+                    $voiceTrack,
+                    (float) ($payload['title_pause'] ?? 1),
+                    (float) ($payload['sentence_pause'] ?? 0.5),
+                    $workDir,
+                    $preparedShots
+                );
+            }
+
+            $fileName = 'animated-storybook-'.$uuid.'.mp4';
             $output = $publicDir.DIRECTORY_SEPARATOR.$fileName;
             $this->muxAudio($silentVideo, $output, $voiceTrack, $bgmPath, ((int) ($payload['bgm_volume'] ?? 75)) / 100);
 
@@ -201,6 +448,522 @@ class StorybookVideoController extends Controller
         return $response->body();
     }
 
+    private function videoProvider(string $model): string
+    {
+        foreach ((array) config('ai_gateway.model_catalog', []) as $item) {
+            if (($item['model'] ?? '') === $model && ($item['type'] ?? '') === 'video') {
+                return (string) ($item['provider'] ?? 'yunwu');
+            }
+        }
+
+        return 'yunwu';
+    }
+
+    private function resolveWorkbenchVideoConfig(mixed $input, string $model): array
+    {
+        $input = is_array($input) ? $input : [];
+        $provider = trim((string) ($input['provider'] ?? '')) ?: $this->videoProvider($model);
+        $defaults = $this->defaultWorkbenchVideoConfig($provider, $model);
+
+        foreach ($input as $key => $value) {
+            if ($value === null || $value === '') {
+                continue;
+            }
+            $defaults[$key] = $value;
+        }
+
+        return app(WorkbenchVideoModelAdapter::class)->normalizeConfig($defaults, $model);
+    }
+
+    private function defaultWorkbenchVideoConfig(string $provider, string $model): array
+    {
+        $provider = trim($provider) ?: 'yunwu';
+        $baseUrl = match ($provider) {
+            'apiz' => (string) config('ai_gateway.apiz_base_url', 'https://api.apiz.ai'),
+            'toapis' => (string) config('ai_gateway.toapis_base_url', 'https://toapis.com/v1'),
+            default => (string) config('ai_gateway.yunwu_base_url', 'https://yunwu.ai/v1'),
+        };
+        $apiKey = match ($provider) {
+            'apiz' => (string) config('ai_gateway.apiz_api_key', ''),
+            'toapis' => (string) config('ai_gateway.toapis_api_key', ''),
+            default => (string) config('ai_gateway.yunwu_api_key', ''),
+        };
+
+        return [
+            'provider' => $provider,
+            'base_url' => $baseUrl,
+            'api_key' => $apiKey,
+            'auth_type' => 'bearer',
+            'model' => $model,
+            'submit_path' => match ($provider) {
+                'apiz' => '/api/v3/tasks/create',
+                'toapis' => '/videos/generations',
+                default => '/video/generations',
+            },
+            'query_path' => match ($provider) {
+                'apiz' => '/api/v3/tasks/query',
+                'toapis' => '/videos/generations/{task_id}',
+                default => '/video/generations/{task_id}',
+            },
+            'image_field' => match ($provider) {
+                'yunwu' => 'image,image_urls',
+                'apiz' => 'image_url',
+                default => 'image_urls',
+            },
+            'image_transport' => match ($provider) {
+                'toapis' => 'upload_to_toapis',
+                default => 'auto',
+            },
+            'task_id_path' => $provider === 'apiz' ? 'task_id' : 'data.id',
+            'status_path' => $provider === 'apiz' ? 'status' : 'data.status',
+            'progress_path' => $provider === 'apiz' ? 'progress' : 'data.progress',
+            'video_url_path' => $provider === 'apiz' ? 'result.video_url' : 'data.video_url',
+            'error_path' => $provider === 'apiz' ? 'error' : 'error.message',
+        ];
+    }
+
+    private function resolveVideoImageInput(string $source, string $transport, string $provider): string
+    {
+        $transport = trim($transport) ?: 'auto';
+        if ($transport === 'auto') {
+            $transport = match ($provider) {
+                'toapis' => 'upload_to_toapis',
+                'apiz' => 'upload_to_apiz',
+                default => 'data_url',
+            };
+        }
+
+        return match ($transport) {
+            'upload_to_toapis' => $this->uploadImageToToapis($source),
+            'upload_to_apiz' => $this->uploadImageToApiz($source),
+            'url', 'public_url' => $source,
+            'data_url', 'base64_data' => $this->yunwuVideoImageInput($source),
+            default => $source,
+        };
+    }
+
+    private function videoWorkbenchHttp(array $request): PendingRequest
+    {
+        $client = Http::connectTimeout(30)
+            ->timeout(300)
+            ->withHeaders(array_merge(['Content-Type' => 'application/json'], (array) ($request['headers'] ?? [])));
+
+        $authType = (string) ($request['auth_type'] ?? 'bearer');
+        $apiKey = trim((string) ($request['api_key'] ?? ''));
+        if ($authType === 'bearer' && $apiKey !== '') {
+            return $client->withToken($apiKey);
+        }
+        if ($authType === 'api_key_header' && $apiKey !== '') {
+            $header = trim((string) ($request['api_key_header'] ?? 'Authorization')) ?: 'Authorization';
+
+            return $client->withHeaders([$header => $apiKey]);
+        }
+
+        return $client;
+    }
+
+    private function withVideoDiagnostics(string $message, array $diagnostics): string
+    {
+        $encoded = json_encode($diagnostics, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+
+        return $message.($encoded ? ' 请求摘要：'.$encoded : '');
+    }
+
+    private function encodeVideoTaskId(string $provider, string $taskId): string
+    {
+        $encoded = rtrim(strtr(base64_encode($taskId), '+/', '-_'), '=');
+
+        return $provider.'_'.$encoded;
+    }
+
+    private function decodeVideoTaskId(string $taskId): array
+    {
+        foreach (['yunwu', 'toapis', 'apiz'] as $provider) {
+            $prefix = $provider.'_';
+            if (!str_starts_with($taskId, $prefix)) {
+                continue;
+            }
+
+            $encoded = substr($taskId, strlen($prefix));
+            $decoded = base64_decode(strtr($encoded, '-_', '+/'), true);
+
+            return [$provider, is_string($decoded) && $decoded !== '' ? $decoded : $encoded];
+        }
+
+        return ['toapis', $taskId];
+    }
+
+    private function yunwuApiKey(): string
+    {
+        $apiKey = trim((string) config('ai_gateway.yunwu_api_key', ''));
+        if ($apiKey === '') {
+            throw new RuntimeException('YUNWU_API_KEY 未配置，无法生成动画。');
+        }
+
+        return $apiKey;
+    }
+
+    private function yunwuHttp(): PendingRequest
+    {
+        return Http::connectTimeout(30)
+            ->timeout(300)
+            ->withToken($this->yunwuApiKey());
+    }
+
+    private function yunwuUrl(string $path): string
+    {
+        return rtrim((string) config('ai_gateway.yunwu_base_url', 'https://yunwu.ai/v1'), '/').'/'.ltrim($path, '/');
+    }
+
+    private function yunwuVideoImageInput(string $source): string
+    {
+        if (str_starts_with($source, 'data:image/')) {
+            return $source;
+        }
+
+        $host = strtolower((string) parse_url($source, PHP_URL_HOST));
+        $isLocalHttp = in_array($host, ['127.0.0.1', 'localhost', '::1'], true);
+        if (str_starts_with($source, '/uploads/') || $isLocalHttp) {
+            return 'data:'.$this->imageMimeType($source).';base64,'.base64_encode($this->readImageBytes($source));
+        }
+
+        return $source;
+    }
+
+    private function imageMimeType(string $source): string
+    {
+        if (preg_match('/^data:(image\/[a-zA-Z0-9.+-]+);/', $source, $matches)) {
+            return strtolower($matches[1]);
+        }
+
+        $path = parse_url($source, PHP_URL_PATH) ?: $source;
+        $extension = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+
+        return match ($extension) {
+            'jpg', 'jpeg' => 'image/jpeg',
+            'webp' => 'image/webp',
+            'png' => 'image/png',
+            default => 'image/png',
+        };
+    }
+
+    private function toapisApiKey(): string
+    {
+        $apiKey = trim((string) config('ai_gateway.toapis_api_key', ''));
+        if ($apiKey === '') {
+            throw new RuntimeException('ToAPIs API Key 未配置，无法生成动画。请先配置 TOAPIS_API_KEY。');
+        }
+
+        return $apiKey;
+    }
+
+    private function toapisHttp(): PendingRequest
+    {
+        return Http::connectTimeout(30)
+            ->timeout(300)
+            ->withToken($this->toapisApiKey());
+    }
+
+    private function toapisUrl(string $path): string
+    {
+        return rtrim((string) config('ai_gateway.toapis_base_url', 'https://toapis.com/v1'), '/').'/'.ltrim($path, '/');
+    }
+
+    private function apizUrl(string $path): string
+    {
+        return rtrim((string) config('ai_gateway.apiz_base_url', 'https://api.apiz.ai'), '/').'/'.ltrim($path, '/');
+    }
+
+    private function uploadImageToToapis(string $source): string
+    {
+        $response = $this->toapisHttp()
+            ->attach('file', $this->readImageBytes($source), $this->imageUploadName($source))
+            ->post($this->toapisUrl('/uploads/images'), [
+                'purpose' => 'generation',
+            ]);
+
+        if (!$response->successful()) {
+            throw new RuntimeException($this->upstreamErrorMessage($response->json(), $response->body(), '首帧图片上传失败'));
+        }
+
+        $json = $response->json();
+        $url = data_get($json, 'data.url')
+            ?: data_get($json, 'url')
+            ?: data_get($json, 'data.0.url')
+            ?: data_get($json, 'data.file.url');
+
+        if (!is_string($url) || trim($url) === '') {
+            throw new RuntimeException('首帧图片上传成功，但上游没有返回可用图片地址。');
+        }
+
+        return trim($url);
+    }
+
+    private function uploadImageToApiz(string $source): string
+    {
+        $bytes = $this->readImageBytes($source);
+        $fileName = $this->imageUploadName($source);
+        $contentType = $this->imageMimeType($source);
+        $folder = 'storybook-first-frames';
+        $accessKey = (string) config('ai_gateway.apiz_storage_access_key', 'sutui_storage_2024');
+
+        $presign = Http::connectTimeout(30)
+            ->timeout(120)
+            ->post($this->apizUrl('/api/storage/get-upload-url'), [
+                'file_name' => $fileName,
+                'content_type' => $contentType,
+                'folder' => $folder,
+                'access_key' => $accessKey,
+            ]);
+
+        if (!$presign->successful()) {
+            throw new RuntimeException($this->upstreamErrorMessage($presign->json(), $presign->body(), 'APIZ 首帧图片上传授权失败'));
+        }
+
+        $json = $presign->json();
+        $uploadUrl = data_get($json, 'data.upload_url') ?: data_get($json, 'upload_url');
+        $publicUrl = data_get($json, 'data.public_url') ?: data_get($json, 'public_url');
+        $fileKey = data_get($json, 'data.file_key') ?: data_get($json, 'file_key');
+
+        if (!is_string($uploadUrl) || trim($uploadUrl) === '' || !is_string($publicUrl) || trim($publicUrl) === '') {
+            throw new RuntimeException('APIZ 首帧图片上传授权成功，但没有返回可用上传地址或图片地址。');
+        }
+
+        $put = Http::connectTimeout(30)
+            ->timeout(180)
+            ->withBody($bytes, $contentType)
+            ->put($uploadUrl);
+
+        if (!$put->successful()) {
+            throw new RuntimeException('APIZ 首帧图片上传失败：'.mb_substr(trim(strip_tags($put->body())), 0, 300));
+        }
+
+        Http::connectTimeout(30)
+            ->timeout(60)
+            ->post($this->apizUrl('/api/storage/confirm-upload'), [
+                'file_key' => $fileKey,
+                'file_name' => $fileName,
+                'public_url' => $publicUrl,
+                'content_type' => $contentType,
+                'file_size' => strlen($bytes),
+                'folder' => $folder,
+                'uploader' => 'gemsbaby-ai-workbench',
+                'remark' => 'storybook first frame',
+                'access_key' => $accessKey,
+            ]);
+
+        return trim($publicUrl);
+    }
+
+    private function imageUploadName(string $source): string
+    {
+        $extension = 'png';
+        if (preg_match('/^data:image\/([a-zA-Z0-9.+-]+);/', $source, $matches)) {
+            $extension = strtolower($matches[1]);
+        } else {
+            $path = parse_url($source, PHP_URL_PATH) ?: '';
+            $candidate = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+            if (in_array($candidate, ['png', 'jpg', 'jpeg', 'webp'], true)) {
+                $extension = $candidate;
+            }
+        }
+
+        if ($extension === 'jpeg') {
+            $extension = 'jpg';
+        }
+
+        return 'storybook_first_frame_'.Str::lower(Str::random(10)).'.'.$extension;
+    }
+
+    private function upstreamErrorMessage(mixed $json, string $body, string $fallback): string
+    {
+        $message = data_get($json, 'error.message')
+            ?: data_get($json, 'message')
+            ?: data_get($json, 'msg')
+            ?: data_get($json, 'detail');
+
+        if (is_string($message) && trim($message) !== '') {
+            return $fallback.'：'.trim($message);
+        }
+
+        $body = trim(strip_tags($body));
+        if ($body !== '') {
+            return $fallback.'：'.mb_substr($body, 0, 300);
+        }
+
+        return $fallback.'。';
+    }
+
+    private function extractVideoTaskId(mixed $data): string
+    {
+        foreach ([
+            'task_id',
+            'taskId',
+            'id',
+            'data.task_id',
+            'data.taskId',
+            'data.id',
+            'data.task.task_id',
+            'data.task.taskId',
+            'data.task.id',
+            'result.task_id',
+            'result.taskId',
+            'result.id',
+            'data.result.task_id',
+            'data.result.taskId',
+            'data.result.id',
+        ] as $path) {
+            $value = data_get($data, $path);
+            if (is_string($value) && trim($value) !== '') {
+                return trim($value);
+            }
+            if (is_int($value) || is_float($value)) {
+                return (string) $value;
+            }
+        }
+
+        return '';
+    }
+
+    private function responsePreview(mixed $data): string
+    {
+        $encoded = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if (!is_string($encoded) || $encoded === '') {
+            return '无法解析 JSON 响应';
+        }
+
+        return mb_substr($encoded, 0, 800);
+    }
+
+    private function normalizeVideoTask(mixed $data): array
+    {
+        $rawStatus = strtolower((string) (
+            data_get($data, 'status')
+            ?: data_get($data, 'task_status')
+            ?: data_get($data, 'state')
+            ?: data_get($data, 'data.status')
+            ?: data_get($data, 'data.task_status')
+            ?: data_get($data, 'data.state')
+            ?: 'unknown'
+        ));
+        $status = match ($rawStatus) {
+            'success', 'succeeded', 'complete', 'completed', 'done' => 'completed',
+            'failed', 'failure', 'error', 'cancelled', 'canceled' => 'failed',
+            'pending', 'queued', 'created', 'waiting' => 'queued',
+            'running', 'processing', 'in_progress' => 'processing',
+            default => $rawStatus,
+        };
+        $progress = (int) (data_get($data, 'progress') ?: data_get($data, 'data.progress') ?: 0);
+        $url = $this->extractVideoUrl($data);
+        $error = data_get($data, 'error.message')
+            ?: data_get($data, 'data.error.message')
+            ?: data_get($data, 'message')
+            ?: data_get($data, 'data.message');
+
+        return [
+            'task_id' => (string) (data_get($data, 'id') ?: data_get($data, 'data.id') ?: ''),
+            'status' => $status,
+            'progress' => max(0, min(100, $progress)),
+            'url' => $url,
+            'video_url' => $url,
+            'error' => is_string($error) ? $error : '',
+            'raw_status' => $rawStatus,
+        ];
+    }
+
+    private function extractVideoUrl(mixed $data): string
+    {
+        foreach ([
+            'result.data.0.url',
+            'data.result.data.0.url',
+            'data.0.url',
+            'result.url',
+            'data.url',
+            'video_url',
+            'data.video_url',
+            'output.video_url',
+            'data.output.video_url',
+            'video.url',
+            'data.video.url',
+            'videos.0.url',
+            'data.videos.0.url',
+            'url',
+            'output.0.url',
+            'data.output.0.url',
+        ] as $path) {
+            $url = data_get($data, $path);
+            if (is_string($url) && trim($url) !== '') {
+                return trim($url);
+            }
+        }
+
+        return '';
+    }
+
+    private function prepareAnimatedShots(array $shots, string $workDir): array
+    {
+        $prepared = $this->prepareImages($shots, $workDir);
+
+        foreach ($prepared as $index => &$shot) {
+            $videoUrl = trim((string) ($shots[$index]['video_url'] ?? $shots[$index]['videoUrl'] ?? ''));
+            if ($videoUrl === '') {
+                throw new RuntimeException('镜头 '.($index + 1).' 缺少已确认动画视频。');
+            }
+
+            $shot['video_url'] = $videoUrl;
+            $shot['video_path'] = $this->downloadVideoSource($videoUrl, $workDir, $index + 1);
+        }
+        unset($shot);
+
+        return $prepared;
+    }
+
+    private function downloadVideoSource(string $source, string $workDir, int $index): string
+    {
+        $path = $workDir.DIRECTORY_SEPARATOR.sprintf('shot_video_%03d.mp4', $index);
+        File::put($path, $this->readVideoBytes($source));
+
+        return $path;
+    }
+
+    private function readVideoBytes(string $source): string
+    {
+        if (str_starts_with($source, '/uploads/')) {
+            $localPath = public_path(ltrim(str_replace('/', DIRECTORY_SEPARATOR, $source), DIRECTORY_SEPARATOR));
+            if (File::exists($localPath)) {
+                return (string) File::get($localPath);
+            }
+        }
+
+        $appUrl = rtrim((string) config('app.url'), '/');
+        if ($appUrl !== '' && str_starts_with($source, $appUrl.'/uploads/')) {
+            $path = parse_url($source, PHP_URL_PATH) ?: '';
+            $localPath = public_path(ltrim(str_replace('/', DIRECTORY_SEPARATOR, $path), DIRECTORY_SEPARATOR));
+            if (File::exists($localPath)) {
+                return (string) File::get($localPath);
+            }
+        }
+
+        if (!preg_match('/^https?:\/\//i', $source)) {
+            throw new RuntimeException('动画视频地址必须是 http(s) 或 /uploads 本地地址。');
+        }
+
+        $urlPath = parse_url($source, PHP_URL_PATH) ?: '';
+        if (str_starts_with($urlPath, '/uploads/')) {
+            $localPath = public_path(ltrim(str_replace('/', DIRECTORY_SEPARATOR, $urlPath), DIRECTORY_SEPARATOR));
+            if (File::exists($localPath)) {
+                return (string) File::get($localPath);
+            }
+        }
+
+        $response = Http::timeout(300)->get($source);
+        if (!$response->successful() || $response->body() === '') {
+            throw new RuntimeException('动画视频下载失败，请重新生成该分镜动画。');
+        }
+
+        return $response->body();
+    }
+
     private function synthesizeShotAudios(array $shots, string $voiceId, string $workDir): array
     {
         if ($this->voiceApiKey() === '') {
@@ -269,7 +1032,7 @@ class StorybookVideoController extends Controller
                 continue;
             }
 
-            $pause = $index === 0 ? $titlePause : $sentencePause;
+            $pause = (($shot['kind'] ?? '') === 'opening') ? $titlePause : $sentencePause;
             $shot['duration'] = max(1.5, $this->probeDuration($voiceFiles[$index]) + max(0, $pause));
         }
     }
@@ -433,7 +1196,7 @@ ASS;
     private function renderSilentVideo(string $workDir, string $output, string $subtitles): void
     {
         $subtitleFilter = 'subtitles='.basename($subtitles);
-        $vf = "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,{$subtitleFilter},format=yuv420p";
+        $vf = "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,fps=30,{$subtitleFilter},format=yuv420p";
 
         $this->runProcess([
             $this->ffmpegBinary(),
@@ -442,7 +1205,109 @@ ASS;
             '-safe', '0',
             '-i', $workDir.DIRECTORY_SEPARATOR.'images.ffconcat',
             '-vf', $vf,
-            '-r', '30',
+            '-pix_fmt', 'yuv420p',
+            '-movflags', '+faststart',
+            $output,
+        ], $workDir);
+    }
+
+    private function renderAnimatedVideo(array $shots, string $workDir, string $output, string $subtitles): void
+    {
+        $clips = [];
+        foreach ($shots as $shot) {
+            $clips[] = $this->renderAnimatedClip($shot, $workDir);
+        }
+
+        $baseVideo = $workDir.DIRECTORY_SEPARATOR.'animated_base.mp4';
+        $this->concatAnimatedClips($clips, $workDir, $baseVideo);
+        $this->burnSubtitles($baseVideo, $output, $subtitles, $workDir);
+    }
+
+    private function renderAnimatedClip(array $shot, string $workDir): string
+    {
+        $index = (int) ($shot['index'] ?? 0);
+        $duration = max(1.5, min(20, (float) ($shot['duration'] ?? 4)));
+        $clip = $workDir.DIRECTORY_SEPARATOR.sprintf('animated_clip_%03d.mp4', $index);
+        $source = trim((string) ($shot['video_path'] ?? ''));
+
+        if ($source !== '' && File::exists($source)) {
+            $this->runProcess([
+                $this->ffmpegBinary(),
+                '-y',
+                '-stream_loop', '-1',
+                '-i', $source,
+                '-t', number_format($duration, 3, '.', ''),
+                '-vf', 'scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,fps=30,format=yuv420p',
+                '-an',
+                '-c:v', 'libx264',
+                '-preset', 'veryfast',
+                '-crf', '20',
+                '-pix_fmt', 'yuv420p',
+                $clip,
+            ], $workDir);
+
+            return $clip;
+        }
+
+        $image = trim((string) ($shot['image_path'] ?? ''));
+        if ($image === '' || !File::exists($image)) {
+            throw new RuntimeException('镜头 '.$index.' 缺少动画视频和兜底图片。');
+        }
+
+        $this->runProcess([
+            $this->ffmpegBinary(),
+            '-y',
+            '-loop', '1',
+            '-t', number_format($duration, 3, '.', ''),
+            '-i', $image,
+            '-vf', 'scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,fps=30,format=yuv420p',
+            '-an',
+            '-c:v', 'libx264',
+            '-preset', 'veryfast',
+            '-crf', '20',
+            '-pix_fmt', 'yuv420p',
+            $clip,
+        ], $workDir);
+
+        return $clip;
+    }
+
+    private function concatAnimatedClips(array $clips, string $workDir, string $output): void
+    {
+        if (count($clips) === 0) {
+            throw new RuntimeException('没有可拼接的动画片段。');
+        }
+
+        $listPath = $workDir.DIRECTORY_SEPARATOR.'animated_clips.ffconcat';
+        $lines = ["ffconcat version 1.0"];
+        foreach ($clips as $clip) {
+            $lines[] = "file '".$this->ffconcatPath((string) $clip)."'";
+        }
+        File::put($listPath, implode("\n", $lines)."\n");
+
+        $this->runProcess([
+            $this->ffmpegBinary(),
+            '-y',
+            '-f', 'concat',
+            '-safe', '0',
+            '-i', $listPath,
+            '-c', 'copy',
+            '-movflags', '+faststart',
+            $output,
+        ], $workDir);
+    }
+
+    private function burnSubtitles(string $input, string $output, string $subtitles, string $workDir): void
+    {
+        $this->runProcess([
+            $this->ffmpegBinary(),
+            '-y',
+            '-i', $input,
+            '-vf', 'subtitles='.basename($subtitles).',format=yuv420p',
+            '-an',
+            '-c:v', 'libx264',
+            '-preset', 'veryfast',
+            '-crf', '20',
             '-pix_fmt', 'yuv420p',
             '-movflags', '+faststart',
             $output,
@@ -455,8 +1320,9 @@ ASS;
         $lines = ["ffconcat version 1.0"];
         foreach ($voiceFiles as $index => $file) {
             if ($file !== '') {
-                $lines[] = "file '".$this->ffconcatPath($file)."'";
-                $pause = $index === 0 ? $titlePause : $sentencePause;
+                $segment = $this->normalizeVoiceSegment($file, $workDir, $index);
+                $lines[] = "file '".$this->ffconcatPath($segment)."'";
+                $pause = (($shots[$index]['kind'] ?? '') === 'opening') ? $titlePause : $sentencePause;
                 if ($pause > 0) {
                     $silence = $this->makeSilence($workDir, $index, $pause);
                     $lines[] = "file '".$this->ffconcatPath($silence)."'";
@@ -478,23 +1344,42 @@ ASS;
             '-f', 'concat',
             '-safe', '0',
             '-i', $listPath,
-            '-c:a', 'libmp3lame',
-            '-b:a', '128k',
+            '-c:a', 'pcm_s16le',
+            '-ar', '44100',
+            '-ac', '1',
             $output,
         ], $workDir);
     }
 
+    private function normalizeVoiceSegment(string $source, string $workDir, int $index): string
+    {
+        $path = $workDir.DIRECTORY_SEPARATOR.sprintf('voice_segment_%03d.wav', $index + 1);
+        $this->runProcess([
+            $this->ffmpegBinary(),
+            '-y',
+            '-i', $source,
+            '-vn',
+            '-ar', '44100',
+            '-ac', '1',
+            '-c:a', 'pcm_s16le',
+            $path,
+        ], $workDir);
+
+        return $path;
+    }
+
     private function makeSilence(string $workDir, int $index, float $duration): string
     {
-        $path = $workDir.DIRECTORY_SEPARATOR.sprintf('silence_%03d.mp3', $index + 1);
+        $path = $workDir.DIRECTORY_SEPARATOR.sprintf('silence_%03d.wav', $index + 1);
         $this->runProcess([
             $this->ffmpegBinary(),
             '-y',
             '-f', 'lavfi',
             '-i', 'anullsrc=r=44100:cl=mono',
             '-t', number_format($duration, 3, '.', ''),
-            '-c:a', 'libmp3lame',
-            '-b:a', '128k',
+            '-c:a', 'pcm_s16le',
+            '-ar', '44100',
+            '-ac', '1',
             $path,
         ], $workDir);
 

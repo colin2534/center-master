@@ -19,7 +19,11 @@ type ApiKey = {
 
 type GatewayModel = {
   model: string;
+  label?: string;
   type: string;
+  description?: string;
+  default?: boolean;
+  experimental?: boolean;
   billing_multiplier?: number;
   request_price?: number;
   image_price?: number;
@@ -235,10 +239,18 @@ onMounted(loadData);
       <div v-if="models.length" class="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
         <div v-for="item in models" :key="item.model" class="rounded-xl border border-slate-100 bg-slate-50 p-4">
           <div class="flex items-center justify-between gap-3">
-            <div class="min-w-0 font-mono text-sm font-black text-slate-900">{{ item.model }}</div>
+            <div class="min-w-0">
+              <div class="text-sm font-black text-slate-900">{{ item.label || item.model }}</div>
+              <div class="mt-1 font-mono text-xs text-slate-400">{{ item.model }}</div>
+            </div>
             <span class="shrink-0 rounded-full bg-white px-2 py-1 text-[11px] font-bold text-slate-500">{{ item.type }}</span>
           </div>
-          <div class="mt-3 text-xs text-slate-400">计费倍率 {{ item.billing_multiplier || 1 }}x</div>
+          <div class="mt-3 flex flex-wrap gap-2">
+            <span v-if="item.default" class="rounded-full bg-cyan-50 px-2 py-1 text-[11px] font-bold text-cyan-700">默认</span>
+            <span v-if="item.experimental" class="rounded-full bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-700">实验中</span>
+            <span class="rounded-full bg-white px-2 py-1 text-[11px] font-bold text-slate-500">计费倍率 {{ item.billing_multiplier || 1 }}x</span>
+          </div>
+          <div v-if="item.description" class="mt-3 text-xs leading-5 text-slate-500">{{ item.description }}</div>
         </div>
       </div>
       <div v-else class="rounded-xl bg-slate-50 p-5 text-sm text-slate-400">暂未开放模型。</div>
