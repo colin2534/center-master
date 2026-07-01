@@ -188,7 +188,6 @@ class ApiKeyController extends Controller
                     'description' => $item['description'] ?? '',
                     'default' => (bool) ($item['default'] ?? false),
                     'experimental' => (bool) ($item['experimental'] ?? false),
-                    'billing_multiplier' => (float) ($policy?->billing_multiplier ?? ($item['billing_multiplier'] ?? 2)),
                     'request_price' => (float) ($policy?->request_price ?? ($item['request_price'] ?? 0)),
                     'image_price' => (float) ($policy?->image_price ?? ($item['image_price'] ?? 0)),
                 ];

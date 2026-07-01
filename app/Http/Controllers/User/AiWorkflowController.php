@@ -4,6 +4,7 @@ namespace App\Http\Controllers\User;
 
 use App\Http\Controllers\Controller;
 use App\Exceptions\RunException;
+use App\Models\AiApiIntegration;
 use App\Models\UserTransaction;
 use App\Models\User;
 use App\Models\UserWorkflow;
@@ -20,6 +21,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Throwable;
 
 class AiWorkflowController extends Controller
 {
@@ -566,12 +568,12 @@ class AiWorkflowController extends Controller
      */
     private function callYunwuProductAssetCleaner(array $normalizedInput, array $workflowConfig): array
     {
-        $apiKey = (string) config('center.workflow.yunwu.api_key');
+        $apiKey = $this->workflowApiKey(AiApiIntegration::CATEGORY_CHAT, (string) config('center.workflow.yunwu.api_key'));
         if ($apiKey === '') {
             throw new \RuntimeException('AI 服务暂未配置');
         }
 
-        $baseUrl = (string) config('center.workflow.yunwu.base_url');
+        $endpoint = $this->workflowApiUrl(AiApiIntegration::CATEGORY_CHAT, '/chat/completions', (string) config('center.workflow.yunwu.base_url'));
         $model = (string) ($workflowConfig['model'] ?? config('center.workflow.yunwu.chat_model', 'gpt-5.5'));
         $rawInput = $this->extractProductAssetRawInput($normalizedInput);
 
@@ -579,7 +581,7 @@ class AiWorkflowController extends Controller
             ->timeout((int) config('center.workflow.yunwu.chat_timeout', 300))
             ->withToken($apiKey)
             ->withHeaders(['Content-Type' => 'application/json'])
-            ->post($baseUrl.'/chat/completions', [
+            ->post($endpoint, [
                 'model' => $model,
                 'messages' => ProductAssetCleanerPrompt::messages($rawInput),
                 'temperature' => 0.2,
@@ -865,16 +867,18 @@ PROMPT;
 
     private function callYunwuChatJson(array $messages, string $model, float $temperature = 0.3): array
     {
-        $apiKey = (string) config('center.workflow.yunwu.api_key');
+        $apiKey = $this->workflowApiKey(AiApiIntegration::CATEGORY_CHAT, (string) config('center.workflow.yunwu.api_key'));
         if ($apiKey === '') {
             throw new \RuntimeException('AI 服务暂未配置');
         }
+
+        $endpoint = $this->workflowApiUrl(AiApiIntegration::CATEGORY_CHAT, '/chat/completions', (string) config('center.workflow.yunwu.base_url'));
 
         $response = Http::connectTimeout((int) config('center.workflow.yunwu.connect_timeout', 20))
             ->timeout((int) config('center.workflow.yunwu.chat_timeout', 300))
             ->withToken($apiKey)
             ->withHeaders(['Content-Type' => 'application/json'])
-            ->post((string) config('center.workflow.yunwu.base_url').'/chat/completions', [
+            ->post($endpoint, [
                 'model' => $model,
                 'messages' => $messages,
                 'temperature' => $temperature,
@@ -896,19 +900,20 @@ PROMPT;
 
     private function callYunwuImage(string $prompt, string $model): ?array
     {
-        $apiKey = (string) config('center.workflow.yunwu.api_key');
+        $apiKey = $this->workflowApiKey(AiApiIntegration::CATEGORY_IMAGE, (string) config('center.workflow.yunwu.api_key'));
         if ($apiKey === '') {
             throw new \RuntimeException('AI 服务暂未配置');
         }
 
         $imageTimeout = max(60, (int) config('center.workflow.yunwu.image_timeout', 240));
         @set_time_limit(max(360, $imageTimeout + 120));
+        $endpoint = $this->workflowApiUrl(AiApiIntegration::CATEGORY_IMAGE, '/images/generations', (string) config('center.workflow.yunwu.base_url'));
 
         $response = Http::connectTimeout((int) config('center.workflow.yunwu.connect_timeout', 20))
             ->timeout($imageTimeout)
             ->withToken($apiKey)
             ->withHeaders(['Content-Type' => 'application/json'])
-            ->post((string) config('center.workflow.yunwu.base_url').'/images/generations', [
+            ->post($endpoint, [
                 'model' => $model,
                 'prompt' => $prompt,
                 'size' => '1024x1024',
@@ -1250,6 +1255,39 @@ PROMPT;
         return app(YunwuBilling::class);
     }
 
+    private function workflowApiKey(string $category, string $fallback): string
+    {
+        $integration = $this->defaultApiIntegration($category);
+        $apiKey = trim((string) ($integration?->api_key ?? ''));
+
+        return $apiKey !== '' ? $apiKey : $fallback;
+    }
+
+    private function workflowApiUrl(string $category, string $fallbackPath, string $fallbackBaseUrl): string
+    {
+        $integration = $this->defaultApiIntegration($category);
+        $baseUrl = trim((string) ($integration?->base_url ?? ''));
+        if ($baseUrl === '') {
+            $baseUrl = $fallbackBaseUrl;
+        }
+
+        $path = trim((string) ($integration?->endpoint_path ?? ''));
+        if ($path === '') {
+            $path = $fallbackPath;
+        }
+
+        return rtrim($baseUrl, '/').'/'.ltrim($path, '/');
+    }
+
+    private function defaultApiIntegration(string $category): ?AiApiIntegration
+    {
+        try {
+            return AiApiIntegration::defaultFor($category);
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
     private function isTruthy(mixed $value): bool
     {
         if (is_bool($value)) {
@@ -1404,7 +1442,7 @@ PROMPT;
 
     private function streamYunwuChatText(array $messages, string $model, callable $onDelta, array &$usage = []): void
     {
-        $apiKey = (string) config('center.workflow.yunwu.api_key');
+        $apiKey = $this->workflowApiKey(AiApiIntegration::CATEGORY_CHAT, (string) config('center.workflow.yunwu.api_key'));
         if ($apiKey === '') {
             throw new \RuntimeException('AI 服务暂未配置');
         }
@@ -1414,7 +1452,9 @@ PROMPT;
             'timeout' => (int) config('center.workflow.yunwu.chat_timeout', 300),
         ]);
 
-        $response = $client->post((string) config('center.workflow.yunwu.base_url').'/chat/completions', [
+        $endpoint = $this->workflowApiUrl(AiApiIntegration::CATEGORY_CHAT, '/chat/completions', (string) config('center.workflow.yunwu.base_url'));
+
+        $response = $client->post($endpoint, [
             'headers' => [
                 'Authorization' => 'Bearer '.$apiKey,
                 'Content-Type' => 'application/json',

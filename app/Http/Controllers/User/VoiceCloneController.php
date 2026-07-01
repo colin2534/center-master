@@ -2,14 +2,18 @@
 
 namespace App\Http\Controllers\User;
 
+use App\Exceptions\RunException;
 use App\Http\Controllers\Controller;
-use Illuminate\Http\Request;
+use App\Models\AiApiIntegration;
+use App\Services\VoiceBillingService;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Throwable;
 
 class VoiceCloneController extends Controller
 {
@@ -21,17 +25,17 @@ class VoiceCloneController extends Controller
             'data' => [
                 'voices' => $this->readVoices((int) $request->user()->id),
                 'configured' => $this->apiKey() !== '',
-                'tts_model' => (string) config('voice_clone.tts_model', 's2-pro'),
+                'tts_model' => $this->ttsModel(),
             ],
         ]);
     }
 
-    public function createVoice(Request $request)
+    public function createVoice(Request $request, VoiceBillingService $billing)
     {
         if ($this->apiKey() === '') {
             return response()->json([
                 'code' => 500,
-                'msg' => '音色服务暂未配置，请先在服务器环境变量中设置 VOICE_CLONE_API_KEY。',
+                'msg' => '音色服务暂未配置，请先在后台 API 接入管理中配置音频接口。',
             ], 500);
         }
 
@@ -42,11 +46,16 @@ class VoiceCloneController extends Controller
             'audio' => 'required|file|max:'.(int) config('voice_clone.max_upload_kb', 51200),
         ]);
 
+        try {
+            $billing->assertEnoughBalance((int) $request->user()->id, $billing->voiceCloneFee());
+        } catch (RunException $e) {
+            return response()->json(['code' => 402, 'msg' => $e->getMessage()], 402);
+        }
+
         /** @var UploadedFile $audio */
         $audio = $request->file('audio');
         $extension = strtolower($audio->getClientOriginalExtension() ?: '');
-        $allowed = ['wav', 'mp3', 'm4a', 'opus'];
-        if (!in_array($extension, $allowed, true)) {
+        if (!in_array($extension, ['wav', 'mp3', 'm4a', 'opus'], true)) {
             return response()->json([
                 'code' => 422,
                 'msg' => '音频格式暂只支持 wav、mp3、m4a、opus。',
@@ -68,13 +77,20 @@ class VoiceCloneController extends Controller
             $fields['texts[]'] = $transcript;
         }
 
+        $multipart = [];
+        foreach ($fields as $name => $value) {
+            $multipart[] = ['name' => $name, 'contents' => (string) $value];
+        }
+        $multipart[] = [
+            'name' => 'voices',
+            'contents' => fopen($audio->getRealPath(), 'r'),
+            'filename' => $audio->getClientOriginalName(),
+        ];
+
         $response = $this->voiceHttp()
-            ->attach(
-                'voices',
-                file_get_contents($audio->getRealPath()),
-                $audio->getClientOriginalName()
-            )
-            ->post($this->url((string) config('voice_clone.create_model_path', '/model')), $fields);
+            ->send('POST', $this->url((string) config('voice_clone.create_model_path', '/model')), [
+                'multipart' => $multipart,
+            ]);
 
         if (!$response->successful()) {
             return $this->providerError($response);
@@ -89,7 +105,6 @@ class VoiceCloneController extends Controller
             ], 500);
         }
 
-        $voices = $this->readVoices((int) $request->user()->id);
         $voice = [
             'id' => $voiceId,
             'title' => (string) ($data['title'] ?? $fields['title']),
@@ -101,8 +116,18 @@ class VoiceCloneController extends Controller
             'updated_at' => Carbon::now()->toDateTimeString(),
         ];
 
-        $voices = $this->upsertVoice($voices, $voice);
+        $voices = $this->upsertVoice($this->readVoices((int) $request->user()->id), $voice);
         $this->writeVoices((int) $request->user()->id, $voices);
+
+        try {
+            $billingData = $billing->chargeVoiceClone((int) $request->user()->id, [
+                'voice_id' => $voiceId,
+                'title' => $voice['title'],
+                'provider' => 'fish_audio',
+            ]);
+        } catch (RunException $e) {
+            return response()->json(['code' => 402, 'msg' => $e->getMessage()], 402);
+        }
 
         return response()->json([
             'code' => 200,
@@ -110,16 +135,17 @@ class VoiceCloneController extends Controller
             'data' => [
                 'voice' => $voice,
                 'voices' => $voices,
+                'billing' => $billingData,
             ],
         ]);
     }
 
-    public function synthesize(Request $request)
+    public function synthesize(Request $request, VoiceBillingService $billing)
     {
         if ($this->apiKey() === '') {
             return response()->json([
                 'code' => 500,
-                'msg' => '音色服务暂未配置，请先在服务器环境变量中设置 VOICE_CLONE_API_KEY。',
+                'msg' => '音色服务暂未配置，请先在后台 API 接入管理中配置音频接口。',
             ], 500);
         }
 
@@ -132,8 +158,16 @@ class VoiceCloneController extends Controller
         ]);
 
         $format = (string) ($validated['format'] ?? 'mp3');
+        $text = trim((string) $validated['text']);
+        try {
+            $estimate = $billing->estimateTts($text);
+            $billing->assertEnoughBalance((int) $request->user()->id, (float) $estimate['billed_amount']);
+        } catch (RunException $e) {
+            return response()->json(['code' => 402, 'msg' => $e->getMessage()], 402);
+        }
+
         $payload = [
-            'text' => trim((string) $validated['text']),
+            'text' => $text,
             'reference_id' => trim((string) $validated['voice_id']),
             'temperature' => 0.7,
             'top_p' => 0.7,
@@ -158,7 +192,7 @@ class VoiceCloneController extends Controller
         $response = $this->voiceHttp()
             ->withHeaders([
                 'Content-Type' => 'application/json',
-                'model' => (string) config('voice_clone.tts_model', 's2-pro'),
+                'model' => $this->ttsModel(),
             ])
             ->post($this->url((string) config('voice_clone.tts_path', '/v1/tts')), $payload);
 
@@ -194,6 +228,16 @@ class VoiceCloneController extends Controller
         Storage::disk('audio')->put($path, $body);
         $url = $request->getSchemeAndHttpHost().'/uploads/audios/'.str_replace('\\', '/', $path);
 
+        try {
+            $billingData = $billing->chargeTts((int) $request->user()->id, $text, [
+                'voice_id' => $payload['reference_id'],
+                'model' => $this->ttsModel(),
+                'format' => $format,
+            ]);
+        } catch (RunException $e) {
+            return response()->json(['code' => 402, 'msg' => $e->getMessage()], 402);
+        }
+
         return response()->json([
             'code' => 200,
             'msg' => '语音已生成',
@@ -203,13 +247,16 @@ class VoiceCloneController extends Controller
                 'format' => $format,
                 'voice_id' => $payload['reference_id'],
                 'created_at' => Carbon::now()->toDateTimeString(),
+                'billing' => $billingData,
             ],
         ]);
     }
 
     private function apiKey(): string
     {
-        return trim((string) config('voice_clone.api_key', ''));
+        $integration = $this->defaultAudioIntegration();
+
+        return trim((string) ($integration?->api_key ?: config('voice_clone.api_key', '')));
     }
 
     private function voiceHttp(): PendingRequest
@@ -228,7 +275,26 @@ class VoiceCloneController extends Controller
 
     private function url(string $path): string
     {
-        return rtrim((string) config('voice_clone.base_url', 'https://api.fish.audio'), '/').'/'.ltrim($path, '/');
+        $integration = $this->defaultAudioIntegration();
+        $baseUrl = (string) ($integration?->base_url ?: config('voice_clone.base_url', 'https://api.fish.audio'));
+
+        return rtrim($baseUrl, '/').'/'.ltrim($path, '/');
+    }
+
+    private function ttsModel(): string
+    {
+        $integration = $this->defaultAudioIntegration();
+
+        return (string) ($integration?->model ?: config('voice_clone.tts_model', 's2-pro'));
+    }
+
+    private function defaultAudioIntegration(): ?AiApiIntegration
+    {
+        try {
+            return AiApiIntegration::defaultFor(AiApiIntegration::CATEGORY_AUDIO);
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     private function readVoices(int $userId): array
@@ -258,20 +324,16 @@ class VoiceCloneController extends Controller
 
     private function upsertVoice(array $voices, array $voice): array
     {
-        $found = false;
         foreach ($voices as $index => $item) {
             if (($item['id'] ?? '') === $voice['id']) {
                 $voices[$index] = array_merge($item, $voice);
-                $found = true;
-                break;
+                return array_values($voices);
             }
         }
 
-        if (!$found) {
-            array_unshift($voices, $voice);
-        }
+        array_unshift($voices, $voice);
 
-        return $voices;
+        return array_values($voices);
     }
 
     private function providerError(\Illuminate\Http\Client\Response $response)

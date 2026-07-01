@@ -25,13 +25,19 @@
             <div class="mb-3 text-sm font-black text-slate-900">充值金额</div>
             <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
               <button
-                v-for="amount in amounts"
-                :key="amount"
+                v-for="plan in rechargePlans"
+                :key="plan.recharge_amount"
                 class="rounded-2xl border px-4 py-5 text-left transition"
-                :class="!customMode && selectedAmount === amount ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-slate-100 bg-white hover:border-blue-200 hover:bg-blue-50/60'"
-                @click="selectAmount(amount)"
+                :class="!customMode && selectedAmount === plan.recharge_amount ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-slate-100 bg-white hover:border-blue-200 hover:bg-blue-50/60'"
+                @click="selectAmount(plan.recharge_amount)"
               >
-                <div class="text-2xl font-black">{{ amount }}</div>
+                <div class="text-2xl font-black">{{ formatMoney(plan.recharge_amount) }}</div>
+                <div class="mt-3 rounded-xl bg-slate-50 px-3 py-2 text-xs font-bold text-slate-500">
+                  到账 {{ formatMoney(plan.credit_amount) }} 元
+                </div>
+                <div v-if="Number(plan.credit_amount || 0) > Number(plan.recharge_amount || 0)" class="mt-2 text-xs font-black text-emerald-600">
+                  多送 {{ formatMoney(Number(plan.credit_amount || 0) - Number(plan.recharge_amount || 0)) }} 元
+                </div>
                 <div class="mt-1 text-xs font-bold text-slate-400">元</div>
               </button>
             </div>
@@ -128,7 +134,8 @@
 
           <div v-if="currentOrder" class="mt-6 rounded-2xl bg-slate-50 p-4 text-xs leading-6 text-slate-500">
             <div>订单号：{{ currentOrder.out_trade_no }}</div>
-            <div>金额：{{ currentOrder.amount }} 元</div>
+            <div>支付金额：{{ formatMoney(currentOrder.recharge_amount ?? currentOrder.amount) }} 元</div>
+            <div>到账金额：{{ formatMoney(currentOrder.credit_amount ?? currentOrder.amount) }} 元</div>
             <div v-if="currentOrder.created_at">创建时间：{{ formatTime(currentOrder.created_at) }}</div>
             <div v-if="currentOrder.expired_at">有效期：{{ currentOrder.expired_at }}</div>
           </div>
@@ -155,7 +162,7 @@
                 <th class="px-4 py-3">用户ID</th>
                 <th class="px-4 py-3">用户名</th>
                 <th class="px-4 py-3">充值时间</th>
-                <th class="px-4 py-3">充值额度</th>
+                <th class="px-4 py-3">到账金额</th>
                 <th class="px-4 py-3">支付金额</th>
                 <th class="px-4 py-3">支付方式</th>
                 <th class="px-4 py-3">订单号</th>
@@ -168,7 +175,7 @@
                 <td class="px-4 py-4 font-bold text-slate-700">{{ order.user_id }}</td>
                 <td class="px-4 py-4 text-slate-600">{{ order.user_name || '-' }}</td>
                 <td class="px-4 py-4 text-slate-500">{{ formatTime(order.created_at) }}</td>
-                <td class="px-4 py-4 font-black text-slate-950">{{ order.amount.toFixed(2) }}</td>
+                <td class="px-4 py-4 font-black text-slate-950">{{ formatMoney(order.credit_amount ?? order.amount) }}</td>
                 <td class="px-4 py-4 text-slate-700">{{ order.paid_amount.toFixed(2) }}</td>
                 <td class="px-4 py-4 text-slate-600">{{ order.payway_name || '聚合支付' }}</td>
                 <td class="px-4 py-4">
@@ -214,6 +221,9 @@ type RechargeOrder = {
   user_name: string;
   out_trade_no: string;
   amount: number;
+  recharge_amount?: number;
+  credit_amount?: number;
+  bonus_amount?: number;
   paid_amount: number;
   status: number;
   status_text: string;
@@ -238,8 +248,20 @@ type Pagination = {
   last_page: number;
 };
 
+type RechargePlan = {
+  id?: number;
+  sort_order?: number;
+  recharge_amount: number;
+  credit_amount: number;
+};
+
 const router = useRouter();
-const amounts = ref<number[]>([10, 20, 50, 100]);
+const rechargePlans = ref<RechargePlan[]>([
+  { recharge_amount: 10, credit_amount: 10 },
+  { recharge_amount: 20, credit_amount: 20 },
+  { recharge_amount: 50, credit_amount: 50 },
+  { recharge_amount: 100, credit_amount: 100 },
+]);
 const paymentEnabled = ref(false);
 const customEnabled = ref(false);
 const selectedAmount = ref(10);
@@ -263,6 +285,7 @@ let timer: number | undefined;
 let pollingStartedAt = 0;
 
 const balanceText = computed(() => Number(Account.info.wallet?.balance || 0).toFixed(2));
+const formatMoney = (value: unknown) => Number(value || 0).toFixed(2);
 const payableAmount = computed(() => {
   if (!customMode.value) return selectedAmount.value;
   const value = Number(customAmount.value);
@@ -272,10 +295,23 @@ const payableAmount = computed(() => {
 const loadOptions = async () => {
   const res = await axios.get('/user/recharge/options');
   if (res.data?.status === 'success') {
-    amounts.value = res.data.data.amounts || amounts.value;
+    const plans = Array.isArray(res.data.data.plans) ? res.data.data.plans : [];
+    if (plans.length > 0) {
+      rechargePlans.value = plans.map((plan: any) => ({
+        id: plan.id,
+        sort_order: plan.sort_order,
+        recharge_amount: Number(plan.recharge_amount || 0),
+        credit_amount: Number(plan.credit_amount || plan.recharge_amount || 0),
+      }));
+    } else if (Array.isArray(res.data.data.amounts)) {
+      rechargePlans.value = res.data.data.amounts.map((amount: number) => ({
+        recharge_amount: Number(amount),
+        credit_amount: Number(amount),
+      }));
+    }
     customEnabled.value = Boolean(res.data.data.custom_enabled);
     paymentEnabled.value = Boolean(res.data.data.payment_enabled);
-    selectedAmount.value = amounts.value[0] || 10;
+    selectedAmount.value = rechargePlans.value[0]?.recharge_amount || 10;
   }
 };
 

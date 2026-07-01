@@ -138,6 +138,7 @@ rsync -az $RsyncDryRun \
   --exclude='node_modules/' \
   --exclude='vendor/' \
   --exclude='storage/' \
+  --exclude='bootstrap/cache/*.php' \
   --exclude='database/*.sqlite' \
   --exclude='database/*.sqlite-*' \
   --exclude='public/hot' \
@@ -157,6 +158,7 @@ Step "Clear Laravel cache and fix ownership"
 $remoteFinalize = @"
 set -euo pipefail
 cd '$RemotePath'
+rm -f bootstrap/cache/*.php
 php artisan migrate --force
 php artisan config:clear
 php artisan route:clear

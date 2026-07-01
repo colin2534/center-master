@@ -5,6 +5,7 @@ namespace App\Http\Controllers\User;
 use App\Exceptions\RunException;
 use App\Http\Controllers\Controller;
 use App\Models\Order;
+use App\Models\RechargePlan;
 use App\Services\OrderAction;
 use App\Services\Payment\ShouqianbaService;
 use Carbon\Carbon;
@@ -19,8 +20,11 @@ class RechargeController extends Controller
 
     public function options(): JsonResponse
     {
+        $plans = RechargePlan::configuredPlans()->values();
+
         return $this->Success([
-            'amounts' => self::FIXED_AMOUNTS,
+            'amounts' => $plans->pluck('recharge_amount')->map(fn ($amount) => (float) $amount)->values(),
+            'plans' => $plans,
             'custom_enabled' => app()->environment('local'),
             'payment_enabled' => app(ShouqianbaService::class)->isReady(),
             'payways' => config('shouqianba.supported_payways', []),
@@ -45,16 +49,21 @@ class RechargeController extends Controller
         }
 
         $amount = round((float) $validated['amount'], 2);
-        if (!app()->environment('local') && !in_array((int) $amount, self::FIXED_AMOUNTS, true)) {
+        $plan = RechargePlan::configuredPlans()
+            ->first(fn (array $item) => abs((float) $item['recharge_amount'] - $amount) < 0.001);
+
+        if (!app()->environment('local') && !$plan) {
             return $this->Error('当前仅支持固定金额充值');
         }
+
+        $creditAmount = round((float) ($plan['credit_amount'] ?? $amount), 2);
 
         $user = $request->user('web');
         $couponCode = trim((string) ($validated['coupon_code'] ?? ''));
         $payway = (string) ($validated['payway'] ?? config('shouqianba.payway', '3'));
 
         try {
-            $order = DB::transaction(function () use ($user, $amount, $couponCode) {
+            $order = DB::transaction(function () use ($user, $amount, $creditAmount, $couponCode) {
                 $order = OrderAction::create(
                     user: $user,
                     order_price: $amount,
@@ -62,7 +71,9 @@ class RechargeController extends Controller
                     goods_type: Order::goods_workflow,
                     goods_id: 0,
                     goods_data: [
-                        'balance' => $amount,
+                        'recharge_amount' => $amount,
+                        'credit_amount' => $creditAmount,
+                        'balance' => $creditAmount,
                         'source' => 'shouqianba_recharge',
                     ],
                     expired_at: Carbon::now()->addMinutes((int) config('shouqianba.order_expire_minutes', 4)),
@@ -231,6 +242,8 @@ class RechargeController extends Controller
             Order::status_FINISHED,
         ], true);
         $paidAmount = $paid ? (float) ($order->channel_payment ?? $order->buyer_pay_price ?? $order->order_price ?? 0) : 0.0;
+        $goodsData = is_array($order->goods_data) ? $order->goods_data : [];
+        $creditAmount = round((float) ($goodsData['balance'] ?? $goodsData['credit_amount'] ?? $order->order_price ?? 0), 2);
 
         return [
             'order_id' => $order->id,
@@ -238,6 +251,9 @@ class RechargeController extends Controller
             'user_name' => $order->user?->nick_name ?: ($order->user?->name ?: ($order->user?->phone ?: '')),
             'out_trade_no' => $order->out_trade_no,
             'amount' => (float) $order->order_price,
+            'recharge_amount' => (float) $order->order_price,
+            'credit_amount' => $creditAmount,
+            'bonus_amount' => max(0, round($creditAmount - (float) $order->order_price, 2)),
             'paid_amount' => $paidAmount,
             'status' => $order->status,
             'status_text' => $this->statusText((int) $order->status),

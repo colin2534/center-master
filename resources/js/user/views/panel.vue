@@ -79,6 +79,7 @@ const menuItems: MenuItem[] = [
       },
       { title: '数字人', icon: Mic2, route: '/tools/digital-human' },
       { title: '音色克隆', icon: Mic2, route: '/tools/voice-clone' },
+      { title: '声音广场', icon: Mic2, route: '/tools/voice-gallery' },
       { title: '文案爬取和对标创作', icon: PenTool, route: '/ai/workflow?type=copywriting_extract' },
       { title: 'AI客服', icon: MessageCircle, route: '/tools/wechat-service' },
     ],

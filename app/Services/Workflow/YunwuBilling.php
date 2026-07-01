@@ -63,7 +63,7 @@ class YunwuBilling
             ? $this->policyImageUpstreamCost($policy)
             : $this->policyChatUpstreamCost($policy, []);
 
-        return round($upstream * $this->multiplier($policy), 4);
+        return round($type === 'image' ? $upstream : $upstream * $this->multiplier($policy), 4);
     }
 
     public function policyFor(string $type, string $model): AiGatewayModelPolicy
@@ -74,6 +74,21 @@ class YunwuBilling
     private function bill(string $type, string $model, array $usage, array $responseData): array
     {
         $policy = $this->resolvePolicy($type, $model);
+        if ($type === 'image') {
+            $upstreamCost = $this->policyImageUpstreamCost($policy);
+
+            return [
+                'type' => $type,
+                'model' => $model,
+                'policy_model' => $policy->model,
+                'source' => 'model_policy',
+                'usage' => $usage,
+                'upstream_cost' => round($upstreamCost, 4),
+                'billing_multiplier' => 1,
+                'billable_cost' => round($upstreamCost, 4),
+            ];
+        }
+
         $source = 'response';
         $upstreamCost = $this->extractResponseCost($responseData, $usage);
 
@@ -129,8 +144,8 @@ class YunwuBilling
             'cached_input_token_price' => $type === 'chat' ? $this->defaultChatCachedInputPrice() : 0,
             'token_price_unit' => $type === 'chat' ? $this->defaultChatTokenPriceUnit() : 1000000,
             'request_price' => $type === 'chat' ? 0 : 0,
-            'image_price' => $type === 'image' ? (float) config('ai_gateway.default_image_cost', 20) : 0,
-            'billing_multiplier' => 2,
+            'image_price' => $type === 'image' ? (float) config('ai_gateway.default_image_cost', 0.30) : 0,
+            'billing_multiplier' => $type === 'image' ? 1 : 2,
         ]);
     }
 
@@ -197,7 +212,7 @@ class YunwuBilling
             return (float) $policy->request_price;
         }
 
-        return (float) config('ai_gateway.default_image_cost', 20);
+        return (float) config('ai_gateway.default_image_cost', 0.30);
     }
 
     private function multiplier(AiGatewayModelPolicy $policy): float

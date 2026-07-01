@@ -15,16 +15,24 @@ class workflow
 
     public static function orderPayed(Order $order): void
     {
+        $goodsData = is_array($order->goods_data) ? $order->goods_data : [];
+        $creditAmount = round((float) ($goodsData['balance'] ?? $goodsData['credit_amount'] ?? $order->order_price), 2);
+
         $ac = new UserActions;
         $ac->walletChange(
             point_type: 'balance',
             user_id: $order->user_id,
             type: true,
-            price: $order->order_price,
+            price: $creditAmount,
             detail: '余额在线充值',
             order_id: $order->id,
             transaction_type: UserTransaction::TransactionType_Order,
-            transaction_data: [],
+            transaction_data: [
+                'source' => $goodsData['source'] ?? 'recharge',
+                'recharge_amount' => round((float) ($goodsData['recharge_amount'] ?? $order->order_price), 2),
+                'credit_amount' => $creditAmount,
+                'bonus_amount' => max(0, round($creditAmount - (float) $order->order_price, 2)),
+            ],
             transaction_at: Carbon::now()
         );
 

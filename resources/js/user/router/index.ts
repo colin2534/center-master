@@ -82,6 +82,7 @@ const router = createRouter({
           },
         },
         { path: 'tools/voice-clone', name: 'VoiceCloneTool', component: () => import('../views/tools/VoiceClone.vue'), meta: { title: '音色克隆' } },
+        { path: 'tools/voice-gallery', name: 'VoiceGalleryTool', component: () => import('../views/tools/VoiceGallery.vue'), meta: { title: '声音广场' } },
         { path: 'tools/storybook-video', name: 'StorybookVideoTool', component: () => import('../views/tools/StorybookVideo.vue'), meta: { title: '绘本生成' } },
         { path: 'tools/animated-storybook-video', name: 'AnimatedStorybookVideoTool', component: () => import('../views/tools/AnimatedStorybookVideo.vue'), meta: { title: '动画绘本' } },
         { path: 'tools/promotion-video', name: 'PromotionVideoTool', component: () => import('../views/tools/PromotionVideo.vue'), meta: { title: '宣传片生成' } },

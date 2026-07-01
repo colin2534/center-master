@@ -21,4 +21,8 @@ return [
     'timeout' => (int) env('VOICE_CLONE_TIMEOUT', 300),
     'max_upload_kb' => (int) env('VOICE_CLONE_MAX_UPLOAD_KB', 51200),
     'proxy' => env('VOICE_CLONE_PROXY', ''),
+    'create_voice_fee' => (float) env('VOICE_CLONE_CREATE_VOICE_FEE', 5),
+    'tts_usd_per_million_bytes' => (float) env('FISH_AUDIO_TTS_USD_PER_MILLION_BYTES', 15),
+    'usd_cny_rate' => (float) env('FISH_AUDIO_USD_CNY_RATE', 7.2),
+    'tts_billing_multiplier' => (float) env('VOICE_CLONE_TTS_BILLING_MULTIPLIER', 5),
 ];

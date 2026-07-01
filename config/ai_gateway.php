@@ -11,7 +11,7 @@ return [
 
     'default_chat_model' => env('DEFAULT_CHAT_MODEL', env('YUNWU_CHAT_MODEL', env('YUNWU_DEFAULT_MODEL', 'gpt-5.5'))),
     'default_image_model' => env('DEFAULT_IMAGE_MODEL', env('YUNWU_IMAGE_MODEL', 'gpt-image-2')),
-    'default_video_model' => env('DEFAULT_VIDEO_MODEL', env('YUNWU_VIDEO_MODEL', 'pixverse-video')),
+    'default_video_model' => env('DEFAULT_VIDEO_MODEL', env('YUNWU_VIDEO_MODEL', 'happyhorse-1.1-r2v')),
     'default_vision_model' => env('DEFAULT_VISION_MODEL', ''),
 
     'model_catalog' => [
@@ -60,7 +60,20 @@ return [
             'type' => 'image',
             'visible' => true,
             'default' => true,
+            'image_price' => 0.30,
+            'billing_multiplier' => 1,
             'description' => 'Default image generation and image editing model.',
+        ],
+        [
+            'model' => 'happyhorse-1.1-r2v',
+            'label' => 'HappyHorse 1.1 R2V',
+            'provider' => 'yunwu',
+            'upstream_model' => 'happyhorse-1.1-r2v',
+            'type' => 'video',
+            'visible' => true,
+            'default' => true,
+            'experimental' => true,
+            'description' => 'Default Yunwu video model for promotional and storybook video tests.',
         ],
         [
             'model' => 'happyhorse-1.0-video-edit',
@@ -89,7 +102,6 @@ return [
             'upstream_model' => 'pixverse-video',
             'type' => 'video',
             'visible' => true,
-            'default' => true,
             'experimental' => true,
             'description' => 'PixVerse video model for first-frame animation tests.',
         ],
@@ -146,5 +158,5 @@ return [
     'default_chat_cached_input_token_price' => (float) env('AI_GATEWAY_DEFAULT_CHAT_CACHED_INPUT_TOKEN_PRICE', 0.5),
     'default_chat_output_token_price' => (float) env('AI_GATEWAY_DEFAULT_CHAT_OUTPUT_TOKEN_PRICE', 30),
     'default_chat_token_price_unit' => (int) env('AI_GATEWAY_DEFAULT_CHAT_TOKEN_PRICE_UNIT', 1000000),
-    'default_image_cost' => (float) env('AI_GATEWAY_DEFAULT_IMAGE_COST', 20),
+    'default_image_cost' => (float) env('AI_GATEWAY_DEFAULT_IMAGE_COST', 0.30),
 ];

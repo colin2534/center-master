@@ -141,6 +141,9 @@ Route::group([
     $router->get('/voice-clone/voices', 'VoiceCloneController@voices');
     $router->post('/voice-clone/voices', 'VoiceCloneController@createVoice');
     $router->post('/voice-clone/tts', 'VoiceCloneController@synthesize');
+    $router->get('/voice-gallery', 'VoiceGalleryController@index');
+    $router->post('/voice-gallery/{id}/favorite', 'VoiceGalleryController@favorite')->where('id', '[0-9]+');
+    $router->delete('/voice-gallery/{id}/favorite', 'VoiceGalleryController@unfavorite')->where('id', '[0-9]+');
     $router->post('/storybook-video/bgm', 'StorybookVideoController@uploadBgm');
     $router->post('/storybook-video/assemble', 'StorybookVideoController@assemble');
     $router->post('/animated-storybook-video/shot-video', 'StorybookVideoController@submitAnimatedShot');
@@ -213,6 +216,17 @@ Route::group([
     $router->post('/logout', 'AccountController@logout'); // 登出
     $router->get('/users', 'UserController@index');
     $router->post('/users/{id}/recharge', 'UserController@recharge')->where('id', '[0-9]+');
+    $router->get('/recharge-settings', 'RechargeSettingController@index');
+    $router->put('/recharge-settings', 'RechargeSettingController@update');
+    $router->get('/api-integrations', 'ApiIntegrationController@index');
+    $router->post('/api-integrations', 'ApiIntegrationController@store');
+    $router->patch('/api-integrations/{id}', 'ApiIntegrationController@update')->where('id', '[0-9]+');
+    $router->patch('/api-integrations/{id}/default', 'ApiIntegrationController@setDefault')->where('id', '[0-9]+');
+    $router->delete('/api-integrations/{id}', 'ApiIntegrationController@destroy')->where('id', '[0-9]+');
+    $router->get('/voice-gallery', 'VoiceGalleryController@index');
+    $router->post('/voice-gallery', 'VoiceGalleryController@store');
+    $router->patch('/voice-gallery/{id}', 'VoiceGalleryController@update')->where('id', '[0-9]+');
+    $router->delete('/voice-gallery/{id}', 'VoiceGalleryController@destroy')->where('id', '[0-9]+');
     $router->get('/ai-gateway/users', 'AiGatewayController@users');
     $router->get('/ai-gateway/api-keys', 'AiGatewayController@apiKeys');
     $router->get('/ai-gateway/logs', 'AiGatewayController@logs');

@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\User;
 
 use App\Http\Controllers\Controller;
+use App\Models\AiApiIntegration;
+use App\Services\VoiceBillingService;
 use App\Services\VideoGeneration\WorkbenchVideoModelAdapter;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\JsonResponse;
@@ -80,7 +82,7 @@ class StorybookVideoController extends Controller
                 if ($voiceId === '') {
                     throw new RuntimeException('已勾选配音，但没有填写音色 ID。');
                 }
-                $voiceFiles = $this->synthesizeShotAudios($preparedShots, $voiceId, $workDir);
+                $voiceFiles = $this->synthesizeShotAudios($preparedShots, $voiceId, $workDir, (int) $request->user()->id);
                 $this->applyAudioDurations(
                     $preparedShots,
                     $voiceFiles,
@@ -326,7 +328,7 @@ class StorybookVideoController extends Controller
                 if ($voiceId === '') {
                     throw new RuntimeException('已勾选配音，但没有填写音色 ID。');
                 }
-                $voiceFiles = $this->synthesizeShotAudios($preparedShots, $voiceId, $workDir);
+                $voiceFiles = $this->synthesizeShotAudios($preparedShots, $voiceId, $workDir, (int) $request->user()->id);
                 $this->applyAudioDurations(
                     $preparedShots,
                     $voiceFiles,
@@ -478,6 +480,7 @@ class StorybookVideoController extends Controller
     private function defaultWorkbenchVideoConfig(string $provider, string $model): array
     {
         $provider = trim($provider) ?: 'yunwu';
+        $integration = $this->defaultApiIntegration(AiApiIntegration::CATEGORY_VIDEO);
         $baseUrl = match ($provider) {
             'apiz' => (string) config('ai_gateway.apiz_base_url', 'https://api.apiz.ai'),
             'toapis' => (string) config('ai_gateway.toapis_base_url', 'https://toapis.com/v1'),
@@ -488,6 +491,11 @@ class StorybookVideoController extends Controller
             'toapis' => (string) config('ai_gateway.toapis_api_key', ''),
             default => (string) config('ai_gateway.yunwu_api_key', ''),
         };
+
+        if ($integration && $integration->provider === $provider) {
+            $baseUrl = (string) $integration->base_url;
+            $apiKey = (string) ($integration->api_key ?: $apiKey);
+        }
 
         return [
             'provider' => $provider,
@@ -595,7 +603,8 @@ class StorybookVideoController extends Controller
 
     private function yunwuApiKey(): string
     {
-        $apiKey = trim((string) config('ai_gateway.yunwu_api_key', ''));
+        $integration = $this->defaultApiIntegration(AiApiIntegration::CATEGORY_VIDEO);
+        $apiKey = trim((string) ($integration?->api_key ?: config('ai_gateway.yunwu_api_key', '')));
         if ($apiKey === '') {
             throw new RuntimeException('YUNWU_API_KEY 未配置，无法生成动画。');
         }
@@ -612,7 +621,10 @@ class StorybookVideoController extends Controller
 
     private function yunwuUrl(string $path): string
     {
-        return rtrim((string) config('ai_gateway.yunwu_base_url', 'https://yunwu.ai/v1'), '/').'/'.ltrim($path, '/');
+        $integration = $this->defaultApiIntegration(AiApiIntegration::CATEGORY_VIDEO);
+        $baseUrl = (string) ($integration?->base_url ?: config('ai_gateway.yunwu_base_url', 'https://yunwu.ai/v1'));
+
+        return rtrim($baseUrl, '/').'/'.ltrim($path, '/');
     }
 
     private function yunwuVideoImageInput(string $source): string
@@ -964,13 +976,14 @@ class StorybookVideoController extends Controller
         return $response->body();
     }
 
-    private function synthesizeShotAudios(array $shots, string $voiceId, string $workDir): array
+    private function synthesizeShotAudios(array $shots, string $voiceId, string $workDir, int $userId): array
     {
         if ($this->voiceApiKey() === '') {
             throw new RuntimeException('音色服务未配置，无法生成朗读音频。');
         }
 
         $files = [];
+        $billing = app(VoiceBillingService::class);
         foreach ($shots as $shot) {
             if (($shot['kind'] ?? '') === 'opening') {
                 $files[] = '';
@@ -983,10 +996,13 @@ class StorybookVideoController extends Controller
                 continue;
             }
 
+            $estimate = $billing->estimateTts($text);
+            $billing->assertEnoughBalance($userId, (float) $estimate['billed_amount']);
+
             $response = $this->voiceHttp()
                 ->withHeaders([
                     'Content-Type' => 'application/json',
-                    'model' => (string) config('voice_clone.tts_model', 's2-pro'),
+                    'model' => $this->voiceModel(),
                 ])
                 ->post($this->voiceUrl((string) config('voice_clone.tts_path', '/v1/tts')), [
                     'text' => $text,
@@ -1019,6 +1035,13 @@ class StorybookVideoController extends Controller
 
             $path = $workDir.DIRECTORY_SEPARATOR.sprintf('voice_%03d.mp3', (int) $shot['index']);
             File::put($path, $response->body());
+            $billing->chargeTts($userId, $text, [
+                'voice_id' => $voiceId,
+                'model' => $this->voiceModel(),
+                'format' => 'mp3',
+                'source_context' => 'storybook_video',
+                'shot_index' => (int) ($shot['index'] ?? 0),
+            ]);
             $files[] = $path;
         }
 
@@ -1527,7 +1550,9 @@ ASS;
 
     private function voiceApiKey(): string
     {
-        return trim((string) config('voice_clone.api_key', ''));
+        $integration = $this->defaultApiIntegration(AiApiIntegration::CATEGORY_AUDIO);
+
+        return trim((string) ($integration?->api_key ?: config('voice_clone.api_key', '')));
     }
 
     private function voiceHttp(): PendingRequest
@@ -1546,7 +1571,26 @@ ASS;
 
     private function voiceUrl(string $path): string
     {
-        return rtrim((string) config('voice_clone.base_url', 'https://api.fish.audio'), '/').'/'.ltrim($path, '/');
+        $integration = $this->defaultApiIntegration(AiApiIntegration::CATEGORY_AUDIO);
+        $baseUrl = (string) ($integration?->base_url ?: config('voice_clone.base_url', 'https://api.fish.audio'));
+
+        return rtrim($baseUrl, '/').'/'.ltrim($path, '/');
+    }
+
+    private function voiceModel(): string
+    {
+        $integration = $this->defaultApiIntegration(AiApiIntegration::CATEGORY_AUDIO);
+
+        return (string) ($integration?->model ?: config('voice_clone.tts_model', 's2-pro'));
+    }
+
+    private function defaultApiIntegration(string $category): ?AiApiIntegration
+    {
+        try {
+            return AiApiIntegration::defaultFor($category);
+        } catch (Throwable) {
+            return null;
+        }
     }
 
     private function ffconcatPath(string $path): string

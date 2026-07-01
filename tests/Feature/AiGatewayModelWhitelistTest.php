@@ -8,7 +8,10 @@ use App\Services\AiGateway\AiGatewayService;
 use Illuminate\Http\Request;
 
 it('rejects models outside the gateway whitelist', function () {
-    $user = User::factory()->create();
+    $user = User::query()->create([
+        'phone' => '13800338000',
+        'nick_name' => 'Gateway Whitelist User',
+    ]);
     UserWallet::query()->create([
         'id' => $user->id,
         'balance' => 100,
@@ -23,15 +26,17 @@ it('rejects models outside the gateway whitelist', function () {
         'status' => 'active',
     ]);
 
-    AiGatewayModelPolicy::query()->create([
-        'model' => 'gpt-5.5',
-        'provider' => 'yunwu',
-        'upstream_model' => 'gpt-5.5',
-        'type' => 'chat',
-        'enabled' => true,
-        'request_price' => 0.01,
-        'billing_multiplier' => 2,
-    ]);
+    AiGatewayModelPolicy::query()->updateOrCreate(
+        ['model' => 'gpt-5.5'],
+        [
+            'provider' => 'yunwu',
+            'upstream_model' => 'gpt-5.5',
+            'type' => 'chat',
+            'enabled' => true,
+            'request_price' => 0.01,
+            'billing_multiplier' => 2,
+        ]
+    );
 
     app(AiGatewayService::class)->prepareAccess(
         $apiKey,

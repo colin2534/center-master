@@ -1,6 +1,6 @@
 <script lang="ts">
 import { defineComponent } from 'vue';
-import { User, Home, ChevronDown, Settings, Users, FileText, KeyRound, BarChart3, Loader2, ReceiptText } from 'lucide-vue-next';
+import { User, Home, ChevronDown, Settings, Users, FileText, KeyRound, BarChart3, Loader2, ReceiptText, WalletCards, Mic2 } from 'lucide-vue-next';
 import { ApiPath } from '@/plugins/path';
 import type { ApiResponse } from '@/plugins/Api';
 
@@ -38,6 +38,8 @@ export default defineComponent({
     BarChart3,
     Loader2,
     ReceiptText,
+    WalletCards,
+    Mic2,
   },
   data() {
     return {
@@ -45,7 +47,7 @@ export default defineComponent({
       userInfo: null as UserInfo | null,
       loading: true,
       // 菜单展开状态
-      expandedMenus: ['用户管理', '系统设置'] as string[],
+      expandedMenus: ['AI网站', '用户管理', '系统设置'] as string[],
       // 菜单数据
       menuItems: [
         {
@@ -55,14 +57,23 @@ export default defineComponent({
           isHome: true,
         },
         {
-          title: 'AI网关',
+          title: 'AI网站',
           icon: KeyRound,
-          route: '/ai-gateway',
+          children: [
+            { title: 'AI网关', icon: KeyRound, route: '/ai-gateway' },
+            { title: 'API接入管理', icon: Settings, route: '/api-integrations' },
+            { title: '声音广场', icon: Mic2, route: '/voice-gallery' },
+          ],
         },
         {
           title: '订单流水',
           icon: ReceiptText,
           route: '/orders',
+        },
+        {
+          title: '充值设置',
+          icon: WalletCards,
+          route: '/recharge-settings',
         },
         {
           title: '用户管理',

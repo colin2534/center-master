@@ -7,6 +7,7 @@ use App\Models\AiGatewayModelPolicy;
 use App\Models\AiGatewayMonthlyCounter;
 use App\Models\AiGatewayRequestLog;
 use App\Models\AiGatewayUserLimit;
+use App\Models\AiApiIntegration;
 use App\Models\PlatformApiKey;
 use App\Models\UserTransaction;
 use App\Models\UserWallet;
@@ -61,16 +62,18 @@ class AiGatewayService
     {
         $payload = $request->all();
         $payload['model'] = $policy->upstream_model;
+        $integration = $this->defaultIntegration(AiApiIntegration::CATEGORY_CHAT);
 
         return Http::timeout(180)
-            ->withToken((string) config('ai_gateway.yunwu_api_key'))
+            ->withToken($this->integrationApiKey($integration, (string) config('ai_gateway.yunwu_api_key')))
             ->withHeaders(['Content-Type' => 'application/json'])
-            ->post((string) config('ai_gateway.yunwu_base_url').'/chat/completions', $payload);
+            ->post($this->integrationUrl($integration, '/chat/completions'), $payload);
     }
 
     public function forwardImageEdit(Request $request, AiGatewayModelPolicy $policy): Response
     {
-        $client = Http::timeout(240)->withToken((string) config('ai_gateway.yunwu_api_key'));
+        $integration = $this->defaultIntegration(AiApiIntegration::CATEGORY_IMAGE);
+        $client = Http::timeout(240)->withToken($this->integrationApiKey($integration, (string) config('ai_gateway.yunwu_api_key')));
 
         foreach (['image', 'mask'] as $field) {
             if ($request->hasFile($field)) {
@@ -86,7 +89,7 @@ class AiGatewayService
         $payload = $request->except(['image', 'mask', 'model']);
         $payload['model'] = $policy->upstream_model;
 
-        return $client->post((string) config('ai_gateway.yunwu_base_url').'/images/edits', $payload);
+        return $client->post($this->integrationUrl($integration, '/images/edits', false), $payload);
     }
 
     public function forwardImageGeneration(Request $request, AiGatewayModelPolicy $policy): Response
@@ -101,11 +104,12 @@ class AiGatewayService
         ]);
         $payload['model'] = $policy->upstream_model;
         $payload['n'] = 1;
+        $integration = $this->defaultIntegration(AiApiIntegration::CATEGORY_IMAGE);
 
         return Http::timeout(300)
-            ->withToken((string) config('ai_gateway.yunwu_api_key'))
+            ->withToken($this->integrationApiKey($integration, (string) config('ai_gateway.yunwu_api_key')))
             ->withHeaders(['Content-Type' => 'application/json'])
-            ->post((string) config('ai_gateway.yunwu_base_url').'/images/generations', array_filter(
+            ->post($this->integrationUrl($integration, '/images/generations'), array_filter(
                 $payload,
                 static fn ($value) => $value !== null && $value !== ''
             ));
@@ -279,8 +283,8 @@ class AiGatewayService
             'cached_input_token_price' => $type === 'chat' ? (float) ($item['cached_input_token_price'] ?? $this->defaultChatCachedInputPrice()) : 0,
             'token_price_unit' => $type === 'chat' ? (int) ($item['token_price_unit'] ?? $this->defaultChatTokenPriceUnit()) : 1000000,
             'request_price' => (float) ($item['request_price'] ?? 0),
-            'image_price' => $type === 'image' ? (float) ($item['image_price'] ?? config('ai_gateway.default_image_cost', 20)) : 0,
-            'billing_multiplier' => (float) ($item['billing_multiplier'] ?? 2),
+            'image_price' => $type === 'image' ? (float) ($item['image_price'] ?? config('ai_gateway.default_image_cost', 0.30)) : 0,
+            'billing_multiplier' => $type === 'image' ? 1 : (float) ($item['billing_multiplier'] ?? 2),
         ]);
     }
 
@@ -343,11 +347,7 @@ class AiGatewayService
     private function estimateCost(AiGatewayModelPolicy $policy, ?array $usage): float
     {
         if ($policy->type === 'image') {
-            $upstream = (float) $policy->image_price > 0
-                ? (float) $policy->image_price
-                : ((float) $policy->request_price > 0 ? (float) $policy->request_price : (float) config('ai_gateway.default_image_cost', 20));
-
-            return round($upstream * $this->billingMultiplier($policy), 4);
+            return round($this->imageFlatCost($policy), 4);
         }
 
         if ($usage && (($usage['prompt_tokens'] ?? 0) || ($usage['completion_tokens'] ?? 0))) {
@@ -375,11 +375,7 @@ class AiGatewayService
     private function reserveCost(AiGatewayModelPolicy $policy): float
     {
         if ($policy->type === 'image') {
-            $upstream = (float) $policy->image_price > 0
-                ? (float) $policy->image_price
-                : ((float) $policy->request_price > 0 ? (float) $policy->request_price : (float) config('ai_gateway.default_image_cost', 20));
-
-            return round($upstream * $this->billingMultiplier($policy), 4);
+            return round($this->imageFlatCost($policy), 4);
         }
 
         $upstream = (float) $policy->request_price > 0
@@ -392,6 +388,19 @@ class AiGatewayService
     private function billingMultiplier(AiGatewayModelPolicy $policy): float
     {
         return (float) $policy->billing_multiplier > 0 ? (float) $policy->billing_multiplier : 2.0;
+    }
+
+    private function imageFlatCost(AiGatewayModelPolicy $policy): float
+    {
+        if ((float) $policy->image_price > 0) {
+            return (float) $policy->image_price;
+        }
+
+        if ((float) $policy->request_price > 0) {
+            return (float) $policy->request_price;
+        }
+
+        return (float) config('ai_gateway.default_image_cost', 0.30);
     }
 
     private function policyOrDefaultPrice(mixed $policyPrice, float $defaultPrice): float
@@ -417,6 +426,37 @@ class AiGatewayService
     private function defaultChatTokenPriceUnit(): int
     {
         return max(1, (int) config('ai_gateway.default_chat_token_price_unit', 1000000));
+    }
+
+    private function defaultIntegration(string $category): ?AiApiIntegration
+    {
+        try {
+            return AiApiIntegration::defaultFor($category);
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    private function integrationApiKey(?AiApiIntegration $integration, string $fallback): string
+    {
+        $apiKey = trim((string) ($integration?->api_key ?? ''));
+
+        return $apiKey !== '' ? $apiKey : $fallback;
+    }
+
+    private function integrationUrl(?AiApiIntegration $integration, string $fallbackPath, bool $useConfiguredPath = true): string
+    {
+        $baseUrl = trim((string) ($integration?->base_url ?? ''));
+        if ($baseUrl === '') {
+            $baseUrl = (string) config('ai_gateway.yunwu_base_url', 'https://yunwu.ai/v1');
+        }
+
+        $path = $useConfiguredPath ? trim((string) ($integration?->endpoint_path ?? '')) : '';
+        if ($path === '') {
+            $path = $fallbackPath;
+        }
+
+        return rtrim($baseUrl, '/').'/'.ltrim($path, '/');
     }
 
     private function cachedTokens(array $usage): int
