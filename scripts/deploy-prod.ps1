@@ -29,6 +29,22 @@ function Run($Command, $WorkDir = $ProjectRoot) {
     }
 }
 
+function Test-LocalPort($Port) {
+    try {
+        $client = [System.Net.Sockets.TcpClient]::new()
+        $async = $client.BeginConnect('127.0.0.1', $Port, $null, $null)
+        if (-not $async.AsyncWaitHandle.WaitOne(500)) {
+            $client.Close()
+            return $false
+        }
+        $client.EndConnect($async)
+        $client.Close()
+        return $true
+    } catch {
+        return $false
+    }
+}
+
 function WslPath($Path) {
     $converted = wsl -e wslpath -a $Path
     if ($LASTEXITCODE -ne 0) {
@@ -97,7 +113,12 @@ if (-not $SkipGitPush) {
         Write-Host "Git working tree has uncommitted changes; skipping git push." -ForegroundColor Yellow
         Write-Host $dirty
     } elseif ($branch) {
-        git -C $ProjectRoot -c http.version=HTTP/1.1 push origin $branch
+        if (Test-LocalPort 7897) {
+            Write-Host "Using local proxy http://127.0.0.1:7897 for GitHub push." -ForegroundColor DarkGray
+            git -C $ProjectRoot -c http.version=HTTP/1.1 -c http.proxy=http://127.0.0.1:7897 -c https.proxy=http://127.0.0.1:7897 push origin $branch
+        } else {
+            git -C $ProjectRoot -c http.version=HTTP/1.1 push origin $branch
+        }
         if ($LASTEXITCODE -ne 0) {
             throw "Git push failed."
         }
