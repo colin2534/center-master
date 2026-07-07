@@ -60,6 +60,13 @@ class WorkbenchVideoModelAdapter
         }
         $payload['audio'] = (bool) ($internal['audio'] ?? false);
 
+        if ($config['provider'] === 'toapis') {
+            unset($payload['aspect_ratio']);
+            if (! array_key_exists('watermark', $payload)) {
+                $payload['watermark'] = false;
+            }
+        }
+
         if ($config['provider'] === 'apiz') {
             $params = $payload;
             unset($params['model']);

@@ -150,6 +150,7 @@ Route::group([
     $router->post('/animated-storybook-video/shot-video/status', 'StorybookVideoController@animatedShotStatusWithConfig');
     $router->get('/animated-storybook-video/shot-video/{taskId}', 'StorybookVideoController@animatedShotStatus')->where('taskId', '[A-Za-z0-9_\\-]+');
     $router->post('/animated-storybook-video/assemble', 'StorybookVideoController@assembleAnimated');
+    $router->post('/animated-storybook-video/package-assets', 'StorybookVideoController@packageAnimatedAssets');
 
     // AI 获客 - 个性化信息知识库CRUD
     $router->get('personal-info/list', 'UserPersonalInfoController@index');

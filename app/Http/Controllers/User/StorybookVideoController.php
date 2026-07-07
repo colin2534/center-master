@@ -4,12 +4,16 @@ namespace App\Http\Controllers\User;
 
 use App\Http\Controllers\Controller;
 use App\Models\AiApiIntegration;
+use App\Models\UserTransaction;
+use App\Models\UserWallet;
+use App\Services\UserActions;
 use App\Services\VoiceBillingService;
 use App\Services\VideoGeneration\WorkbenchVideoModelAdapter;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -17,6 +21,7 @@ use Illuminate\Support\Str;
 use RuntimeException;
 use Symfony\Component\Process\Process;
 use Throwable;
+use ZipArchive;
 
 class StorybookVideoController extends Controller
 {
@@ -28,12 +33,12 @@ class StorybookVideoController extends Controller
 
         $file = $request->file('bgm');
         if (!$file || !$file->isValid()) {
-            return response()->json(['code' => 422, 'msg' => 'BGM 上传失败。'], 422);
+            return response()->json(['code' => 422, 'msg' => 'BGM upload failed.'], 422);
         }
 
         $extension = strtolower($file->getClientOriginalExtension() ?: 'mp3');
         if (!in_array($extension, ['mp3', 'wav', 'm4a', 'aac', 'ogg'], true)) {
-            return response()->json(['code' => 422, 'msg' => 'BGM 仅支持 mp3、wav、m4a、aac、ogg。'], 422);
+            return response()->json(['code' => 422, 'msg' => 'BGM only supports mp3, wav, m4a, aac, ogg.'], 422);
         }
 
         $dir = public_path('uploads/audios/storybook/'.(int) $request->user()->id);
@@ -60,11 +65,11 @@ class StorybookVideoController extends Controller
         $payload = $this->decodePayload($request);
         $shots = $payload['shots'] ?? [];
         if (!is_array($shots) || count($shots) === 0) {
-            return response()->json(['code' => 422, 'msg' => '请先生成并确认分镜图片。'], 422);
+            return response()->json(['code' => 422, 'msg' => 'Please generate and confirm storyboard images first.'], 422);
         }
 
         if (count($shots) > 80) {
-            return response()->json(['code' => 422, 'msg' => '单条视频最多支持 80 个镜头。'], 422);
+            return response()->json(['code' => 422, 'msg' => 'A single video supports at most 80 shots.'], 422);
         }
 
         $uuid = (string) Str::uuid();
@@ -80,7 +85,7 @@ class StorybookVideoController extends Controller
             if ((bool) ($payload['use_tts'] ?? true)) {
                 $voiceId = trim((string) ($payload['voice_id'] ?? ''));
                 if ($voiceId === '') {
-                    throw new RuntimeException('已勾选配音，但没有填写音色 ID。');
+                    throw new RuntimeException('TTS is enabled, but voice ID is empty.');
                 }
                 $voiceFiles = $this->synthesizeShotAudios($preparedShots, $voiceId, $workDir, (int) $request->user()->id);
                 $this->applyAudioDurations(
@@ -146,14 +151,16 @@ class StorybookVideoController extends Controller
             'resolution' => 'nullable|in:720p,1080p,720P,1080P',
             'audio' => 'nullable|boolean',
         ], [
-            'image_url.required' => '请先生成并确认分镜图。',
-            'prompt.required' => '请先填写动画提示词。',
+            'image_url.required' => 'Please generate and confirm the storyboard image first.',
+            'prompt.required' => 'Please fill in the animation prompt first.',
         ]);
 
         try {
             $model = (string) ($validated['model'] ?? config('ai_gateway.default_video_model', 'pixverse-video'));
             $adapter = app(WorkbenchVideoModelAdapter::class);
             $modelConfig = $this->resolveWorkbenchVideoConfig($validated['model_config'] ?? [], $model);
+            $shotCost = $this->animatedShotVideoCost();
+            $this->assertEnoughAnimatedVideoBalance((int) $request->user()->id, $shotCost);
             $clientBusinessId = 'animated_storybook_'.(int) $request->user()->id.'_'.Str::uuid()->toString();
             $submitRequest = $adapter->buildSubmitRequest($modelConfig, [
                 'prompt' => trim((string) $validated['prompt']),
@@ -162,7 +169,7 @@ class StorybookVideoController extends Controller
                 'resolution' => strtolower((string) ($validated['resolution'] ?? '720p')),
                 'duration' => (int) ($validated['duration'] ?? 5),
                 'audio' => false,
-            ], fn (string $source, string $transport): string => $this->resolveVideoImageInput($source, $transport, $modelConfig['provider']));
+            ], fn (string $source, string $transport): string => $this->resolveVideoImageInput($source, $transport, $modelConfig['provider'], $modelConfig));
             if ($modelConfig['provider'] === 'apiz' && isset($submitRequest['payload']['params']) && is_array($submitRequest['payload']['params'])) {
                 $submitRequest['payload']['params']['client_business_id'] = $clientBusinessId;
             } else {
@@ -184,12 +191,18 @@ class StorybookVideoController extends Controller
                 ->post($submitRequest['url'], $submitRequest['payload']);
 
             if (!$response->successful()) {
-                throw new RuntimeException($this->upstreamErrorMessage($response->json(), $response->body(), '动画任务提交失败'));
+                throw new RuntimeException($this->upstreamErrorMessage($response->json(), $response->body(), 'Animation task submit failed'));
             }
 
             $data = $response->json();
             $taskId = $adapter->extractTaskId($data, $modelConfig);
             $videoUrl = $adapter->extractVideoUrl($data, $modelConfig);
+            $billing = $this->chargeAnimatedShotVideo((int) $request->user()->id, $shotCost, $modelConfig['model'], $clientBusinessId, [
+                'provider' => $modelConfig['provider'],
+                'duration' => (int) ($validated['duration'] ?? 5),
+                'resolution' => strtolower((string) ($validated['resolution'] ?? '720p')),
+                'raw_task_id' => trim((string) $taskId),
+            ]);
             if ((!is_string($taskId) || trim($taskId) === '') && $videoUrl !== '') {
                 return response()->json([
                     'code' => 200,
@@ -205,12 +218,13 @@ class StorybookVideoController extends Controller
                         'video_url' => $videoUrl,
                         'model' => (string) (data_get($data, 'model') ?? $modelConfig['model']),
                         'diagnostics' => $submitRequest['diagnostics'],
+                        'billing' => $billing,
                     ],
                 ]);
             }
 
             if (!is_array($data) || !is_string($taskId) || trim($taskId) === '') {
-                throw new RuntimeException('动画任务提交成功，但没有返回任务 ID。上游返回：'.$this->responsePreview($data));
+                throw new RuntimeException('Animation task submitted but no task ID was returned. Upstream response: '.$this->responsePreview($data));
             }
 
             return response()->json([
@@ -225,6 +239,7 @@ class StorybookVideoController extends Controller
                     'progress' => (int) ($data['progress'] ?? 0),
                     'model' => (string) ($data['model'] ?? $modelConfig['model']),
                     'diagnostics' => $submitRequest['diagnostics'],
+                    'billing' => $billing,
                 ],
             ]);
         } catch (Throwable $e) {
@@ -241,7 +256,7 @@ class StorybookVideoController extends Controller
                 : $this->toapisHttp()->get($this->toapisUrl('/videos/generations/'.rawurlencode($rawTaskId)));
 
             if (!$response->successful()) {
-                throw new RuntimeException($this->upstreamErrorMessage($response->json(), $response->body(), '动画任务查询失败'));
+                throw new RuntimeException($this->upstreamErrorMessage($response->json(), $response->body(), 'Animation task query failed'));
             }
 
             $data = $this->normalizeVideoTask($response->json());
@@ -280,7 +295,7 @@ class StorybookVideoController extends Controller
 
             if (!$response->successful()) {
                 throw new RuntimeException($this->withVideoDiagnostics(
-                    $this->upstreamErrorMessage($response->json(), $response->body(), '动画任务查询失败'),
+                    $this->upstreamErrorMessage($response->json(), $response->body(), 'Animation task query failed'),
                     [
                         'provider' => $modelConfig['provider'],
                         'model' => $modelConfig['model'],
@@ -310,7 +325,7 @@ class StorybookVideoController extends Controller
         $payload = $this->decodePayload($request);
         $shots = $payload['shots'] ?? [];
         if (!is_array($shots) || count($shots) === 0) {
-            return response()->json(['code' => 422, 'msg' => '请先生成并确认动画分镜。'], 422);
+            return response()->json(['code' => 422, 'msg' => 'Please generate and confirm animated shots first.'], 422);
         }
 
         $uuid = (string) Str::uuid();
@@ -326,7 +341,7 @@ class StorybookVideoController extends Controller
             if ((bool) ($payload['use_tts'] ?? true)) {
                 $voiceId = trim((string) ($payload['voice_id'] ?? ''));
                 if ($voiceId === '') {
-                    throw new RuntimeException('已勾选配音，但没有填写音色 ID。');
+                    throw new RuntimeException('TTS is enabled, but voice ID is empty.');
                 }
                 $voiceFiles = $this->synthesizeShotAudios($preparedShots, $voiceId, $workDir, (int) $request->user()->id);
                 $this->applyAudioDurations(
@@ -377,6 +392,57 @@ class StorybookVideoController extends Controller
         }
     }
 
+    public function packageAnimatedAssets(Request $request): JsonResponse
+    {
+        @set_time_limit(1200);
+
+        $payload = $this->decodePayload($request);
+        $shots = $payload['shots'] ?? [];
+        if (!is_array($shots) || count($shots) === 0) {
+            return response()->json(['code' => 422, 'msg' => 'Please generate and confirm animated shots first.'], 422);
+        }
+
+        if (!class_exists(ZipArchive::class)) {
+            return response()->json(['code' => 500, 'msg' => 'Server ZipArchive extension is missing.'], 500);
+        }
+
+        $uuid = (string) Str::uuid();
+        $workDir = storage_path('app/storybook-videos/'.(int) $request->user()->id.'/'.$uuid.'-assets');
+        $publicDir = public_path('uploads/videos/storybook/packages');
+        File::ensureDirectoryExists($workDir);
+        File::ensureDirectoryExists($publicDir);
+
+        try {
+            $preparedShots = $this->prepareAnimatedShots($shots, $workDir);
+            $voiceFiles = [];
+
+
+            $bgmPath = $this->storeBgm($request, $workDir, (bool) ($payload['bgm_expected'] ?? false));
+            $metadataPath = $workDir.DIRECTORY_SEPARATOR.'metadata.json';
+            $srtPath = $workDir.DIRECTORY_SEPARATOR.'subtitles.srt';
+            File::put($metadataPath, $this->assetPackageMetadata($preparedShots, $voiceFiles, $payload));
+            File::put($srtPath, $this->writeSrtText($preparedShots));
+
+            $fileName = 'animated-storybook-assets-'.$uuid.'.zip';
+            $zipPath = $publicDir.DIRECTORY_SEPARATOR.$fileName;
+            $this->createAnimatedAssetZip($zipPath, $preparedShots, $voiceFiles, $metadataPath, $srtPath, $bgmPath);
+
+            return response()->json([
+                'code' => 200,
+                'msg' => 'success',
+                'data' => [
+                    'url' => $request->getSchemeAndHttpHost().'/uploads/videos/storybook/packages/'.$fileName,
+                    'shots' => count($preparedShots),
+                    'audios' => count(array_filter($voiceFiles)),
+                    'used_tts' => count(array_filter($voiceFiles)) > 0,
+                    'used_bgm' => $bgmPath !== '',
+                ],
+            ]);
+        } catch (Throwable $e) {
+            return response()->json(['code' => 500, 'msg' => 'Asset package failed: '.$e->getMessage()], 500);
+        }
+    }
+
     private function decodePayload(Request $request): array
     {
         $raw = $request->input('payload');
@@ -410,6 +476,8 @@ class StorybookVideoController extends Controller
                 'image_path' => $imagePath,
                 'english' => trim((string) ($shot['english'] ?? '')),
                 'chinese' => trim((string) ($shot['chinese'] ?? '')),
+                'story_fact' => trim((string) ($shot['story_fact'] ?? $shot['storyFact'] ?? '')),
+                'animation_beats' => trim((string) ($shot['animation_beats'] ?? $shot['animationBeats'] ?? '')),
                 'duration' => max(1.5, min(12, $duration)),
             ];
         }
@@ -422,11 +490,11 @@ class StorybookVideoController extends Controller
         if (str_starts_with($source, 'data:image/')) {
             [$meta, $body] = explode(',', $source, 2) + ['', ''];
             if ($body === '') {
-                throw new RuntimeException('图片数据格式不正确。');
+                throw new RuntimeException('Invalid image data format.');
             }
             $decoded = base64_decode($body, true);
             if ($decoded === false) {
-                throw new RuntimeException('图片 Base64 解析失败。');
+                throw new RuntimeException('Image Base64 decode failed.');
             }
             return $decoded;
         }
@@ -439,12 +507,12 @@ class StorybookVideoController extends Controller
         }
 
         if (!preg_match('/^https?:\/\//i', $source)) {
-            throw new RuntimeException('图片地址必须是 http(s)、/uploads 本地地址或 data URL。');
+            throw new RuntimeException('Image URL must be http(s), /uploads, or data URL.');
         }
 
         $response = Http::timeout(120)->get($source);
         if (!$response->successful() || $response->body() === '') {
-            throw new RuntimeException('图片下载失败，请重新生成或换一张图。');
+            throw new RuntimeException('Image download failed. Please regenerate or replace the image.');
         }
 
         return $response->body();
@@ -522,15 +590,66 @@ class StorybookVideoController extends Controller
                 'toapis' => 'upload_to_toapis',
                 default => 'auto',
             },
-            'task_id_path' => $provider === 'apiz' ? 'task_id' : 'data.id',
-            'status_path' => $provider === 'apiz' ? 'status' : 'data.status',
-            'progress_path' => $provider === 'apiz' ? 'progress' : 'data.progress',
-            'video_url_path' => $provider === 'apiz' ? 'result.video_url' : 'data.video_url',
+            'task_id_path' => match ($provider) {
+                'apiz' => 'task_id',
+                'toapis' => 'id',
+                default => 'data.id',
+            },
+            'status_path' => $provider === 'yunwu' ? 'data.status' : 'status',
+            'progress_path' => $provider === 'yunwu' ? 'data.progress' : 'progress',
+            'video_url_path' => match ($provider) {
+                'apiz' => 'result.video_url',
+                'toapis' => 'result.data.0.url',
+                default => 'data.video_url',
+            },
             'error_path' => $provider === 'apiz' ? 'error' : 'error.message',
         ];
     }
 
-    private function resolveVideoImageInput(string $source, string $transport, string $provider): string
+    private function animatedShotVideoCost(): float
+    {
+        return round((float) config('ai_gateway.storybook_video_shot_cost', 0.80), 2);
+    }
+
+    private function assertEnoughAnimatedVideoBalance(int $userId, float $cost): void
+    {
+        $wallet = UserWallet::query()->firstOrCreate(['id' => $userId]);
+        if (bccomp((string) $wallet->balance, (string) $cost, 4) < 0) {
+            throw new RuntimeException("Insufficient balance. This animated shot costs {$cost} CNY. Please recharge or contact developer WeChat colin2534.");
+        }
+    }
+
+    private function chargeAnimatedShotVideo(int $userId, float $cost, string $model, string $clientBusinessId, array $meta = []): array
+    {
+        return DB::transaction(function () use ($userId, $cost, $model, $clientBusinessId, $meta) {
+            $transaction = (new UserActions())->walletChange(
+                point_type: 'balance',
+                user_id: $userId,
+                type: false,
+                price: $cost,
+                detail: 'Animated shot video generation',
+                order_id: null,
+                transaction_type: UserTransaction::TransactionType_AiGateway,
+                transaction_data: [
+                    'source' => 'animated_storybook_video',
+                    'model' => $model,
+                    'client_business_id' => $clientBusinessId,
+                    ...$meta,
+                ],
+                transaction_at: Carbon::now()
+            );
+
+            $wallet = UserWallet::query()->where('id', $userId)->first();
+
+            return [
+                'cost' => $cost,
+                'balance' => (float) ($wallet?->balance ?? 0),
+                'transaction_id' => (int) $transaction->id,
+            ];
+        });
+    }
+
+    private function resolveVideoImageInput(string $source, string $transport, string $provider, ?array $modelConfig = null): string
     {
         $transport = trim($transport) ?: 'auto';
         if ($transport === 'auto') {
@@ -542,7 +661,7 @@ class StorybookVideoController extends Controller
         }
 
         return match ($transport) {
-            'upload_to_toapis' => $this->uploadImageToToapis($source),
+            'upload_to_toapis' => $this->uploadImageToToapis($source, $modelConfig),
             'upload_to_apiz' => $this->uploadImageToApiz($source),
             'url', 'public_url' => $source,
             'data_url', 'base64_data' => $this->yunwuVideoImageInput($source),
@@ -574,7 +693,7 @@ class StorybookVideoController extends Controller
     {
         $encoded = json_encode($diagnostics, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
-        return $message.($encoded ? ' 请求摘要：'.$encoded : '');
+        return $message.($encoded ? ' Request diagnostics: '.$encoded : '');
     }
 
     private function encodeVideoTaskId(string $provider, string $taskId): string
@@ -606,7 +725,7 @@ class StorybookVideoController extends Controller
         $integration = $this->defaultApiIntegration(AiApiIntegration::CATEGORY_VIDEO);
         $apiKey = trim((string) ($integration?->api_key ?: config('ai_gateway.yunwu_api_key', '')));
         if ($apiKey === '') {
-            throw new RuntimeException('YUNWU_API_KEY 未配置，无法生成动画。');
+            throw new RuntimeException('YUNWU_API_KEY is not configured.');
         }
 
         return $apiKey;
@@ -659,26 +778,32 @@ class StorybookVideoController extends Controller
         };
     }
 
-    private function toapisApiKey(): string
+    private function toapisApiKey(?array $modelConfig = null): string
     {
-        $apiKey = trim((string) config('ai_gateway.toapis_api_key', ''));
+        $integration = $this->defaultApiIntegration(AiApiIntegration::CATEGORY_VIDEO);
+        $apiKey = trim((string) ($modelConfig['api_key'] ?? ''))
+            ?: trim((string) ($integration?->api_key ?: config('ai_gateway.toapis_api_key', '')));
         if ($apiKey === '') {
-            throw new RuntimeException('ToAPIs API Key 未配置，无法生成动画。请先配置 TOAPIS_API_KEY。');
+            throw new RuntimeException('Video generation API is not configured. Contact developer WeChat colin2534.');
         }
 
         return $apiKey;
     }
 
-    private function toapisHttp(): PendingRequest
+    private function toapisHttp(?array $modelConfig = null): PendingRequest
     {
         return Http::connectTimeout(30)
             ->timeout(300)
-            ->withToken($this->toapisApiKey());
+            ->withToken($this->toapisApiKey($modelConfig));
     }
 
-    private function toapisUrl(string $path): string
+    private function toapisUrl(string $path, ?array $modelConfig = null): string
     {
-        return rtrim((string) config('ai_gateway.toapis_base_url', 'https://toapis.com/v1'), '/').'/'.ltrim($path, '/');
+        $integration = $this->defaultApiIntegration(AiApiIntegration::CATEGORY_VIDEO);
+        $baseUrl = trim((string) ($modelConfig['base_url'] ?? ''))
+            ?: trim((string) ($integration?->base_url ?: config('ai_gateway.toapis_base_url', 'https://toapis.com/v1')));
+
+        return rtrim($baseUrl, '/').'/'.ltrim($path, '/');
     }
 
     private function apizUrl(string $path): string
@@ -686,16 +811,16 @@ class StorybookVideoController extends Controller
         return rtrim((string) config('ai_gateway.apiz_base_url', 'https://api.apiz.ai'), '/').'/'.ltrim($path, '/');
     }
 
-    private function uploadImageToToapis(string $source): string
+    private function uploadImageToToapis(string $source, ?array $modelConfig = null): string
     {
-        $response = $this->toapisHttp()
+        $response = $this->toapisHttp($modelConfig)
             ->attach('file', $this->readImageBytes($source), $this->imageUploadName($source))
-            ->post($this->toapisUrl('/uploads/images'), [
+            ->post($this->toapisUrl('/uploads/images', $modelConfig), [
                 'purpose' => 'generation',
             ]);
 
         if (!$response->successful()) {
-            throw new RuntimeException($this->upstreamErrorMessage($response->json(), $response->body(), '首帧图片上传失败'));
+            throw new RuntimeException($this->upstreamErrorMessage($response->json(), $response->body(), 'First-frame image upload failed'));
         }
 
         $json = $response->json();
@@ -705,7 +830,7 @@ class StorybookVideoController extends Controller
             ?: data_get($json, 'data.file.url');
 
         if (!is_string($url) || trim($url) === '') {
-            throw new RuntimeException('首帧图片上传成功，但上游没有返回可用图片地址。');
+            throw new RuntimeException('First-frame image uploaded, but upstream returned no usable image URL.');
         }
 
         return trim($url);
@@ -729,7 +854,7 @@ class StorybookVideoController extends Controller
             ]);
 
         if (!$presign->successful()) {
-            throw new RuntimeException($this->upstreamErrorMessage($presign->json(), $presign->body(), 'APIZ 首帧图片上传授权失败'));
+            throw new RuntimeException($this->upstreamErrorMessage($presign->json(), $presign->body(), 'APIZ upload presign failed'));
         }
 
         $json = $presign->json();
@@ -738,7 +863,7 @@ class StorybookVideoController extends Controller
         $fileKey = data_get($json, 'data.file_key') ?: data_get($json, 'file_key');
 
         if (!is_string($uploadUrl) || trim($uploadUrl) === '' || !is_string($publicUrl) || trim($publicUrl) === '') {
-            throw new RuntimeException('APIZ 首帧图片上传授权成功，但没有返回可用上传地址或图片地址。');
+            throw new RuntimeException('APIZ upload presign succeeded, but no upload URL or public URL was returned.');
         }
 
         $put = Http::connectTimeout(30)
@@ -747,7 +872,7 @@ class StorybookVideoController extends Controller
             ->put($uploadUrl);
 
         if (!$put->successful()) {
-            throw new RuntimeException('APIZ 首帧图片上传失败：'.mb_substr(trim(strip_tags($put->body())), 0, 300));
+            throw new RuntimeException('APIZ first-frame image upload failed: '.mb_substr(trim(strip_tags($put->body())), 0, 300));
         }
 
         Http::connectTimeout(30)
@@ -795,15 +920,15 @@ class StorybookVideoController extends Controller
             ?: data_get($json, 'detail');
 
         if (is_string($message) && trim($message) !== '') {
-            return $fallback.'：'.trim($message);
+            return $fallback.': '.trim($message);
         }
 
         $body = trim(strip_tags($body));
         if ($body !== '') {
-            return $fallback.'：'.mb_substr($body, 0, 300);
+            return $fallback.': '.mb_substr($body, 0, 300);
         }
 
-        return $fallback.'。';
+        return $fallback.'.';
     }
 
     private function extractVideoTaskId(mixed $data): string
@@ -841,7 +966,7 @@ class StorybookVideoController extends Controller
     {
         $encoded = json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
         if (!is_string($encoded) || $encoded === '') {
-            return '无法解析 JSON 响应';
+            return 'Unable to encode JSON preview.';
         }
 
         return mb_substr($encoded, 0, 800);
@@ -957,7 +1082,7 @@ class StorybookVideoController extends Controller
         }
 
         if (!preg_match('/^https?:\/\//i', $source)) {
-            throw new RuntimeException('动画视频地址必须是 http(s) 或 /uploads 本地地址。');
+            throw new RuntimeException('Animated video URL must be http(s) or /uploads.');
         }
 
         $urlPath = parse_url($source, PHP_URL_PATH) ?: '';
@@ -970,7 +1095,7 @@ class StorybookVideoController extends Controller
 
         $response = Http::timeout(300)->get($source);
         if (!$response->successful() || $response->body() === '') {
-            throw new RuntimeException('动画视频下载失败，请重新生成该分镜动画。');
+            throw new RuntimeException('Animated video download failed. Please regenerate this shot.');
         }
 
         return $response->body();
@@ -979,7 +1104,7 @@ class StorybookVideoController extends Controller
     private function synthesizeShotAudios(array $shots, string $voiceId, string $workDir, int $userId): array
     {
         if ($this->voiceApiKey() === '') {
-            throw new RuntimeException('音色服务未配置，无法生成朗读音频。');
+            throw new RuntimeException('Voice service is not configured.');
         }
 
         $files = [];
@@ -1029,7 +1154,7 @@ class StorybookVideoController extends Controller
 
             $contentType = (string) $response->header('Content-Type', '');
             if (!$response->successful() || str_contains($contentType, 'application/json') || $response->body() === '') {
-                $message = $response->json('message') ?: $response->json('error.message') ?: '音色朗读生成失败，请检查 Fish Audio 网络或代理配置。';
+                $message = $response->json('message') ?: $response->json('error.message') ?: 'Voice generation failed. Check Fish Audio network or proxy settings.';
                 throw new RuntimeException((string) $message);
             }
 
@@ -1078,19 +1203,19 @@ class StorybookVideoController extends Controller
             }
 
             if ($expected) {
-                throw new RuntimeException('你已选择 BGM，但本次请求没有收到音频文件。请重新选择 BGM 后再组装。');
+                throw new RuntimeException('BGM was selected, but no audio file was received. Please select BGM again.');
             }
             return '';
         }
 
         $file = $request->file('bgm');
         if (!$file || !$file->isValid()) {
-            throw new RuntimeException('BGM 上传失败。');
+            throw new RuntimeException('BGM upload failed.');
         }
 
         $extension = strtolower($file->getClientOriginalExtension() ?: 'mp3');
         if (!in_array($extension, ['mp3', 'wav', 'm4a', 'aac', 'ogg'], true)) {
-            throw new RuntimeException('BGM 仅支持 mp3、wav、m4a、aac、ogg。');
+            throw new RuntimeException('BGM only supports mp3, wav, m4a, aac, ogg.');
         }
 
         $path = $workDir.DIRECTORY_SEPARATOR.'bgm.'.$extension;
@@ -1118,7 +1243,7 @@ class StorybookVideoController extends Controller
         }
 
         if (!preg_match('/^https?:\/\//i', $source)) {
-            throw new RuntimeException('BGM 地址必须是 http(s) 或 /uploads 本地地址。');
+            throw new RuntimeException('BGM URL must be http(s) or /uploads.');
         }
 
         $urlPath = parse_url($source, PHP_URL_PATH) ?: '';
@@ -1131,7 +1256,7 @@ class StorybookVideoController extends Controller
 
         $response = Http::timeout(120)->get($source);
         if (!$response->successful() || $response->body() === '') {
-            throw new RuntimeException('BGM 下载失败，请重新上传。');
+            throw new RuntimeException('BGM download failed. Please upload it again.');
         }
 
         return $response->body();
@@ -1298,7 +1423,7 @@ ASS;
     private function concatAnimatedClips(array $clips, string $workDir, string $output): void
     {
         if (count($clips) === 0) {
-            throw new RuntimeException('没有可拼接的动画片段。');
+            throw new RuntimeException('No animated clips available for concatenation.');
         }
 
         $listPath = $workDir.DIRECTORY_SEPARATOR.'animated_clips.ffconcat';
@@ -1318,6 +1443,111 @@ ASS;
             '-movflags', '+faststart',
             $output,
         ], $workDir);
+    }
+
+    private function createAnimatedAssetZip(string $zipPath, array $shots, array $voiceFiles, string $metadataPath, string $srtPath, string $bgmPath = ''): void
+    {
+        $zip = new ZipArchive();
+        if ($zip->open($zipPath, ZipArchive::CREATE | ZipArchive::OVERWRITE) !== true) {
+            throw new RuntimeException('Unable to create asset package ZIP.');
+        }
+
+        try {
+            foreach ($shots as $index => $shot) {
+                $shotIndex = (int) ($shot['index'] ?? ($index + 1));
+                $prefix = sprintf('S%02d_', $shotIndex);
+
+                $imagePath = (string) ($shot['image_path'] ?? '');
+                if ($imagePath !== '' && File::exists($imagePath)) {
+                    $zip->addFile($imagePath, 'images/'.$prefix.'first_frame.png');
+                }
+
+                $videoPath = (string) ($shot['video_path'] ?? '');
+                if ($videoPath !== '' && File::exists($videoPath)) {
+                    $zip->addFile($videoPath, 'videos/'.$prefix.'animation.mp4');
+                }
+
+                $voicePath = (string) ($voiceFiles[$index] ?? '');
+                if ($voicePath !== '' && File::exists($voicePath)) {
+                    $zip->addFile($voicePath, 'audios/'.$prefix.'voice.mp3');
+                }
+            }
+
+            if (File::exists($metadataPath)) {
+                $zip->addFile($metadataPath, 'metadata.json');
+            }
+            if (File::exists($srtPath)) {
+                $zip->addFile($srtPath, 'subtitles.srt');
+            }
+            if ($bgmPath !== '' && File::exists($bgmPath)) {
+                $zip->addFile($bgmPath, 'bgm/'.basename($bgmPath));
+            }
+        } finally {
+            $zip->close();
+        }
+    }
+
+    private function assetPackageMetadata(array $shots, array $voiceFiles, array $payload): string
+    {
+        $items = [];
+        foreach ($shots as $index => $shot) {
+            $shotIndex = (int) ($shot['index'] ?? ($index + 1));
+            $items[] = [
+                'index' => $shotIndex,
+                'kind' => (string) ($shot['kind'] ?? 'story'),
+                'english' => (string) ($shot['english'] ?? ''),
+                'chinese' => (string) ($shot['chinese'] ?? ''),
+                'duration' => round((float) ($shot['duration'] ?? 0), 3),
+                'story_fact' => (string) ($shot['story_fact'] ?? ''),
+                'animation_beats' => (string) ($shot['animation_beats'] ?? ''),
+                'image_file' => sprintf('images/S%02d_first_frame.png', $shotIndex),
+                'video_file' => sprintf('videos/S%02d_animation.mp4', $shotIndex),
+                'audio_file' => !empty($voiceFiles[$index]) ? sprintf('audios/S%02d_voice.mp3', $shotIndex) : '',
+            ];
+        }
+
+        return json_encode([
+            'title' => (string) ($payload['title'] ?? ''),
+            'created_at' => Carbon::now()->toDateTimeString(),
+            'sentence_pause' => (float) ($payload['sentence_pause'] ?? 0.5),
+            'use_tts' => false,
+            'note' => '素材包不二次生成配音；如需逐句音频，请使用单独音频生成功能或最终组装流程。',
+            'shots' => $items,
+        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}';
+    }
+
+    private function writeSrtText(array $shots): string
+    {
+        $cursor = 0.0;
+        $blocks = [];
+        foreach ($shots as $index => $shot) {
+            $start = $cursor;
+            $cursor += (float) ($shot['duration'] ?? 0);
+            $english = trim((string) ($shot['english'] ?? ''));
+            $chinese = trim((string) ($shot['chinese'] ?? ''));
+            $text = trim($english."\n".$chinese);
+            if ($text === '') {
+                continue;
+            }
+            $blocks[] = implode("\n", [
+                (string) (count($blocks) + 1),
+                $this->srtTime($start).' --> '.$this->srtTime($cursor),
+                $text,
+            ]);
+        }
+
+        return implode("\n\n", $blocks)."\n";
+    }
+
+    private function srtTime(float $seconds): string
+    {
+        $milliseconds = (int) round(($seconds - floor($seconds)) * 1000);
+        $totalSeconds = (int) floor($seconds);
+        $hours = intdiv($totalSeconds, 3600);
+        $minutes = intdiv($totalSeconds % 3600, 60);
+        $secs = $totalSeconds % 60;
+
+        return sprintf('%02d:%02d:%02d,%03d', $hours, $minutes, $secs, $milliseconds);
     }
 
     private function burnSubtitles(string $input, string $output, string $subtitles, string $workDir): void
@@ -1498,8 +1728,8 @@ ASS;
         $process->run();
 
         if (!$process->isSuccessful()) {
-            $error = trim($process->getErrorOutput()) ?: trim($process->getOutput()) ?: '命令没有返回错误详情。';
-            throw new RuntimeException('视频合成失败：'.$this->commandName($command).' 执行失败。详情：'.$error);
+            $error = trim($process->getErrorOutput()) ?: trim($process->getOutput()) ?: 'Command returned no error details.';
+            throw new RuntimeException('Video assembly failed: '.$this->commandName($command).' execution failed. Details: '.$error);
         }
     }
 
@@ -1538,14 +1768,14 @@ ASS;
     {
         $message = trim($e->getMessage());
         if ($message === '') {
-            $message = '未知错误。';
+            $message = 'Unknown error.';
         }
 
-        if (str_starts_with($message, '视频合成失败')) {
+        if (str_starts_with($message, 'Video assembly failed')) {
             return $message;
         }
 
-        return '视频合成失败：'.$message;
+        return 'Video assembly failed: '.$message;
     }
 
     private function voiceApiKey(): string

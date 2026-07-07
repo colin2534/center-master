@@ -28,8 +28,8 @@ const videoTypes = [
     status: '测试中',
     icon: Video,
     route: '/tools/animated-storybook-video',
-    desc: '复制绘本生成流程，在分镜图确认后增加首帧图生视频。适合用 grok-imagine-video / pixverse-video 测试轻微表情、环境微动和缓慢镜头。',
-    points: ['分镜生图', '首帧图生视频', '动画确认', '混音组装'],
+    desc: '复制绘本生成流程，在分镜图确认后增加首帧图生视频。重点测试低头、眼神、肩膀、手部和呼吸等角色表演，不把推近当作主要动作。',
+    points: ['分镜生图', '角色表演动画', '动画确认', '混音组装'],
     enabled: true,
   },
   {

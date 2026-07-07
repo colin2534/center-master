@@ -48,6 +48,10 @@ const sources = ref<SourceMeta[]>([]);
 const materials = ref<Material[]>([]);
 const query = ref('');
 const materialType = ref('all');
+const isLocalBrowser = computed(() => {
+  if (typeof window === 'undefined') return false;
+  return ['localhost', '127.0.0.1', '::1'].includes(window.location.hostname);
+});
 
 const sourceConfig = computed(() => {
   if (props.source === 'xianyu') {
@@ -147,6 +151,10 @@ const useMaterial = (material: Material) => {
 };
 
 const setPath = async () => {
+  if (!isLocalBrowser.value) {
+    error.value = '线上网页不能直接读取你电脑里的本地插件路径。请在本机网站服务里使用本地素材读取；如果要在线上使用，需要插件把采集数据同步/上传到服务器。';
+    return;
+  }
   const current = currentSource.value?.root || '';
   const next = window.prompt(`设置${sourceConfig.value.title}路径`, current);
   if (next === null) return;
@@ -201,6 +209,10 @@ onMounted(fetchMaterials);
       </button>
     </div>
 
+    <div v-if="!isLocalBrowser" class="mt-4 rounded-2xl border border-amber-100 bg-amber-50 p-3 text-sm font-bold leading-6 text-amber-700">
+      线上网页不能直接读取你电脑里的本地插件路径。请在本机网站服务里使用本地素材读取；后续如果要在线上使用，需要插件把采集数据同步/上传到服务器。
+    </div>
+
     <div class="mt-4 grid gap-3 lg:grid-cols-[1fr_auto]">
       <div class="rounded-2xl bg-white p-3 ring-1 ring-slate-100">
         <div class="text-[11px] font-black text-slate-400">当前读取路径</div>
@@ -208,7 +220,7 @@ onMounted(fetchMaterials);
       </div>
       <button
         class="inline-flex items-center justify-center gap-2 rounded-2xl bg-white px-4 py-3 text-xs font-black text-slate-500 ring-1 ring-slate-100 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60"
-        :disabled="savingPath"
+        :disabled="savingPath || !isLocalBrowser"
         @click="setPath"
       >
         <Settings :size="14" /> {{ savingPath ? '保存中' : '设置路径' }}

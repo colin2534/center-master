@@ -11,7 +11,7 @@ return [
 
     'default_chat_model' => env('DEFAULT_CHAT_MODEL', env('YUNWU_CHAT_MODEL', env('YUNWU_DEFAULT_MODEL', 'gpt-5.5'))),
     'default_image_model' => env('DEFAULT_IMAGE_MODEL', env('YUNWU_IMAGE_MODEL', 'gpt-image-2')),
-    'default_video_model' => env('DEFAULT_VIDEO_MODEL', env('YUNWU_VIDEO_MODEL', 'happyhorse-1.1-r2v')),
+    'default_video_model' => env('DEFAULT_VIDEO_MODEL', env('YUNWU_VIDEO_MODEL', 'wan2.6-flash')),
     'default_vision_model' => env('DEFAULT_VISION_MODEL', ''),
 
     'model_catalog' => [
@@ -71,7 +71,6 @@ return [
             'upstream_model' => 'happyhorse-1.1-r2v',
             'type' => 'video',
             'visible' => true,
-            'default' => true,
             'experimental' => true,
             'description' => 'Default Yunwu video model for promotional and storybook video tests.',
         ],
@@ -141,9 +140,10 @@ return [
             'provider' => 'toapis',
             'upstream_model' => 'wan2.6-flash',
             'type' => 'video',
-            'visible' => false,
+            'visible' => true,
+            'default' => true,
             'experimental' => true,
-            'description' => 'Legacy ToAPIs video model kept for old drafts.',
+            'description' => 'Default ToAPIs first-frame storybook animation model. Website requests force no-audio by default.',
         ],
     ],
 
@@ -159,4 +159,5 @@ return [
     'default_chat_output_token_price' => (float) env('AI_GATEWAY_DEFAULT_CHAT_OUTPUT_TOKEN_PRICE', 30),
     'default_chat_token_price_unit' => (int) env('AI_GATEWAY_DEFAULT_CHAT_TOKEN_PRICE_UNIT', 1000000),
     'default_image_cost' => (float) env('AI_GATEWAY_DEFAULT_IMAGE_COST', 0.30),
+    'storybook_video_shot_cost' => (float) env('AI_GATEWAY_STORYBOOK_VIDEO_SHOT_COST', 0.80),
 ];

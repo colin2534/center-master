@@ -26,6 +26,7 @@ type CharacterCard = {
   visual: string;
   personality: string;
   notes: string;
+  seriesDefault?: boolean;
 };
 
 type AssetCard = {
@@ -34,6 +35,7 @@ type AssetCard = {
   visual: string;
   usage: string;
   locked: boolean;
+  seriesDefault?: boolean;
 };
 
 type AssetTab = 'characters' | 'scenes' | 'props' | 'costumes';
@@ -56,6 +58,8 @@ type Shot = {
   imageRequestId?: string;
   imageBilledAmount?: number;
   animationPrompt: string;
+  animationPromptEdited?: boolean;
+  animationPromptApproved?: boolean;
   videoUrl: string;
   videoApproved: boolean;
   videoLoading?: boolean;
@@ -65,6 +69,10 @@ type Shot = {
   videoStatus?: string;
   videoProgress?: number;
   duration: number;
+  storyFact: string;
+  storyFactEdited?: boolean;
+  animationBeats: string;
+  animationBeatsEdited?: boolean;
 };
 
 type VideoModelWorkbenchConfig = {
@@ -89,6 +97,8 @@ type VideoModelWorkbenchConfig = {
 };
 
 const storageKey = 'jingbei_animated_storybook_video_draft_v1';
+const seriesDefaultAssetsKey = 'jingbei_animated_storybook_series_default_assets_v1';
+const animationPromptVersion = 9;
 const builtInBgm = {
   name: '快乐学英语内置 BGM',
   url: '/uploads/audios/storybook/default/happy-english-instrumental.wav',
@@ -144,7 +154,7 @@ const stageItems = [
   { key: 'assets', label: '风格资产', icon: Wand2, desc: '角色、场景、道具' },
   { key: 'shots', label: '分镜列表', icon: FileText, desc: '批量审阅提示词' },
   { key: 'studio', label: '分镜工作台', icon: ImageIcon, desc: '生图与确认' },
-  { key: 'animation', label: '轻动画', icon: Video, desc: '首帧图生视频' },
+  { key: 'animation', label: '表演动画', icon: Video, desc: '角色动作与情绪' },
   { key: 'audio', label: '声音字幕', icon: Volume2, desc: 'BGM、朗读、字幕' },
   { key: 'output', label: '组装输出', icon: PlayCircle, desc: '生成 MP4' },
   { key: 'publish', label: '发布素材', icon: Clapperboard, desc: '标题、简介、标签' },
@@ -152,7 +162,7 @@ const stageItems = [
 
 const columnName = ref('鲸贝英语故事');
 const aspectRatio = ref('16:9 横屏');
-const productionMode = ref('首帧轻动画');
+const productionMode = ref('首帧表演动画');
 const outputPlatform = ref('抖音 / 小红书');
 const scriptText = ref(defaultScript);
 const openingTitleEn = ref('Little Fox Learns to Say No');
@@ -187,7 +197,27 @@ const videoModelOptions = [
   { value: 'seedance', label: '火山 Seedance（自填）' },
   { value: 'custom-video', label: '自定义视频模型' },
 ];
-const defaultVideoModel = 'grok-imagine-video';
+const toapisWanVideoConfigDefaults: VideoModelWorkbenchConfig = {
+  name: 'ToAPIs Wan 2.6 Flash',
+  provider: 'toapis',
+  base_url: '',
+  api_key: '',
+  auth_type: 'bearer',
+  api_key_header: 'Authorization',
+  model: 'wan2.6-flash',
+  submit_path: '/videos/generations',
+  query_path: '/videos/generations/{task_id}',
+  image_field: 'image_urls',
+  image_transport: 'upload_to_toapis',
+  task_id_path: 'id',
+  status_path: 'status',
+  progress_path: 'progress',
+  video_url_path: 'result.data.0.url',
+  error_path: 'error.message',
+  extra_payload_json: '{"watermark":false}',
+  extra_headers_json: '',
+};
+const defaultVideoModel = toapisWanVideoConfigDefaults.model;
 const videoModel = ref(defaultVideoModel);
 const videoResolution = ref('720p');
 const videoDuration = ref(5);
@@ -195,27 +225,8 @@ const videoAudio = ref(false);
 const batchAnimating = ref(false);
 const batchAnimationProgress = ref('');
 const videoConfigExpanded = ref(true);
-const videoPreset = ref('yunwu-grok');
-const videoModelConfig = ref<VideoModelWorkbenchConfig>({
-  name: '云雾 Grok 对照',
-  provider: 'yunwu',
-  base_url: '',
-  api_key: '',
-  auth_type: 'bearer',
-  api_key_header: 'Authorization',
-  model: 'grok-imagine-video',
-  submit_path: '/video/generations',
-  query_path: '/video/generations/{task_id}',
-  image_field: 'image,image_urls',
-  image_transport: 'data_url',
-  task_id_path: 'data.id',
-  status_path: 'data.status',
-  progress_path: 'data.progress',
-  video_url_path: 'data.video_url',
-  error_path: 'error.message',
-  extra_payload_json: '',
-  extra_headers_json: '',
-});
+const videoPreset = ref('toapis-wan');
+const videoModelConfig = ref<VideoModelWorkbenchConfig>({ ...toapisWanVideoConfigDefaults });
 
 const voiceId = ref('6b65084226ff45d1a3b5bacb530eff39');
 const useTts = ref(true);
@@ -230,8 +241,10 @@ const titlePause = ref(1);
 const sentencePause = ref(0.5);
 const subtitleOpacity = ref(70);
 const assembling = ref(false);
+const packagingAssets = ref(false);
 const assembleError = ref('');
 const videoUrl = ref('');
+const assetPackageUrl = ref('');
 
 const videoTitle = ref('小狐狸学会说“不”：Can you say no?');
 const videoDescription = ref('一篇情绪教育 + 自我边界意识启蒙的英语小故事。孩子第一次意识到：帮助别人很好，但学会休息、学会拒绝，也很重要。');
@@ -240,60 +253,250 @@ const notice = ref('');
 const activeAssetTab = ref<AssetTab>('characters');
 const activeStage = ref<StageKey>('script');
 
-const characters = ref<CharacterCard[]>([
-  {
-    id: 'fox',
-    name: 'Little Fox',
-    role: '主角',
-    visual: '橙色小狐狸，白色脸颊和白尾尖，黄色上衣，蓝色背带裤，红白格围巾，棕色小鞋。',
-    personality: '善良、敏感、愿意帮忙，但一开始不太会拒绝。',
-    notes: '表情要大，眼睛有情绪，整体可爱但不要塑料感。',
-  },
-  {
-    id: 'bird',
-    name: 'Bird',
-    role: '引导者',
-    visual: '小小的蓝色小鸟，圆眼睛，可以停在树枝或小狐狸身边。',
-    personality: '温柔、关心朋友，会说出故事里的价值点。',
-    notes: '推动“帮助别人很好，但说不也可以”的转折。',
-  },
-  {
-    id: 'bunny',
-    name: 'Bunny',
-    role: '朋友',
-    visual: '米白色小兔，绿色小外套，带一个玩具箱或小推车。',
-    personality: '开朗，不强迫别人，被拒绝后能接受。',
-    notes: '片尾用来证明拒绝不会破坏关系。',
-  },
-]);
+type SeriesDefaultAssets = {
+  enabled: boolean;
+  styleAnchor: string;
+  characters: CharacterCard[];
+  scenes: AssetCard[];
+  props: AssetCard[];
+  costumes: AssetCard[];
+  updatedAt: string;
+};
 
-const scenes = ref<AssetCard[]>([
-  {
-    id: 'forest-path',
-    name: '温暖森林小路',
-    visual: '明亮森林、浅绿色草地、柔和阳光、小花和树干，有童话感但构图清晰。',
-    usage: '主要故事场景，承担当下发生的多数分镜。',
-    locked: true,
-  },
-  {
-    id: 'forest-bench',
-    name: '树桩休息区',
-    visual: '森林里的树桩或小长椅，旁边有小花和落叶，适合表现小狐狸疲惫休息。',
-    usage: '用于疲惫、揉眼睛、朋友安慰等镜头。',
-    locked: true,
-  },
-]);
+function createDefaultCharacters(): CharacterCard[] {
+  return [
+    { id: 'fox', name: 'Little Fox', role: '主角', visual: '橙色小狐狸，白色脸颊和白尾尖，黄色上衣，蓝色背带裤，红白格围巾，棕色小鞋。', personality: '善良、敏感、愿意帮忙，但一开始不太会拒绝。', notes: '表情要大，眼睛有情绪，整体可爱但不要塑料感。', seriesDefault: true },
+    { id: 'bird', name: 'Bird', role: '引导者', visual: '小小的蓝色小鸟，圆眼睛，可以停在树枝或小狐狸身边。', personality: '温柔、关心朋友，会说出故事里的价值点。', notes: '推动“帮助别人很好，但说不也可以”的转折。' },
+    { id: 'bunny', name: 'Bunny', role: '朋友', visual: '米白色小兔，绿色小外套，带一个玩具箱或小推车。', personality: '开朗，不强迫别人，被拒绝后能接受。', notes: '片尾用来证明拒绝不会破坏关系。' },
+  ];
+}
 
-const props = ref<AssetCard[]>([
-  { id: 'toy-cart', name: '小推车 / 玩具箱', visual: '木质小推车或玩具箱，里面有积木、小熊玩具和小车。', usage: '小兔请求小狐狸帮忙时出现。', locked: true },
-  { id: 'letter', name: '小鸟的信', visual: '浅黄色信封，掉在草地上，边角圆润。', usage: '表现小狐狸帮助小鸟。', locked: true },
-  { id: 'basket', name: '小猴的篮子', visual: '藤编篮子，装着水果和小物件。', usage: '表现小狐狸帮助小猴。', locked: true },
-]);
+function createDefaultScenes(): AssetCard[] {
+  return [
+    { id: 'forest-path', name: '温暖森林小路', visual: '明亮森林、浅绿色草地、柔和阳光、小花和树干，有童话感但构图清晰。', usage: '主要故事场景，承担当下发生的多数分镜。', locked: true },
+    { id: 'forest-bench', name: '树桩休息区', visual: '森林里的树桩或小长椅，旁边有小花和落叶，适合表现小狐狸疲惫休息。', usage: '用于疲惫、揉眼睛、朋友安慰等镜头。', locked: true },
+  ];
+}
 
-const costumes = ref<AssetCard[]>([
-  { id: 'fox-main-costume', name: '小狐狸固定服装', visual: '黄色上衣、蓝色背带裤、红白格围巾、棕色小鞋。', usage: '所有小狐狸镜头必须保持一致。', locked: true },
-  { id: 'bunny-costume', name: '小兔固定服装', visual: '绿色小外套、棕色短裤、橙色小领结。', usage: '小兔出现时保持一致。', locked: true },
-]);
+function createDefaultProps(): AssetCard[] {
+  return [
+    { id: 'toy-cart', name: '小推车 / 玩具箱', visual: '木质小推车或玩具箱，里面有积木、小熊玩具和小车。', usage: '小兔请求小狐狸帮忙时出现。', locked: true },
+    { id: 'letter', name: '小鸟的信', visual: '浅黄色信封，掉在草地上，边角圆润。', usage: '表现小狐狸帮助小鸟。', locked: true },
+    { id: 'basket', name: '小猴的篮子', visual: '藤编篮子，装着水果和小物件。', usage: '表现小狐狸帮助小猴。', locked: true },
+  ];
+}
+
+function createDefaultCostumes(): AssetCard[] {
+  return [
+    { id: 'fox-main-costume', name: '小狐狸固定服装', visual: '黄色上衣、蓝色背带裤、红白格围巾、棕色小鞋。', usage: '所有小狐狸镜头必须保持一致。', locked: true, seriesDefault: true },
+    { id: 'bunny-costume', name: '小兔固定服装', visual: '绿色小外套、棕色短裤、橙色小领结。', usage: '小兔出现时保持一致。', locked: true },
+  ];
+}
+
+function cloneList<T>(items: T[]): T[] {
+  return JSON.parse(JSON.stringify(items || []));
+}
+
+function mergeAssetsById<T extends { id: string }>(defaultItems: T[], inferredItems: T[]): T[] {
+  const merged = new Map<string, T>();
+  cloneList(defaultItems).forEach((item) => {
+    if (item.id) merged.set(item.id, item);
+  });
+  cloneList(inferredItems).forEach((item) => {
+    if (item.id && !merged.has(item.id)) merged.set(item.id, item);
+  });
+  return Array.from(merged.values());
+}
+
+function loadSeriesDefaultAssets() {
+  const raw = localStorage.getItem(seriesDefaultAssetsKey);
+  if (!raw) {
+    seriesDefaultAssets.value = null;
+    return;
+  }
+
+  try {
+    const data = JSON.parse(raw);
+    seriesDefaultAssets.value = {
+      enabled: data.enabled !== false,
+      styleAnchor: String(data.styleAnchor || ''),
+      characters: Array.isArray(data.characters) ? data.characters : [],
+      scenes: Array.isArray(data.scenes) ? data.scenes : [],
+      props: Array.isArray(data.props) ? data.props : [],
+      costumes: Array.isArray(data.costumes) ? data.costumes : [],
+      updatedAt: String(data.updatedAt || ''),
+    };
+    useSeriesDefaultAssets.value = seriesDefaultAssets.value.enabled;
+  } catch {
+    seriesDefaultAssets.value = null;
+  }
+}
+
+function persistSeriesDefaultEnabled() {
+  if (!seriesDefaultAssets.value) return;
+  const next = {
+    ...seriesDefaultAssets.value,
+    enabled: useSeriesDefaultAssets.value,
+  };
+  seriesDefaultAssets.value = next;
+  localStorage.setItem(seriesDefaultAssetsKey, JSON.stringify(next));
+}
+
+function saveCurrentAssetsAsSeriesDefault() {
+  const defaultCharacters = characters.value.filter((item) => item.seriesDefault);
+  const defaultScenes = scenes.value.filter((item) => item.seriesDefault);
+  const defaultProps = props.value.filter((item) => item.seriesDefault);
+  const defaultCostumes = costumes.value.filter((item) => item.seriesDefault);
+  if (defaultCharacters.length + defaultScenes.length + defaultProps.length + defaultCostumes.length === 0) {
+    showNotice('请先勾选至少一个默认资产');
+    return;
+  }
+
+  const next: SeriesDefaultAssets = {
+    enabled: true,
+    styleAnchor: styleAnchor.value,
+    characters: cloneList(defaultCharacters),
+    scenes: cloneList(defaultScenes),
+    props: cloneList(defaultProps),
+    costumes: cloneList(defaultCostumes),
+    updatedAt: new Date().toISOString(),
+  };
+  seriesDefaultAssets.value = next;
+  useSeriesDefaultAssets.value = true;
+  localStorage.setItem(seriesDefaultAssetsKey, JSON.stringify(next));
+  saveDraft(false);
+  showNotice('已保存为系列默认资产');
+}
+
+function clearSeriesDefaultAssets() {
+  localStorage.removeItem(seriesDefaultAssetsKey);
+  seriesDefaultAssets.value = null;
+  useSeriesDefaultAssets.value = false;
+  saveDraft(false);
+  showNotice('已清除系列默认资产');
+}
+
+function hasAny(text: string, keywords: string[]) {
+  const lower = text.toLowerCase();
+  return keywords.some((keyword) => lower.includes(keyword.toLowerCase()));
+}
+
+function isCrowStoryContext(line = '') {
+  const fullText = `${scriptText.value}\n${line}`;
+  return hasAny(fullText, ['crow', 'raven', '小乌鸦', '乌鸦'])
+    || (hasAny(fullText, ['cheese', '奶酪', '干酪']) && hasAny(fullText, ['tree', 'branch', '树', '树枝', 'sing', '唱歌']));
+}
+
+type CrowShotState = 'fox-has-cheese' | 'cheese-falling' | 'crow-singing' | 'cheese-in-crow-mouth' | 'praise' | 'establish' | 'generic';
+
+type WholeStoryPlanItem = {
+  storyFact: string;
+  animationBeats: string;
+};
+
+function hasPositiveEvent(text: string, keywords: string[], negations: string[]) {
+  const lower = text.toLowerCase();
+  return keywords.some((keyword) => {
+    const index = lower.indexOf(keyword.toLowerCase());
+    if (index < 0) return false;
+    const before = lower.slice(Math.max(0, index - 18), index);
+    return !negations.some((negation) => before.includes(negation.toLowerCase()));
+  });
+}
+
+function inferCrowShotState(line = '', visual = ''): CrowShotState {
+  const lineOnly = line.toLowerCase();
+  const visualOnly = visual.toLowerCase();
+
+  if (hasAny(lineOnly, ['grabbed', 'picked up', 'pick up', 'took the cheese', 'takes the cheese', 'caught the cheese', 'carried the cheese', 'ran away', 'runs away', 'run away', 'running with', 'fox grabbed', 'fox picked', 'fox took', 'fox caught', '抓起', '捡起', '拿起', '接住', '带着奶酪', '叼着奶酪跑', '开始奔跑', '跑走'])) {
+    return 'fox-has-cheese';
+  }
+  if (hasPositiveEvent(lineOnly, ['dropped', 'drop', 'fell', 'falling', 'falls', '掉落', '落下', '掉下来', '往下掉'], ['do not', 'don’t', "don't", 'not', 'no', '不要', '不能', '禁止', '避免', '不可'])) {
+    return 'cheese-falling';
+  }
+  if (hasAny(lineOnly, ['crow sang', 'crow sings', 'crow starts to sing', 'crow started to sing', 'crow began to sing', 'crow opened', 'opened her beak', 'opened his beak', 'opened its beak', 'open beak', '乌鸦唱', '乌鸦开始唱', '乌鸦张开', '张嘴唱', '开口唱'])) {
+    return 'crow-singing';
+  }
+  if (hasAny(lineOnly, ['beautiful voice', 'nice voice', 'good voice', 'sing beautifully', 'can you sing', 'please sing', '夸奖', '好听', '声音', '唱歌一定', '唱歌很好'])) {
+    return 'praise';
+  }
+  if (hasAny(`${lineOnly}\n${visualOnly}`, ['held a cheese', 'hold a cheese', 'with a cheese', 'has a cheese', 'holding cheese', 'cheese in its beak', 'cheese in her beak', 'cheese in his beak', 'cheese in the crow', '嘴里叼着奶酪', '叼着奶酪', '拿着奶酪'])) {
+    return 'cheese-in-crow-mouth';
+  }
+  if (hasAny(lineOnly, ['saw', 'see', 'look', 'tree', 'branch', '看见', '看到', '树上', '树枝'])) {
+    return 'establish';
+  }
+  return 'generic';
+}
+
+function allowsCharacterTravel(line = '', visual = '') {
+  return hasAny(`${line}\n${visual}`, ['run', 'running', 'ran', 'walk', 'walking', 'rush', 'away', 'toward', 'right side', 'left side', 'move to', 'moves to', 'step toward', '跑', '奔跑', '跑走', '走', '冲', '移动', '位移', '跑向', '走向', '向右', '向左', '离开', '奔向']);
+}
+
+function inferCharactersFromScript(text: string): CharacterCard[] {
+  const result: CharacterCard[] = [];
+  const push = (card: CharacterCard) => {
+    if (!result.some((item) => item.id === card.id)) result.push(card);
+  };
+
+  if (hasAny(text, ['little fox', 'fox', '小狐狸', '狐狸'])) {
+    push({ id: 'fox', name: 'Little Fox', role: '主角', visual: '橙色小狐狸，白色脸颊和白尾尖，体型小巧，表情机灵可爱。服装默认沿用黄色上衣、蓝色背带裤、红白格围巾、棕色小鞋，除非脚本另有要求。', personality: '聪明、会观察、会表达情绪，动作要有儿童绘本里的灵动感。', notes: '所有镜头保持五官、毛色、服装一致；不要变成写实狐狸。' });
+  }
+  if (hasAny(text, ['crow', 'raven', '小乌鸦', '乌鸦'])) {
+    push({ id: 'crow', name: 'Crow', role: '关键角色', visual: '黑色小乌鸦，圆眼睛，短喙，停在树枝上时轮廓清楚，可爱但不凶，羽毛有轻微蓝黑光泽。', personality: '有点骄傲、容易被夸奖打动，动作以歪头、眨眼、张嘴为主。', notes: '乌鸦嘴里有食物时要保持清楚；说话或唱歌时才张嘴。' });
+  }
+  if (!isCrowStoryContext(text) && hasAny(text, ['bird', '小鸟'])) {
+    push({ id: 'bird', name: 'Bird', role: '朋友', visual: '小小的蓝色小鸟，圆眼睛，可以停在树枝或角色身边。', personality: '温柔、关心朋友。', notes: '只在脚本明确出现小鸟时使用。' });
+  }
+  if (hasAny(text, ['bunny', 'rabbit', '小兔', '兔子'])) {
+    push({ id: 'bunny', name: 'Bunny', role: '朋友', visual: '米白色小兔，绿色小外套，表情开朗。', personality: '开朗、友好、不强迫别人。', notes: '只在脚本明确出现小兔时使用。' });
+  }
+  if (hasAny(text, ['monkey', '小猴', '猴子'])) {
+    push({ id: 'monkey', name: 'Monkey', role: '朋友', visual: '棕色小猴，圆脸，大眼睛，动作活泼。', personality: '活泼、友好、有点冒失。', notes: '只在脚本明确出现小猴时使用。' });
+  }
+
+  return result.length > 0 ? result : createDefaultCharacters().slice(0, 1);
+}
+
+function inferScenesFromScript(text: string): AssetCard[] {
+  const inferred: AssetCard[] = [
+    { id: 'storybook-forest', name: '绘本森林', visual: '温暖明亮的儿童绘本森林，背景柔和低对比，角色轮廓清晰，适合横屏分镜。', usage: '作为故事主场景，承载多数角色互动。', locked: true },
+  ];
+  if (hasAny(text, ['crow', 'raven', '小乌鸦', '乌鸦', 'tree', 'branch', '树枝', '大树'])) {
+    inferred.push({ id: 'tree-branch', name: '大树枝头', visual: '一棵结实的大树，树枝横向伸出，能让乌鸦停在上面；背景保持简洁，不抢角色。', usage: '乌鸦站在树枝上、狐狸在树下说话的核心场景。', locked: true });
+  }
+  if (hasAny(text, ['rest', 'tired', '累', '休息'])) {
+    inferred.push({ id: 'rest-area', name: '森林休息区', visual: '森林里的树桩或小长椅，旁边有小花和落叶，适合表现疲惫和安慰。', usage: '用于疲惫、休息、情绪转折镜头。', locked: true });
+  }
+  return inferred;
+}
+
+function inferPropsFromScript(text: string): AssetCard[] {
+  const propsList: AssetCard[] = [];
+  const push = (card: AssetCard) => {
+    if (!propsList.some((item) => item.id === card.id)) propsList.push(card);
+  };
+  if (hasAny(text, ['cheese', '奶酪', '干酪'])) push({ id: 'cheese', name: '奶酪', visual: '一小块金黄色奶酪，形状清楚，能被乌鸦叼在嘴里，也能从树上掉落。', usage: '狐狸和乌鸦故事的关键道具。', locked: true });
+  if (hasAny(text, ['meat', '肉', '食物'])) push({ id: 'food-piece', name: '食物', visual: '一小块适合乌鸦叼着的食物，形状简单清楚，不要血腥。', usage: '狐狸想得到的关键道具。', locked: true });
+  if (hasAny(text, ['letter', '信'])) push({ id: 'letter', name: '信封', visual: '浅黄色信封，边角圆润。', usage: '脚本中出现信件时使用。', locked: true });
+  if (hasAny(text, ['cart', 'toy box', '小推车', '玩具箱'])) push({ id: 'toy-cart', name: '小推车 / 玩具箱', visual: '木质小推车或玩具箱，里面有积木、小熊玩具和小车。', usage: '脚本中出现推车或玩具箱时使用。', locked: true });
+  if (hasAny(text, ['basket', '篮子'])) push({ id: 'basket', name: '篮子', visual: '藤编篮子，装着水果和小物件。', usage: '脚本中出现篮子时使用。', locked: true });
+  return propsList;
+}
+
+function inferCostumesFromScript(text: string): AssetCard[] {
+  const costumeList: AssetCard[] = [];
+  if (hasAny(text, ['little fox', 'fox', '小狐狸', '狐狸'])) costumeList.push({ id: 'fox-main-costume', name: '小狐狸固定服装', visual: '黄色上衣、蓝色背带裤、红白格围巾、棕色小鞋。', usage: '所有小狐狸镜头必须保持一致。', locked: true });
+  if (hasAny(text, ['bunny', 'rabbit', '小兔', '兔子'])) costumeList.push({ id: 'bunny-costume', name: '小兔固定服装', visual: '绿色小外套、棕色短裤、橙色小领结。', usage: '小兔出现时保持一致。', locked: true });
+  return costumeList;
+}
+
+const characters = ref<CharacterCard[]>(createDefaultCharacters());
+const scenes = ref<AssetCard[]>(createDefaultScenes());
+const props = ref<AssetCard[]>(createDefaultProps());
+const costumes = ref<AssetCard[]>(createDefaultCostumes());
+const useSeriesDefaultAssets = ref(true);
+const seriesDefaultAssets = ref<SeriesDefaultAssets | null>(null);
 const shots = ref<Shot[]>([]);
 const selectedShotId = ref(1);
 const draftReady = ref(false);
@@ -311,6 +514,11 @@ const currentAssetList = computed(() => {
   if (activeAssetTab.value === 'props') return props.value;
   if (activeAssetTab.value === 'costumes') return costumes.value;
   return [];
+});
+const seriesDefaultAssetCount = computed(() => {
+  const profile = seriesDefaultAssets.value;
+  if (!profile) return 0;
+  return profile.characters.length + profile.scenes.length + profile.props.length + profile.costumes.length;
 });
 const tagsList = computed(() =>
   tags.value
@@ -331,10 +539,11 @@ function videoAspectRatioValue() {
 }
 
 function videoModelPayload() {
-  normalizeCurrentVideoModelConfig();
   return {
-    ...videoModelConfig.value,
-    model: videoModelConfig.value.model || videoModel.value,
+    ...toapisWanVideoConfigDefaults,
+    base_url: '',
+    api_key: '',
+    model: defaultVideoModel,
   };
 }
 
@@ -361,7 +570,12 @@ function normalizeCurrentVideoModelConfig() {
     videoModelConfig.value.query_path = '/videos/generations/{task_id}';
     videoModelConfig.value.image_field = 'image_urls';
     videoModelConfig.value.image_transport = 'upload_to_toapis';
-    videoModelConfig.value.extra_payload_json = removeAudioFromExtraPayload(videoModelConfig.value.extra_payload_json);
+    videoModelConfig.value.task_id_path = 'id';
+    videoModelConfig.value.status_path = 'status';
+    videoModelConfig.value.progress_path = 'progress';
+    videoModelConfig.value.video_url_path = 'result.data.0.url';
+    videoModelConfig.value.error_path = 'error.message';
+    videoModelConfig.value.extra_payload_json = removeAudioFromExtraPayload(videoModelConfig.value.extra_payload_json) || '{"watermark":false}';
   }
   if (
     provider === 'apiz'
@@ -420,18 +634,7 @@ function applyVideoPreset(preset: string) {
     },
     'toapis-wan': {
       videoModel: 'wan2.6-flash',
-      name: 'ToAPIs Wan 2.6 Flash',
-      provider: 'toapis',
-      model: 'wan2.6-flash',
-      submit_path: '/videos/generations',
-      query_path: '/videos/generations/{task_id}',
-      image_field: 'image_urls',
-      image_transport: 'upload_to_toapis',
-      task_id_path: 'data.id',
-      status_path: 'data.status',
-      progress_path: 'data.progress',
-      video_url_path: 'data.video_url',
-      error_path: 'error.message',
+      ...toapisWanVideoConfigDefaults,
     },
     'apiz-wan': {
       videoModel: 'wan/v2.6/image-to-video/flash',
@@ -506,7 +709,7 @@ function applyVideoPreset(preset: string) {
       model: videoModelConfig.value.model || 'custom-video',
     },
   };
-  const next = presets[preset] || presets['yunwu-grok'];
+  const next = presets[preset] || presets['toapis-wan'];
   const keepManualEndpoint = preset === 'volcengine-seedance' || preset === 'custom';
   videoModel.value = next.videoModel;
   videoModelConfig.value = {
@@ -561,6 +764,27 @@ function splitScript(text: string) {
       .split(/(?<=[.!?。！？])\s+/)
     .map((line) => line.trim())
     .filter(Boolean);
+}
+
+function inferChineseSubtitle(line: string) {
+  const exact = translationMap[line];
+  if (exact) return exact;
+
+  const lower = line.toLowerCase().trim();
+  const normalized = lower.replace(/[“”"]/g, "'").replace(/\s+/g, ' ');
+
+  if (normalized.includes('fox') && normalized.includes('saw') && normalized.includes('crow')) return '小狐狸看见乌鸦在树上。';
+  if (normalized.includes('crow') && normalized.includes('held') && normalized.includes('cheese')) return '小乌鸦叼着一块奶酪。';
+  if (normalized.includes('beautiful') && normalized.includes('voice')) return '你的声音一定很好听。';
+  if (normalized.includes('please') && normalized.includes('sing')) return '请你唱一首歌吧。';
+  if (normalized.includes('crow') && (normalized.includes('sang') || normalized.includes('opened'))) return '小乌鸦张开嘴唱了起来。';
+  if (normalized.includes('cheese') && (normalized.includes('fell') || normalized.includes('dropped') || normalized.includes('drop'))) return '奶酪从树上掉了下来。';
+  if (normalized.includes('fox') && (normalized.includes('grabbed') || normalized.includes('picked up') || normalized.includes('took')) && normalized.includes('cheese')) return '小狐狸抓起奶酪。';
+  if (normalized.includes('fox') && (normalized.includes('ran away') || normalized.includes('runs away') || normalized.includes('run away'))) return '小狐狸带着奶酪跑开了。';
+  if (normalized.includes('crow') && (normalized.includes('sad') || normalized.includes('sorry'))) return '小乌鸦后悔极了。';
+  if (normalized.includes('fox') && normalized.includes('smiled')) return '小狐狸笑了。';
+
+  return line;
 }
 
 function estimateDuration(text: string, kind: Shot['kind']) {
@@ -685,6 +909,20 @@ function createShot(id: number, kind: Shot['kind'], english: string, chinese: st
 
 function inferScene(line: string, index: number) {
   const lower = line.toLowerCase();
+  const crowContext = isCrowStoryContext(line);
+  if (crowContext && hasAny(lower, ['crow', 'raven', '乌鸦', 'bird', '小鸟', 'tree', 'branch', '树', '树枝', 'cheese', '奶酪', 'sing', '唱歌', 'voice', '声音', 'saw'])) {
+    if (lower.includes('cheese') || lower.includes('奶酪') || lower.includes('food') || lower.includes('食物') || lower.includes('meat') || lower.includes('肉')) {
+      return '小乌鸦停在大树枝头，嘴里叼着一小块食物或奶酪；小狐狸站在树下抬头看着它，画面干净，角色轮廓清楚。';
+    }
+    if (lower.includes('saw') || lower.includes('tree') || lower.includes('branch') || lower.includes('树')) {
+      return '小狐狸站在大树下抬头看见树枝上的小乌鸦；小乌鸦通体黑色，圆眼睛，短喙，嘴里叼着一小块金黄色奶酪，两个角色都清楚可见。';
+    }
+    if (lower.includes('sing') || lower.includes('唱') || lower.includes('open') || lower.includes('张嘴')) {
+      return '小乌鸦在树枝上被夸得开心，微微张开嘴准备唱歌；小狐狸在树下露出期待的表情。';
+    }
+    return '小乌鸦站在大树枝头，小狐狸在树下与它互动，森林背景柔和，突出两个角色的表情。';
+  }
+  if (lower.includes('cheese') || lower.includes('奶酪')) return '一小块金黄色奶酪从树枝附近掉落，小狐狸在树下抬头或伸手，画面表现故事转折但保持温和可爱。';
   if (lower.includes('tired')) return '小狐狸站在温暖森林小路上，低着头，眼睛有点困，像刚刚帮完很多忙。角色主体占画面较大，表情清楚。';
   if (lower.includes('what') || lower.includes('bird asked')) return '小鸟停在树枝上，轻轻低头看向小狐狸，小狐狸抬头回应，画面温柔安静。';
   if (lower.includes('everyone')) return '小狐狸摊开小手，身边浮现几个淡淡的回忆画面，表达它一直在帮朋友。';
@@ -723,12 +961,31 @@ function assetSummary() {
 
 function inferLinkedAssets(line: string, kind: Shot['kind']) {
   const lower = line.toLowerCase();
-  const linked = ['Little Fox', '温暖森林小路', '小狐狸固定服装'];
-  if (kind === 'opening' || kind === 'ending') linked.push('Bird', 'Bunny');
-  if (lower.includes('bird') || lower.includes('letter')) linked.push('Bird', '小鸟的信');
-  if (lower.includes('bunny') || lower.includes('cart') || lower.includes('toy box')) linked.push('Bunny', '小推车 / 玩具箱', '小兔固定服装');
-  if (lower.includes('basket') || lower.includes('monkey')) linked.push('小猴的篮子');
-  if (lower.includes('tired') || lower.includes('help and help')) linked.push('树桩休息区');
+  const crowContext = isCrowStoryContext(line);
+  const linked: string[] = [];
+  const add = (...items: string[]) => items.forEach((item) => {
+    if (item && !linked.includes(item)) linked.push(item);
+  });
+
+  if (characters.value.some((item) => item.id === 'fox') && (hasAny(lower, ['fox', '小狐狸', '狐狸']) || linked.length === 0)) {
+    add('Little Fox', '小狐狸固定服装');
+  }
+  if (characters.value.some((item) => item.id === 'crow') && (crowContext || hasAny(lower, ['crow', 'raven', '小乌鸦', '乌鸦']))) add('Crow');
+  if (!crowContext && characters.value.some((item) => item.id === 'bird') && hasAny(lower, ['bird', '小鸟'])) add('Bird');
+  if (characters.value.some((item) => item.id === 'bunny') && hasAny(lower, ['bunny', 'rabbit', '小兔', '兔子'])) add('Bunny', '小兔固定服装');
+  if (characters.value.some((item) => item.id === 'monkey') && hasAny(lower, ['monkey', '小猴', '猴子'])) add('Monkey');
+
+  if (scenes.value.some((item) => item.id === 'tree-branch') && (crowContext || hasAny(lower, ['crow', 'raven', '乌鸦', 'tree', 'branch', '树枝', '大树']))) add('大树枝头');
+  if (scenes.value.some((item) => item.id === 'storybook-forest')) add('绘本森林');
+  if (scenes.value.some((item) => item.id === 'forest-path')) add('温暖森林小路');
+
+  if (!crowContext && characters.value.some((item) => item.id === 'bird') && props.value.some((item) => item.id === 'letter') && hasAny(lower, ['bird', '小鸟', 'letter', '信'])) add('Bird', '信封');
+  if (characters.value.some((item) => item.id === 'bunny') && props.value.some((item) => item.id === 'toy-cart') && hasAny(lower, ['bunny', 'rabbit', '小兔', '兔子', 'cart', 'toy box', '小推车', '玩具箱'])) add('Bunny', '小推车 / 玩具箱', '小兔固定服装');
+  if (characters.value.some((item) => item.id === 'monkey') && props.value.some((item) => item.id === 'basket') && hasAny(lower, ['basket', '篮子', 'monkey', '小猴', '猴子'])) add('Monkey', '篮子');
+  if (crowContext || lower.includes('crow') || lower.includes('raven') || lower.includes('乌鸦')) add('Crow', '大树枝头');
+  if (crowContext || lower.includes('cheese') || lower.includes('奶酪')) add('奶酪');
+  if (lower.includes('meat') || lower.includes('肉') || lower.includes('食物')) add('食物');
+  if (scenes.value.some((item) => item.id === 'rest-area' || item.id === 'forest-bench') && hasAny(lower, ['tired', 'help and help', '累', '休息'])) add(scenes.value.some((item) => item.id === 'rest-area') ? '森林休息区' : '树桩休息区');
   return Array.from(new Set(linked)).join('、');
 }
 
@@ -747,16 +1004,200 @@ ${assetSummary()}
 生成要求：只生成画面，不要在图片中添加任何文字、字幕、logo、水印或乱码。横屏构图，主体清晰，后续会统一添加字幕。`;
 }
 
-function buildAnimationPrompt(shot: Pick<Shot, 'english' | 'scene' | 'emotion' | 'kind'>) {
+function inferPerformanceBeats(line: string, scene = '', imagePrompt = '', plannedCrowState?: CrowShotState) {
+  const lower = line.toLowerCase();
+  const isCrowStory = isCrowStoryContext(`${line}\n${scene}\n${imagePrompt}`);
+  const ambientPerformance = '如果本镜头没有明确剧情动作，只做原地轻表演：眨眼、轻微转头、轻轻点头、呼吸起伏、耳朵或尾巴小幅摆动；不要新增故事事件，不要提前演后续剧情。';
+  const crowState = plannedCrowState || inferCrowShotState(line, `${scene}\n${imagePrompt}`);
+  if (isCrowStory) {
+    if (crowState === 'fox-has-cheese') {
+      return '0-1秒：小狐狸已经拿到奶酪，身体朝画面右侧准备移动。1-2秒：小狐狸抱紧或拿稳奶酪，迈出第一步。2-4秒：小狐狸向画面右侧小跑，允许角色在画面内发生清楚位移，背景保持稳定。4-5秒：小狐狸带着奶酪跑到画面右侧附近，动作轻快但不要变形；不要再要求奶酪留在乌鸦嘴里。';
+    }
+    if (crowState === 'cheese-falling') {
+      return '0-1秒：小乌鸦在树枝上张开嘴开始唱歌。1-2秒：嘴里的奶酪刚刚松开。2-3.5秒：奶酪从乌鸦嘴边自然下落，小狐狸在树下抬头等待。3.5-5秒：奶酪落向小狐狸附近，角色表情清楚，动作不要夸张。';
+    }
+    if (crowState === 'crow-singing') {
+      return '0-1秒：小乌鸦被夸奖后开心地抬头。1-2秒：小乌鸦准备张嘴唱歌，奶酪仍在嘴里。2-3.5秒：小乌鸦开始张嘴，奶酪从嘴里松动并开始下落。3.5-5秒：小狐狸在树下露出期待表情，奶酪下落过程清楚。';
+    }
+    if (crowState === 'praise') {
+      return '0-1秒：小狐狸站在树下抬头看着乌鸦，露出夸奖和期待的表情。1-2秒：小狐狸可以轻轻抬手或点头，像是在继续赞美乌鸦。2-3.5秒：小乌鸦听到夸奖后微微挺胸、歪头或眨眼，表现骄傲和动摇，但嘴巴保持闭合。3.5-5秒：画面停在“乌鸦被夸得心动”的状态；奶酪继续留在乌鸦嘴里，不要张嘴唱歌，不要掉落。';
+    }
+    if (crowState === 'cheese-in-crow-mouth') {
+      return '0-1秒：小乌鸦稳稳站在树枝上，嘴里叼着奶酪。1-2秒：小狐狸在树下抬头看向乌鸦。2-3.5秒：小狐狸做出轻微期待表情，可以眨眼或轻轻点头，小乌鸦只眨眼或微微歪头。3.5-5秒：奶酪必须继续留在乌鸦嘴里，不要提前掉落，不要推进到唱歌情节。';
+    }
+    if (crowState === 'establish') {
+      return '0-1秒：保持首帧构图，小狐狸站在树下抬头看向树枝。1-2秒：小狐狸轻微眨眼、抬头或轻轻点头。2-3.5秒：小乌鸦在树枝上轻微歪头或眨眼，嘴里的奶酪保持不动。3.5-5秒：画面停留在“小狐狸发现乌鸦”的状态，只做原地轻表演，不要让乌鸦唱歌，不要让奶酪掉落。';
+    }
+    return `0-1秒：保持首帧构图，小狐狸在树下，小乌鸦在树枝上。1-2秒：小狐狸轻微抬头、眨眼或轻轻点头。2-3.5秒：小乌鸦轻微歪头或眨眼回应。3.5-5秒：两个角色保持清晰互动，动作小而明确。${ambientPerformance}`;
+  }
+  if (lower.includes('tired')) {
+    return '0-1秒：小狐狸眼皮低垂，站在原地显得疲惫。1-2秒：头慢慢低下，耳朵轻轻垂下来，肩膀放松。2-3.5秒：小狐狸做一个无声叹气的小动作，胸口轻微起伏。3.5-5秒：短暂闭眼再睁开，保留可爱又疲惫的表情。';
+  }
+  if (lower.includes('what') || lower.includes('bird asked')) {
+    return '0-1秒：说话角色轻轻向前，做很小的嘴部动作。1-2秒：小狐狸慢慢抬眼看向对方，嘴巴闭合。2-3.5秒：说话角色做一个轻微手势或翅膀动作。3.5-5秒：小狐狸安静聆听，表情清楚。';
+  }
+  if (lower.includes('everyone')) {
+    return '0-1秒：小狐狸低头摊开小手。1-2秒：左右轻轻看一眼，像在回想很多请求。2-3.5秒：肩膀再次放松下垂。3.5-5秒：小狐狸轻轻指向自己，表达自己帮了很多忙。';
+  }
+  if (lower.includes('bunny asked')) {
+    return '0-1秒：小兔面对小狐狸做很小的说话嘴部动作。1-2秒：小狐狸看向小兔和玩具箱，嘴巴闭合。2-3.5秒：小兔轻轻指向玩具箱。3.5-5秒：小狐狸犹豫但保持温和，表现是否帮忙的压力。';
+  }
+  if (lower.includes('cart') || lower.includes('toy box')) {
+    return '0-1秒：小狐狸注意到小推车或玩具箱，表情犹豫。1-2秒：身体轻轻前倾，表现压力或准备帮忙。2-3.5秒：手伸向物品但停住。3.5-5秒：面部表情清楚表现内心选择。';
+  }
+  if (lower.includes('letter')) {
+    return '0-1秒：小狐狸看向草地上的信。1-2秒：小狐狸小心弯腰。2-3.5秒：用很小的手部动作捡起信。3.5-5秒：小狐狸看向对方，表情温柔。';
+  }
+  if (lower.includes('basket')) {
+    return '0-1秒：小狐狸双手握住篮子。1-2秒：篮子显得有点重，身体轻微晃动。2-3.5秒：小狐狸努力站稳。3.5-5秒：继续尝试，表情善良但明显疲惫。';
+  }
+  if (lower.includes('help and help')) {
+    return '0-1秒：小狐狸坐下或微微塌下肩膀。1-2秒：慢慢揉一下眼睛。2-3.5秒：无声叹气并低头。3.5-5秒：停留在疲惫但可爱的表情上，让观众产生共情。';
+  }
+  if (lower.includes('helping is kind')) {
+    return '0-1秒：说话角色轻轻靠近，嘴部动作非常小。1-2秒：做一个安慰性的轻微手势。2-3.5秒：小狐狸安静听着，眼神疲惫但认真。3.5-5秒：小狐狸轻轻点头，嘴巴闭合。';
+  }
+  if (lower.includes('no') && lower.includes('okay')) {
+    return '0-1秒：小狐狸表情不确定。1-2秒：对方轻轻点头安慰。2-3.5秒：小狐狸肩膀放松。3.5-5秒：小狐狸露出很小的安心笑容。';
+  }
+  if (lower.includes('deep breath')) {
+    return '0-1秒：小狐狸闭上眼睛，把手放在胸前。1-2秒：胸口轻轻抬起，表现吸气。2-3.5秒：慢慢呼气，胸口落下。3.5-5秒：睁开眼睛，显得更平静、更勇敢。';
+  }
+  if (lower.includes('sorry') || lower.includes('rest')) {
+    return '0-1秒：小狐狸面对对方，眼神紧张但友好。1-2秒：小狐狸轻轻摇头一次，幅度很小。2-3.5秒：一只手放在胸前，表达自己需要休息。3.5-5秒：保持平静、坚定、友好的表情。';
+  }
+  if (lower.includes("that's okay")) {
+    return '0-1秒：对方微笑并做很小的说话嘴部动作，同时友好挥手。1-2秒：小狐狸惊讶地看着对方，嘴巴闭合。2-3.5秒：小狐狸放松并露出安心笑容。3.5-5秒：两个角色保持温暖、被接纳的感觉。';
+  }
+  return `0-1秒：保持首帧构图，建立当前情绪。1-2秒：角色轻微眨眼、呼吸或转头。2-3.5秒：加入一个符合当前情绪的轻微身体动作，例如轻轻点头、耳朵小幅摆动、尾巴轻摆或手部小动作。3.5-5秒：停留在清楚可读的最终情绪上。${ambientPerformance}动作以角色表演为主，不要靠镜头推近完成。`;
+}
+
+function inferSpeakingRule(line: string, storyFact = '') {
+  const lower = line.toLowerCase();
+  if (isCrowStoryContext(`${line}\n${storyFact}`)) {
+    const crowState = inferCrowShotState(`${line}\n${storyFact}`);
+    if (crowState === 'fox-has-cheese') {
+      return '说话规则：本镜头不做口型同步。小狐狸已经拿到奶酪，重点是拿稳奶酪并移动；不要再要求乌鸦嘴里的奶酪保持静止。';
+    }
+    if (crowState === 'cheese-falling' || crowState === 'crow-singing') {
+      return '说话规则：本镜头明确涉及小乌鸦唱歌或张嘴，小乌鸦可以轻微张嘴；奶酪只允许在张嘴之后自然下落。小狐狸在树下保持期待表情。';
+    }
+    return '说话规则：本镜头不做口型同步。小乌鸦嘴巴保持闭合，奶酪稳定在嘴里；小狐狸也保持闭嘴，只用抬头、眼神和表情表演。';
+  }
+  if (lower.includes('bird asked') || lower.includes('helping is kind')) {
+    return '说话规则：对方正在说话，只有说话角色可以有很小的嘴部动作。小狐狸必须安静听着，嘴巴闭合，用眼神、耳朵、头部角度、肩膀和姿态回应。';
+  }
+  if (lower.includes('bunny asked') || lower.includes("that's okay")) {
+    return '说话规则：对方正在说话，只有对方可以有很小的嘴部动作。小狐狸安静聆听，嘴巴闭合，用表情和身体语言回应。';
+  }
+  if (lower.includes("'i help everyone") || lower.includes('said fox') || lower.includes('sorry') || lower.includes('i need to rest')) {
+    return '说话规则：小狐狸正在说话。小狐狸可以有很小的嘴部动作，但不要做夸张口型同步。';
+  }
+  return '说话规则：本镜头按旁白处理，不做明显口型同步。角色嘴巴基本闭合，通过眼神、表情、姿态和小动作表达含义。';
+}
+
+function crowStoryFact(crowState: CrowShotState) {
+  const stateText: Record<CrowShotState, string> = {
+    establish: '本镜头只建立场景：小狐狸在树下看见树枝上的小乌鸦。乌鸦嘴里的奶酪仍然稳定存在，不发生掉落。',
+    'cheese-in-crow-mouth': '本镜头展示小乌鸦嘴里叼着奶酪，小狐狸在树下观察或准备说话。奶酪不能掉落，也不能被狐狸拿到。',
+    praise: '本镜头是小狐狸夸奖乌鸦、诱导乌鸦心动的阶段。乌鸦可以骄傲或动摇，但还不能张嘴唱歌，奶酪不能掉落。',
+    'crow-singing': '本镜头是乌鸦张嘴唱歌的阶段。奶酪只能在乌鸦张嘴之后开始松动或掉落。',
+    'cheese-falling': '本镜头是奶酪从乌鸦嘴边自然掉落的阶段。小狐狸可以在树下等待或准备接住，但还没有跑走。',
+    'fox-has-cheese': '本镜头发生在奶酪已经离开乌鸦之后。小狐狸拿到奶酪并开始移动或跑开，不能再要求奶酪留在乌鸦嘴里。',
+    generic: '本镜头只表现当前句子的剧情，不补演前后镜头的事件。奶酪、乌鸦、小狐狸的位置必须符合当前句子。',
+  };
+  return stateText[crowState];
+}
+
+function inferStoryFact(shot: Pick<Shot, 'english' | 'scene' | 'prompt'>, index: number, allShots: Array<Pick<Shot, 'english' | 'scene' | 'prompt'>>) {
+  const line = shot.english;
+  const context = `${line}\n${shot.scene}\n${shot.prompt}`;
+  if (isCrowStoryContext(context)) {
+    return crowStoryFact(inferCrowShotState(line));
+  }
+
+  const previous = allShots[index - 1]?.english || '';
+  const next = allShots[index + 1]?.english || '';
   return [
-    'Use the provided image as the exact first frame. Preserve the same character design, face, outfit, composition, colors, background, and art style.',
-    'Do not redraw the character. Do not change species, face, costume, camera angle, background layout, or visual style.',
-    'Only add subtle storybook motion: gentle breathing, slight eye movement, small head motion, soft leaf movement, and very light natural light changes.',
-    `Scene: ${shot.scene}`,
-    `Emotion: ${shot.emotion}`,
-    `Line: ${shot.english}`,
-    'No text, no subtitles, no logo, no watermark.',
-  ].join('\n');
+    `本镜头只表现第 ${index + 1} 句内容：${line}`,
+    previous ? `前一镜头已经结束：${previous}` : '',
+    next ? `后一镜头尚未发生：${next}` : '',
+    '不要提前演后续剧情，不要把整段故事塞进一个 5 秒镜头。',
+  ].filter(Boolean).join(' ');
+}
+
+function inferWholeStoryPlan(targetShots: Shot[]): WholeStoryPlanItem[] {
+  const crowStory = targetShots.some((shot) => isCrowStoryContext(`${shot.english}\n${shot.scene}\n${shot.prompt}`));
+  return targetShots.map((shot, index) => {
+    const previous = targetShots[index - 1]?.english || '';
+    const next = targetShots[index + 1]?.english || '';
+    if (crowStory) {
+      const crowState = inferCrowShotState(shot.english);
+      const storyFact = [
+        crowStoryFact(crowState),
+        previous ? `前一镜头已经结束：${previous}` : '',
+        next ? `后一镜头尚未发生：${next}` : '',
+        '本镜头只允许表现当前剧情阶段，不能把后续唱歌、掉奶酪、拿奶酪、跑走等事件提前塞进当前 5 秒。',
+      ].filter(Boolean).join(' ');
+      return {
+        storyFact,
+        animationBeats: inferPerformanceBeats(shot.english, currentShotVisualSource(shot), shot.prompt, crowState),
+      };
+    }
+    return {
+      storyFact: inferStoryFact(shot, index, targetShots),
+      animationBeats: inferPerformanceBeats(shot.english, currentShotVisualSource(shot), shot.prompt),
+    };
+  });
+}
+
+function currentShotVisualSource(shot: Pick<Shot, 'scene'> & Partial<Pick<Shot, 'prompt'>>) {
+  const prompt = String(shot.prompt || '').trim();
+  if (prompt) return prompt;
+  return String(shot.scene || '').trim();
+}
+
+function buildAnimationPrompt(shot: Pick<Shot, 'english' | 'scene' | 'emotion' | 'kind'> & Partial<Pick<Shot, 'prompt' | 'linkedAssets' | 'storyFact' | 'animationBeats'>>) {
+  const imagePrompt = currentShotVisualSource(shot);
+  const effectiveScene = imagePrompt || shot.scene;
+  const performanceBeats = String(shot.animationBeats || '').trim() || inferPerformanceBeats(shot.english, effectiveScene, imagePrompt);
+  const storyFact = String(shot.storyFact || '').trim();
+  const speakingRule = inferSpeakingRule(shot.english, storyFact);
+  const crowState = inferCrowShotState(`${shot.english}\n${storyFact}`);
+  const movementAllowed = allowsCharacterTravel(`${shot.english}\n${performanceBeats}`, `${storyFact}\n${effectiveScene}`);
+  const crowConstraint = isCrowStoryContext(`${shot.english}\n${storyFact}`)
+    ? ({
+        'fox-has-cheese': '狐狸和乌鸦故事事实约束：本镜头发生在奶酪已经离开乌鸦之后。奶酪应在小狐狸手里、怀里或身边；不要再要求奶酪留在乌鸦嘴里，也不要让乌鸦重新叼着奶酪。',
+        'cheese-falling': '狐狸和乌鸦故事事实约束：本镜头是奶酪掉落阶段。奶酪可以从乌鸦嘴边自然下落，小狐狸可以准备接住；不要提前让小狐狸已经跑走。',
+        'crow-singing': '狐狸和乌鸦故事事实约束：本镜头是乌鸦张嘴唱歌阶段。奶酪只允许在张嘴之后松动或下落，不要在开头就已经落地。',
+        'cheese-in-crow-mouth': '狐狸和乌鸦故事事实约束：本镜头只是展示乌鸦叼着奶酪。奶酪必须继续留在乌鸦嘴里；不要张嘴唱歌，不要掉落。',
+        praise: '狐狸和乌鸦故事事实约束：本镜头是小狐狸夸奖乌鸦的诱导阶段。乌鸦可以骄傲、心动、歪头或眨眼，但不能张嘴唱歌，奶酪不能掉落。',
+        establish: '狐狸和乌鸦故事事实约束：本镜头只是建立“小狐狸看见乌鸦”的场景。不要推进到夸奖、唱歌或奶酪掉落。',
+        generic: '狐狸和乌鸦故事事实约束：只表现当前分镜事实，不要补演后续剧情。',
+      } as Record<CrowShotState, string>)[crowState]
+    : '';
+  const movementRule = movementAllowed
+    ? '镜头运动规则：本镜头包含跑、走或位移动作。允许角色在画面内发生清楚的小幅到中幅位移，例如向右侧跑出一段距离；不要把角色锁成原地跑步。镜头可以轻微跟随，但不要剧烈摇晃。'
+    : '镜头运动规则：本镜头没有明确位移动作时，镜头基本锁定，角色只做表情、姿态和小幅表演。';
+  return [
+    '使用已确认分镜图作为严格首帧。必须保持首帧里的角色外貌、服装、构图、颜色、背景和手绘绘本质感，不要重新设计画面。',
+    '视频目标：图生视频，5秒，无原生声音。首帧图是视觉锁定依据，不是宽泛参考。',
+    '动画重点：做角色表演，而不是简单推镜。主要动作来自眼神、眨眼、头部角度、耳朵、肩膀、手部、姿态、呼吸和情绪停顿。',
+    '无关键剧情动作的镜头：允许眨眼、轻轻点头、轻微转头、呼吸起伏、耳朵或尾巴小幅摆动，让画面有生命感；禁止为了填满5秒而提前演后续剧情。',
+    movementRule,
+    speakingRule,
+    crowConstraint,
+    storyFact ? `当前剧情事实：${storyFact}` : '',
+    `5秒动作拆解：${performanceBeats}`,
+    `当前画面描述（以已编辑图片提示词为准）：${effectiveScene}`,
+    imagePrompt && shot.scene ? `系统原始画面描述（仅作辅助，不覆盖已编辑图片提示词）：${shot.scene}` : '',
+    `当前情绪：${shot.emotion}`,
+    shot.linkedAssets ? `当前关联资产：${shot.linkedAssets}` : '',
+    `本镜头台词/旁白：${shot.english}`,
+    '辅助运动可以有非常轻微的树叶摆动、光线呼吸或衣物细动，但不能替代角色表演。',
+    '禁止问题：不要生成发光或模糊的耳朵边缘、光晕描边、边缘糊化、毛发融化、爪子变形、服装改变、背景漂移、过度数字漫画感、塑料3D感。',
+    '画面中不要生成任何文字、字幕、logo、水印或乱码。',
+  ].filter(Boolean).join('\n');
 }
 
 function createShot(id: number, kind: Shot['kind'], english: string, chinese: string, index: number): Shot {
@@ -772,7 +1213,7 @@ function createShot(id: number, kind: Shot['kind'], english: string, chinese: st
     id,
     kind,
     english,
-    chinese,
+    chinese: chinese || inferChineseSubtitle(english),
     scene,
     emotion,
     linkedAssets,
@@ -782,7 +1223,13 @@ function createShot(id: number, kind: Shot['kind'], english: string, chinese: st
     imageApproved: false,
     imageLoading: false,
     imageError: '',
+    storyFact: '',
+    storyFactEdited: false,
+    animationBeats: '',
+    animationBeatsEdited: false,
     animationPrompt: buildAnimationPrompt({ english, scene, emotion, kind }),
+    animationPromptEdited: false,
+    animationPromptApproved: false,
     videoUrl: '',
     videoApproved: false,
     videoLoading: false,
@@ -795,37 +1242,92 @@ function createShot(id: number, kind: Shot['kind'], english: string, chinese: st
   };
 }
 
+function applyWholeStoryPlan(targetShots: Shot[], preserveManualAnimation = true) {
+  const wholePlan = inferWholeStoryPlan(targetShots);
+  targetShots.forEach((shot, index) => {
+    shot.chinese = shot.chinese || inferChineseSubtitle(shot.english);
+    shot.linkedAssets = shot.linkedAssets || inferLinkedAssets(shot.english, shot.kind);
+    if (!shot.storyFactEdited) {
+      shot.storyFact = wholePlan[index]?.storyFact || inferStoryFact(shot, index, targetShots);
+    }
+    if (!shot.animationBeatsEdited) {
+      shot.animationBeats = wholePlan[index]?.animationBeats || inferPerformanceBeats(shot.english, currentShotVisualSource(shot), shot.prompt);
+    }
+    if (!preserveManualAnimation || (!shot.animationPromptEdited && !shot.animationPromptApproved)) {
+      shot.animationPrompt = buildAnimationPrompt(shot);
+      shot.animationPromptEdited = false;
+      shot.animationPromptApproved = false;
+    }
+  });
+}
+
 function shotStateKey(shot: Pick<Shot, 'kind' | 'english' | 'chinese'>) {
   return `${shot.kind}|${shot.english.trim()}|${shot.chinese.trim()}`;
 }
 
 function mergePreviousShotState(nextShot: Shot, previous?: Shot): Shot {
   if (!previous) return nextShot;
+  const sameLine = shotStateKey(previous) === shotStateKey(nextShot);
 
   return {
     ...nextShot,
-    scene: previous.scene || nextShot.scene,
-    emotion: previous.emotion || nextShot.emotion,
-    linkedAssets: previous.linkedAssets || nextShot.linkedAssets,
-    prompt: previous.prompt || nextShot.prompt,
-    imageUrl: previous.imageUrl || '',
-    prepared: Boolean(previous.prepared),
-    imageApproved: Boolean(previous.imageUrl && previous.imageApproved),
-    imageRequestId: previous.imageRequestId,
-    imageBilledAmount: previous.imageBilledAmount,
-    animationPrompt: previous.animationPrompt || nextShot.animationPrompt,
-    videoUrl: previous.videoUrl || '',
-    videoApproved: Boolean(previous.videoUrl && previous.videoApproved),
-    videoTaskId: previous.videoTaskId,
-    videoRawTaskId: previous.videoRawTaskId,
-    videoStatus: previous.videoStatus,
-    videoProgress: previous.videoProgress,
-    duration: previous.duration || nextShot.duration,
+    scene: nextShot.scene,
+    emotion: nextShot.emotion,
+    linkedAssets: nextShot.linkedAssets,
+    prompt: nextShot.prompt,
+    imageUrl: sameLine ? (previous.imageUrl || '') : '',
+    prepared: sameLine ? Boolean(previous.prepared) : false,
+    imageApproved: sameLine ? Boolean(previous.imageUrl && previous.imageApproved) : false,
+    imageRequestId: sameLine ? previous.imageRequestId : '',
+    imageBilledAmount: sameLine ? previous.imageBilledAmount : undefined,
+    storyFact: sameLine ? (previous.storyFact || nextShot.storyFact) : nextShot.storyFact,
+    animationBeats: sameLine ? (previous.animationBeats || nextShot.animationBeats) : nextShot.animationBeats,
+    animationPrompt: sameLine && (previous.animationPromptEdited || previous.animationPromptApproved) ? previous.animationPrompt : nextShot.animationPrompt,
+    animationPromptEdited: sameLine ? Boolean(previous.animationPromptEdited) : false,
+    animationPromptApproved: sameLine ? Boolean(previous.animationPromptApproved) : false,
+    videoUrl: sameLine ? (previous.videoUrl || '') : '',
+    videoApproved: sameLine ? Boolean(previous.videoUrl && previous.videoApproved) : false,
+    videoTaskId: sameLine ? previous.videoTaskId : '',
+    videoRawTaskId: sameLine ? previous.videoRawTaskId : '',
+    videoStatus: sameLine ? previous.videoStatus : '',
+    videoProgress: sameLine ? previous.videoProgress : 0,
+    storyFactEdited: sameLine ? Boolean(previous.storyFactEdited) : false,
+    animationBeatsEdited: sameLine ? Boolean(previous.animationBeatsEdited) : false,
+    duration: sameLine ? (previous.duration || nextShot.duration) : nextShot.duration,
   };
 }
 
 function isDefaultLittleFoxScript() {
   return splitScript(scriptText.value).join('\n') === splitScript(defaultScript).join('\n');
+}
+
+function rebuildAssetsFromCurrentScript(showMessage = true) {
+  const inferredCharacters = inferCharactersFromScript(scriptText.value);
+  const inferredScenes = inferScenesFromScript(scriptText.value);
+  const inferredProps = inferPropsFromScript(scriptText.value);
+  const inferredCostumes = inferCostumesFromScript(scriptText.value);
+  const profile = useSeriesDefaultAssets.value ? seriesDefaultAssets.value : null;
+
+  if (isDefaultLittleFoxScript()) {
+    characters.value = profile ? mergeAssetsById(profile.characters, createDefaultCharacters()) : createDefaultCharacters();
+    scenes.value = profile ? mergeAssetsById(profile.scenes, createDefaultScenes()) : createDefaultScenes();
+    props.value = profile ? mergeAssetsById(profile.props, createDefaultProps()) : createDefaultProps();
+    costumes.value = profile ? mergeAssetsById(profile.costumes, createDefaultCostumes()) : createDefaultCostumes();
+  } else {
+    characters.value = profile ? mergeAssetsById(profile.characters, inferredCharacters) : inferredCharacters;
+    scenes.value = profile ? mergeAssetsById(profile.scenes, inferredScenes) : inferredScenes;
+    props.value = profile ? mergeAssetsById(profile.props, inferredProps) : inferredProps;
+    costumes.value = profile ? mergeAssetsById(profile.costumes, inferredCostumes) : inferredCostumes;
+  }
+
+  shots.value.forEach((shot) => {
+    shot.linkedAssets = inferLinkedAssets(shot.english, shot.kind);
+    shot.prompt = buildPrompt(shot.english, shot.scene, shot.emotion, shot.linkedAssets, shot.kind);
+    shot.prepared = false;
+  });
+
+  saveDraft(false);
+  if (showMessage) showNotice(profile ? '已按系列默认资产和当前脚本重建资产' : '已按当前脚本重建风格资产');
 }
 
 function applyLittleFoxReferenceImages(force = false) {
@@ -860,16 +1362,19 @@ function applyLittleFoxReferenceImages(force = false) {
 }
 
 function rebuildShots() {
+  rebuildAssetsFromCurrentScript(false);
+  const isDefaultScript = isDefaultLittleFoxScript();
   const previousByKey = new Map(shots.value.map((shot) => [shotStateKey(shot), shot]));
   const previousById = new Map(shots.value.map((shot) => [shot.id, shot]));
   const storyLines = splitScript(scriptText.value);
   const nextShots: Shot[] = storyLines
     .map((line, index) => createShot(index + 1, 'story', line, translationMap[line] || '', index))
-    .map((shot) => mergePreviousShotState(shot, previousByKey.get(shotStateKey(shot)) || previousById.get(shot.id)));
+    .map((shot) => (isDefaultScript ? mergePreviousShotState(shot, previousByKey.get(shotStateKey(shot)) || previousById.get(shot.id)) : shot));
 
+  applyWholeStoryPlan(nextShots, isDefaultScript);
   shots.value = nextShots;
   selectedShotId.value = nextShots[0]?.id || 1;
-  if (isDefaultLittleFoxScript()) {
+  if (isDefaultScript) {
     shots.value.forEach((shot, index) => {
       const imageUrl = littleFoxReferenceImages[index] || '';
       if (!imageUrl || shot.imageUrl) return;
@@ -879,7 +1384,7 @@ function rebuildShots() {
     });
   }
   saveDraft(false);
-  showNotice('已重新拆解分镜');
+  showNotice(isDefaultScript ? '已生成默认示例的完整故事计划' : '已按新脚本生成完整故事计划，后续流程已清空');
 }
 
 function refreshSelectedPrompt() {
@@ -898,6 +1403,7 @@ function refreshShotPrompt(shot: Shot) {
 }
 
 function approvePreparation(shot: Shot) {
+  syncAnimationPromptFromCurrentShot(shot);
   shot.prepared = true;
   saveDraft(false);
   showNotice(`镜头 ${shot.id} 提示词已确认`);
@@ -905,6 +1411,7 @@ function approvePreparation(shot: Shot) {
 
 function approveAllPreparation() {
   shots.value.forEach((shot) => {
+    syncAnimationPromptFromCurrentShot(shot);
     shot.prepared = true;
   });
   saveDraft(false);
@@ -916,6 +1423,7 @@ function approveAllImages() {
   available.forEach((shot) => {
     shot.imageApproved = true;
     shot.prepared = true;
+    syncAnimationPromptFromCurrentShot(shot);
   });
   saveDraft(false);
   showNotice(`已确认 ${available.length} 张已有图片`);
@@ -928,6 +1436,7 @@ function approveImage(shot: Shot) {
   }
   shot.imageApproved = true;
   shot.prepared = true;
+  syncAnimationPromptFromCurrentShot(shot);
   saveDraft(false);
   showNotice(`镜头 ${shot.id} 图片已确认`);
 }
@@ -997,9 +1506,62 @@ async function generatePreparedImages() {
 
 function refreshAnimationPrompt(shot: Shot) {
   shot.animationPrompt = buildAnimationPrompt(shot);
+  shot.animationPromptEdited = false;
+  shot.animationPromptApproved = false;
   shot.videoApproved = false;
   saveDraft(false);
   showNotice(`镜头 ${shot.id} 动画提示词已刷新`);
+}
+
+function syncAnimationPromptFromCurrentShot(shot: Shot) {
+  if (shot.animationPromptEdited || shot.animationPromptApproved) return;
+  const nextPrompt = buildAnimationPrompt(shot);
+  if (shot.animationPrompt === nextPrompt) return;
+  shot.animationPrompt = nextPrompt;
+  shot.videoApproved = false;
+  saveDraft(false);
+}
+
+function markShotPlanEdited(shot: Shot, options: { promptChanged?: boolean; textChanged?: boolean } = {}) {
+  if (options.textChanged && !shot.chinese.trim()) {
+    shot.chinese = inferChineseSubtitle(shot.english);
+  }
+  if (options.textChanged) {
+    shot.storyFactEdited = false;
+    shot.animationBeatsEdited = false;
+  }
+  if (options.promptChanged) {
+    shot.prepared = false;
+  }
+  applyWholeStoryPlan(shots.value, true);
+  syncAnimationPromptFromCurrentShot(shot);
+  scheduleAutoSave();
+}
+
+function markStoryPlanFieldEdited(shot: Shot, field: 'storyFact' | 'animationBeats') {
+  if (field === 'storyFact') shot.storyFactEdited = true;
+  if (field === 'animationBeats') shot.animationBeatsEdited = true;
+  syncAnimationPromptFromCurrentShot(shot);
+  scheduleAutoSave();
+}
+
+function markAnimationPromptEdited(shot: Shot) {
+  shot.animationPromptEdited = true;
+  shot.animationPromptApproved = false;
+  shot.videoApproved = false;
+  scheduleAutoSave();
+}
+
+function approveAnimationPrompt(shot: Shot) {
+  if (!shot.animationPrompt.trim()) {
+    showNotice('请先填写动画提示词');
+    return;
+  }
+  shot.animationPromptEdited = true;
+  shot.animationPromptApproved = true;
+  shot.videoApproved = false;
+  saveDraft(false);
+  showNotice(`镜头 ${shot.id} 动画提示词已确认`);
 }
 
 function approveVideo(shot: Shot) {
@@ -1025,7 +1587,7 @@ async function pollShotVideo(shot: Shot, taskId: string) {
       },
       body: JSON.stringify({
         task_id: shot.videoRawTaskId || taskId,
-        model: videoModelConfig.value.model || videoModel.value,
+        model: defaultVideoModel,
         model_config: videoModelPayload(),
       }),
     });
@@ -1063,6 +1625,8 @@ async function generateShotVideo(shot: Shot) {
   }
   if (!shot.animationPrompt.trim()) {
     refreshAnimationPrompt(shot);
+  } else {
+    syncAnimationPromptFromCurrentShot(shot);
   }
 
   shot.videoLoading = true;
@@ -1079,7 +1643,7 @@ async function generateShotVideo(shot: Shot) {
         Accept: 'application/json',
       },
       body: JSON.stringify({
-        model: videoModelConfig.value.model || videoModel.value,
+        model: defaultVideoModel,
         model_config: videoModelPayload(),
         image_url: shot.imageUrl,
         prompt: shot.animationPrompt,
@@ -1092,6 +1656,11 @@ async function generateShotVideo(shot: Shot) {
     const data = await response.json().catch(() => ({}));
     if (!response.ok || data.code !== 200) {
       throw new Error(data.msg || '动画任务提交失败');
+    }
+
+    const billing = data.data?.billing;
+    if (billing?.cost) {
+      showNotice(`镜头 ${shot.id} 动画任务已提交，已扣费 ${billing.cost} 元，当前余额 ${billing.balance ?? '-'} 元`);
     }
 
     const directVideoUrl = data.data?.video_url || data.data?.url || '';
@@ -1222,34 +1791,7 @@ async function assembleVideo() {
   videoUrl.value = '';
 
   const form = new FormData();
-  form.append('payload', JSON.stringify({
-    voice_id: voiceId.value,
-    use_tts: useTts.value,
-    bgm_volume: bgmVolume.value,
-    bgm_expected: Boolean(bgmStoredUrl.value || bgmFile.value),
-    bgm_url: bgmStoredUrl.value,
-    title_pause: 0,
-    sentence_pause: sentencePause.value,
-    subtitle_opacity: subtitleOpacity.value,
-    opening_title_enabled: false,
-    opening_title: openingTitleText.value,
-    opening_title_subtitle: openingTitleSubtext.value,
-    opening_title_size: openingTitleSize.value,
-    opening_title_color: openingTitleColor.value,
-    opening_title_position: openingTitlePosition.value,
-    opening_title_bg_opacity: openingTitleBgOpacity.value,
-    opening_title_duration: openingTitleDuration.value,
-    title: videoTitle.value,
-    shots: shots.value.map((shot) => ({
-      id: shot.id,
-      kind: shot.kind,
-      english: shot.english,
-      chinese: shot.chinese,
-      duration: shot.duration,
-      image_url: shot.imageUrl,
-      video_url: shot.videoUrl,
-    })),
-  }));
+  form.append('payload', JSON.stringify(animatedOutputPayload()));
 
   if (bgmFile.value) form.append('bgm', bgmFile.value);
 
@@ -1284,6 +1826,82 @@ async function assembleVideo() {
   }
 }
 
+function animatedOutputPayload() {
+  return {
+    voice_id: voiceId.value,
+    use_tts: useTts.value,
+    bgm_volume: bgmVolume.value,
+    bgm_expected: Boolean(bgmStoredUrl.value || bgmFile.value),
+    bgm_url: bgmStoredUrl.value,
+    title_pause: 0,
+    sentence_pause: sentencePause.value,
+    subtitle_opacity: subtitleOpacity.value,
+    opening_title_enabled: false,
+    opening_title: openingTitleText.value,
+    opening_title_subtitle: openingTitleSubtext.value,
+    opening_title_size: openingTitleSize.value,
+    opening_title_color: openingTitleColor.value,
+    opening_title_position: openingTitlePosition.value,
+    opening_title_bg_opacity: openingTitleBgOpacity.value,
+    opening_title_duration: openingTitleDuration.value,
+    title: videoTitle.value,
+    shots: shots.value.map((shot) => ({
+      id: shot.id,
+      kind: shot.kind,
+      english: shot.english,
+      chinese: shot.chinese,
+      duration: shot.duration,
+      image_url: shot.imageUrl,
+      video_url: shot.videoUrl,
+      animation_prompt: shot.animationPrompt,
+      story_fact: shot.storyFact,
+      animation_beats: shot.animationBeats,
+    })),
+  };
+}
+
+async function packageAssets() {
+  if (!readyForAnimatedCompose.value || packagingAssets.value) return;
+
+  packagingAssets.value = true;
+  assembleError.value = '';
+  assetPackageUrl.value = '';
+
+  const form = new FormData();
+  form.append('payload', JSON.stringify(animatedOutputPayload()));
+  if (bgmFile.value) form.append('bgm', bgmFile.value);
+
+  try {
+    const response = await fetch('/user/animated-storybook-video/package-assets', {
+      method: 'POST',
+      headers: {
+        Accept: 'application/json',
+      },
+      body: form,
+    });
+
+    const responseText = await response.text();
+    let data: any = {};
+    try {
+      data = responseText ? JSON.parse(responseText) : {};
+    } catch {
+      data = {};
+    }
+    if (!response.ok || data.code !== 200) {
+      const detail = data.msg || responseText || `HTTP ${response.status}`;
+      const message = String(detail).slice(0, 600);
+      throw new Error(message.startsWith('素材打包失败') ? message : `素材打包失败：${message}`);
+    }
+
+    assetPackageUrl.value = data.data?.url || '';
+    showNotice('素材包已生成');
+  } catch (error: any) {
+    assembleError.value = error?.message || '素材打包失败';
+  } finally {
+    packagingAssets.value = false;
+  }
+}
+
 async function copyText(text: string, message = '已复制') {
   await navigator.clipboard.writeText(text);
   showNotice(message);
@@ -1310,7 +1928,7 @@ function productionPackage() {
     '## 分镜',
     ...shots.value.map(
       (shot) =>
-        `${shot.id}. [${shot.kind}] ${shot.english} / ${shot.chinese}\n   提示词确认：${shot.prepared ? 'ready' : 'pending'}；图片确认：${shot.imageApproved ? 'approved' : 'pending'}；动画确认：${shot.videoApproved ? 'approved' : 'pending'}\n   画面：${shot.scene}\n   图片：${shot.imageUrl || '待生成'}\n   动画：${shot.videoUrl || shot.videoTaskId || '待生成'}`,
+        `${shot.id}. [${shot.kind}] ${shot.english} / ${shot.chinese}\n   提示词确认：${shot.prepared ? 'ready' : 'pending'}；图片确认：${shot.imageApproved ? 'approved' : 'pending'}；动画确认：${shot.videoApproved ? 'approved' : 'pending'}\n   剧情事实：${shot.storyFact || '待生成'}\n   画面：${shot.scene}\n   动画动作：${shot.animationBeats || '待生成'}\n   图片：${shot.imageUrl || '待生成'}\n   动画：${shot.videoUrl || shot.videoTaskId || '待生成'}`,
     ),
   ].join('\n');
 }
@@ -1320,6 +1938,7 @@ function saveDraft(withNotice = true) {
     storageKey,
     JSON.stringify({
       columnName: columnName.value,
+      animationPromptVersion,
       aspectRatio: aspectRatio.value,
       productionMode: productionMode.value,
       outputPlatform: outputPlatform.value,
@@ -1340,10 +1959,10 @@ function saveDraft(withNotice = true) {
       imageModel: imageModel.value,
       imageSize: imageSize.value,
       imageQuality: imageQuality.value,
-      videoModel: videoModel.value,
-      videoPreset: videoPreset.value,
-      videoConfigExpanded: videoConfigExpanded.value,
-      videoModelConfig: videoModelConfig.value,
+      videoModel: defaultVideoModel,
+      videoPreset: 'toapis-wan',
+      videoConfigExpanded: false,
+      videoModelConfig: { ...toapisWanVideoConfigDefaults, api_key: '', base_url: '' },
       videoResolution: videoResolution.value,
       videoDuration: videoDuration.value,
       videoAudio: false,
@@ -1359,6 +1978,7 @@ function saveDraft(withNotice = true) {
       videoTitle: videoTitle.value,
       videoDescription: videoDescription.value,
       tags: tags.value,
+      useSeriesDefaultAssets: useSeriesDefaultAssets.value,
       characters: characters.value,
       scenes: scenes.value,
       props: props.value,
@@ -1375,7 +1995,7 @@ function hydrateShot(item: any): Shot {
     id: Number(item.id || 1),
     kind: item.kind || 'story',
     english: String(item.english || ''),
-    chinese: String(item.chinese || ''),
+    chinese: String(item.chinese || inferChineseSubtitle(String(item.english || ''))),
     scene: String(item.scene || ''),
     emotion: String(item.emotion || ''),
     linkedAssets: String(item.linkedAssets || ''),
@@ -1387,7 +2007,13 @@ function hydrateShot(item: any): Shot {
     imageError: '',
     imageRequestId: item.imageRequestId || '',
     imageBilledAmount: item.imageBilledAmount,
+    storyFact: String(item.storyFact || ''),
+    storyFactEdited: Boolean(item.storyFactEdited),
+    animationBeats: String(item.animationBeats || ''),
+    animationBeatsEdited: Boolean(item.animationBeatsEdited),
     animationPrompt: String(item.animationPrompt || ''),
+    animationPromptEdited: Boolean(item.animationPromptEdited),
+    animationPromptApproved: Boolean(item.animationPromptApproved),
     videoUrl: String(item.videoUrl || ''),
     videoApproved: Boolean(item.videoApproved),
     videoLoading: false,
@@ -1416,6 +2042,7 @@ function normalizeStoryShots(items: any[]): Shot[] {
 }
 
 function loadDraft() {
+  loadSeriesDefaultAssets();
   const raw = localStorage.getItem(storageKey);
   if (!raw) {
     rebuildShots();
@@ -1448,13 +2075,13 @@ function loadDraft() {
     imageModel.value = data.imageModel ?? imageModel.value;
     imageSize.value = data.imageSize ?? imageSize.value;
     imageQuality.value = data.imageQuality ?? imageQuality.value;
-    videoModel.value = normalizeVideoModel(data.videoModel ?? videoModel.value);
-    videoPreset.value = data.videoPreset ?? videoPreset.value;
-    videoConfigExpanded.value = data.videoConfigExpanded ?? videoConfigExpanded.value;
-    videoModelConfig.value = { ...videoModelConfig.value, ...(data.videoModelConfig || {}) };
+    videoModel.value = defaultVideoModel;
+    videoPreset.value = 'toapis-wan';
+    videoConfigExpanded.value = false;
+    videoModelConfig.value = { ...toapisWanVideoConfigDefaults };
     normalizeCurrentVideoModelConfig();
     videoResolution.value = data.videoResolution ?? videoResolution.value;
-    videoDuration.value = data.videoDuration ?? videoDuration.value;
+    videoDuration.value = 5;
     videoAudio.value = false;
     voiceId.value = data.voiceId ?? voiceId.value;
     useTts.value = data.useTts ?? useTts.value;
@@ -1468,11 +2095,19 @@ function loadDraft() {
     videoTitle.value = data.videoTitle ?? videoTitle.value;
     videoDescription.value = data.videoDescription ?? videoDescription.value;
     tags.value = data.tags ?? tags.value;
+    useSeriesDefaultAssets.value = typeof data.useSeriesDefaultAssets === 'boolean' ? data.useSeriesDefaultAssets : useSeriesDefaultAssets.value;
     characters.value = data.characters ?? characters.value;
     scenes.value = data.scenes ?? scenes.value;
     props.value = data.props ?? props.value;
     costumes.value = data.costumes ?? costumes.value;
     shots.value = Array.isArray(data.shots) ? normalizeStoryShots(data.shots) : [];
+    applyWholeStoryPlan(shots.value, true);
+    if (Number(data.animationPromptVersion || 1) < animationPromptVersion) {
+      shots.value = shots.value.map((shot) => ({
+        ...shot,
+        animationPrompt: (shot.animationPromptEdited || shot.animationPromptApproved) ? shot.animationPrompt : buildAnimationPrompt(shot),
+      }));
+    }
     selectedShotId.value = shots.value[0]?.id || 1;
     if (shots.value.length === 0) rebuildShots();
     if (shots.value.length > 0 && isDefaultLittleFoxScript() && shots.value.some((shot) => !shot.imageUrl)) {
@@ -1622,8 +2257,8 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                 <FileText :size="22" />
               </div>
               <div>
-                <h2 class="font-black text-slate-950">01 脚本输入与分镜拆解</h2>
-                <p class="mt-1 text-xs text-slate-400">只输入正文脚本，一行一句最稳定；视频直接从第一句正文开始。</p>
+                <h2 class="font-black text-slate-950">01 脚本输入与完整故事计划</h2>
+                <p class="mt-1 text-xs text-slate-400">输入正文后，一次性生成分镜、字幕、图片提示词、剧情事实和动画动作拆解。</p>
               </div>
             </div>
             <div class="grid gap-4 lg:grid-cols-[1fr_260px]">
@@ -1634,11 +2269,11 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
               <div class="space-y-3">
                 <div class="rounded-2xl border border-cyan-100 bg-cyan-50 p-4 text-xs leading-6 text-cyan-800">
                   <div class="font-black">分镜规则</div>
-                  <p class="mt-1">不生成标题图，不生成结尾引导图。正文第 1 行就是视频第 1 个镜头。</p>
+                  <p class="mt-1">不生成标题图，不生成结尾引导图。正文第 1 行就是视频第 1 个镜头。后续步骤只做确认和微调。</p>
                 </div>
                 <button class="flex w-full items-center justify-center gap-2 rounded-xl bg-cyan-600 px-4 py-3 text-sm font-black text-white hover:bg-cyan-700" @click="rebuildShots">
                   <Wand2 :size="17" />
-                  拆解正文分镜
+                  生成完整故事计划
                 </button>
               </div>
             </div>
@@ -1660,14 +2295,47 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
               <textarea v-model="styleAnchor" rows="4" class="mt-2 w-full resize-none rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm leading-7 outline-none focus:border-cyan-300 focus:bg-white"></textarea>
             </label>
 
+            <div class="mt-5 rounded-2xl border border-violet-100 bg-violet-50 p-4">
+              <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                <div>
+                  <div class="text-sm font-black text-violet-950">系列默认资产</div>
+                  <p class="mt-1 text-xs leading-5 text-violet-700">
+                    适合“小狐狸系列”这种连续绘本。保存后，新脚本会优先保留默认角色和风格，再自动补充乌鸦、奶酪、大树等新资产。
+                  </p>
+                  <p v-if="seriesDefaultAssets" class="mt-1 text-xs font-bold text-violet-600">
+                    已保存 {{ seriesDefaultAssetCount }} 个默认资产
+                  </p>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                  <label class="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-white px-3 py-2 text-xs font-black text-violet-800">
+                    <input v-model="useSeriesDefaultAssets" type="checkbox" class="accent-violet-600" @change="persistSeriesDefaultEnabled" />
+                    启用默认资产
+                  </label>
+                  <button class="rounded-xl bg-violet-600 px-4 py-2 text-xs font-black text-white transition hover:bg-violet-700" @click="saveCurrentAssetsAsSeriesDefault">
+                    保存当前为默认
+                  </button>
+                  <button class="rounded-xl border border-violet-200 bg-white px-4 py-2 text-xs font-black text-violet-700 transition hover:bg-violet-100" @click="clearSeriesDefaultAssets">
+                    清除默认
+                  </button>
+                </div>
+              </div>
+            </div>
+
             <div class="mt-5 flex flex-wrap gap-2">
               <button v-for="tab in assetTabs" :key="tab.key" class="rounded-xl px-4 py-2 text-sm font-black transition" :class="activeAssetTab === tab.key ? 'bg-slate-950 text-white' : 'bg-slate-100 text-slate-500'" @click="activeAssetTab = tab.key">
                 {{ tab.label }}
+              </button>
+              <button class="rounded-xl border border-violet-200 bg-violet-50 px-4 py-2 text-sm font-black text-violet-700 transition hover:bg-violet-100" @click="rebuildAssetsFromCurrentScript(true)">
+                按脚本重建资产
               </button>
             </div>
 
             <div v-if="activeAssetTab === 'characters'" class="mt-4 grid gap-4 lg:grid-cols-3">
               <article v-for="item in characters" :key="item.id" class="rounded-2xl border border-slate-100 bg-slate-50 p-4">
+                <label class="mb-3 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-white px-3 py-2 text-xs font-black text-violet-700">
+                  <input v-model="item.seriesDefault" type="checkbox" class="accent-violet-600" />
+                  系列默认
+                </label>
                 <input v-model="item.name" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-black outline-none" />
                 <textarea v-model="item.visual" rows="3" class="mt-3 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs leading-5 outline-none"></textarea>
                 <textarea v-model="item.personality" rows="2" class="mt-3 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs leading-5 outline-none"></textarea>
@@ -1676,6 +2344,10 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
 
             <div v-else class="mt-4 grid gap-4 lg:grid-cols-3">
               <article v-for="item in currentAssetList" :key="item.id" class="rounded-2xl border border-slate-100 bg-slate-50 p-4">
+                <label class="mb-3 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-white px-3 py-2 text-xs font-black text-violet-700">
+                  <input v-model="item.seriesDefault" type="checkbox" class="accent-violet-600" />
+                  系列默认
+                </label>
                 <input v-model="item.name" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-black outline-none" />
                 <textarea v-model="item.visual" rows="3" class="mt-3 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs leading-5 outline-none"></textarea>
                 <input v-model="item.usage" class="mt-3 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none" />
@@ -1738,30 +2410,38 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                     <div class="grid gap-3 md:grid-cols-2">
                       <label>
                         <span class="text-xs font-black text-slate-400">英文 / 配音</span>
-                        <input v-model="shot.english" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold outline-none focus:border-cyan-300" />
+                        <input v-model="shot.english" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold outline-none focus:border-cyan-300" @input="markShotPlanEdited(shot, { textChanged: true })" />
                       </label>
                       <label>
                         <span class="text-xs font-black text-slate-400">中文字幕</span>
-                        <input v-model="shot.chinese" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold outline-none focus:border-cyan-300" />
+                        <input v-model="shot.chinese" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold outline-none focus:border-cyan-300" @input="markShotPlanEdited(shot)" />
                       </label>
                     </div>
                     <label class="block">
                       <span class="text-xs font-black text-slate-400">画面描述</span>
-                      <textarea v-model="shot.scene" rows="2" class="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm leading-6 outline-none focus:border-cyan-300"></textarea>
+                      <textarea v-model="shot.scene" rows="2" class="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm leading-6 outline-none focus:border-cyan-300" @input="markShotPlanEdited(shot)" @blur="syncAnimationPromptFromCurrentShot(shot)"></textarea>
                     </label>
                     <div class="grid gap-3 md:grid-cols-2">
                       <label>
                         <span class="text-xs font-black text-slate-400">情绪</span>
-                        <input v-model="shot.emotion" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-cyan-300" />
+                        <input v-model="shot.emotion" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-cyan-300" @input="markShotPlanEdited(shot)" @blur="syncAnimationPromptFromCurrentShot(shot)" />
                       </label>
                       <label>
                         <span class="text-xs font-black text-slate-400">关联资产</span>
-                        <input v-model="shot.linkedAssets" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-cyan-300" />
+                        <input v-model="shot.linkedAssets" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-cyan-300" @input="markShotPlanEdited(shot)" @blur="syncAnimationPromptFromCurrentShot(shot)" />
                       </label>
                     </div>
                     <label class="block">
                       <span class="text-xs font-black text-slate-400">图片提示词</span>
-                      <textarea v-model="shot.prompt" rows="5" class="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm leading-6 outline-none focus:border-cyan-300 focus:bg-white"></textarea>
+                      <textarea v-model="shot.prompt" rows="5" class="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm leading-6 outline-none focus:border-cyan-300 focus:bg-white" @input="markShotPlanEdited(shot, { promptChanged: true })" @blur="syncAnimationPromptFromCurrentShot(shot)"></textarea>
+                    </label>
+                    <label class="block">
+                      <span class="text-xs font-black text-slate-400">剧情事实</span>
+                      <textarea v-model="shot.storyFact" rows="2" class="mt-1 w-full resize-none rounded-xl border border-amber-100 bg-amber-50 px-3 py-2 text-sm leading-6 text-amber-900 outline-none focus:border-amber-300 focus:bg-white" @input="markStoryPlanFieldEdited(shot, 'storyFact')" @blur="syncAnimationPromptFromCurrentShot(shot)"></textarea>
+                    </label>
+                    <label class="block">
+                      <span class="text-xs font-black text-slate-400">5秒动作拆解</span>
+                      <textarea v-model="shot.animationBeats" rows="3" class="mt-1 w-full resize-none rounded-xl border border-violet-100 bg-violet-50 px-3 py-2 text-sm leading-6 text-violet-950 outline-none focus:border-violet-300 focus:bg-white" @input="markStoryPlanFieldEdited(shot, 'animationBeats')" @blur="syncAnimationPromptFromCurrentShot(shot)"></textarea>
                     </label>
                     <div class="flex flex-wrap gap-2">
                       <button class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-700" @click="refreshShotPrompt(shot)">
@@ -1876,30 +2556,38 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                 <div class="grid gap-3 md:grid-cols-2">
                   <label>
                     <span class="text-xs font-black text-slate-400">英文字幕 / 朗读文本</span>
-                    <input v-model="selectedShot.english" class="mt-1 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold outline-none focus:border-cyan-300" />
+                    <input v-model="selectedShot.english" class="mt-1 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold outline-none focus:border-cyan-300" @input="markShotPlanEdited(selectedShot, { textChanged: true })" />
                   </label>
                   <label>
                     <span class="text-xs font-black text-slate-400">中文字幕</span>
-                    <input v-model="selectedShot.chinese" class="mt-1 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold outline-none focus:border-cyan-300" />
+                    <input v-model="selectedShot.chinese" class="mt-1 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold outline-none focus:border-cyan-300" @input="markShotPlanEdited(selectedShot)" />
                   </label>
                 </div>
                 <label class="block">
                   <span class="text-xs font-black text-slate-400">画面描述</span>
-                  <textarea v-model="selectedShot.scene" rows="3" class="mt-1 w-full resize-none rounded-xl border border-slate-200 p-4 text-sm leading-7 outline-none focus:border-cyan-300"></textarea>
+                  <textarea v-model="selectedShot.scene" rows="3" class="mt-1 w-full resize-none rounded-xl border border-slate-200 p-4 text-sm leading-7 outline-none focus:border-cyan-300" @input="markShotPlanEdited(selectedShot)" @blur="syncAnimationPromptFromCurrentShot(selectedShot)"></textarea>
                 </label>
                 <div class="grid gap-3 md:grid-cols-2">
                   <label class="block">
                     <span class="text-xs font-black text-slate-400">情绪</span>
-                    <input v-model="selectedShot.emotion" class="mt-1 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold outline-none focus:border-cyan-300" />
+                    <input v-model="selectedShot.emotion" class="mt-1 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold outline-none focus:border-cyan-300" @input="markShotPlanEdited(selectedShot)" @blur="syncAnimationPromptFromCurrentShot(selectedShot)" />
                   </label>
                   <label class="block">
                     <span class="text-xs font-black text-slate-400">关联资产</span>
-                    <input v-model="selectedShot.linkedAssets" class="mt-1 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold outline-none focus:border-cyan-300" />
+                    <input v-model="selectedShot.linkedAssets" class="mt-1 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm font-bold outline-none focus:border-cyan-300" @input="markShotPlanEdited(selectedShot)" @blur="syncAnimationPromptFromCurrentShot(selectedShot)" />
                   </label>
                 </div>
                 <label class="block">
                   <span class="text-xs font-black text-slate-400">图片提示词</span>
-                  <textarea v-model="selectedShot.prompt" rows="9" class="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm leading-7 outline-none focus:border-cyan-300 focus:bg-white"></textarea>
+                  <textarea v-model="selectedShot.prompt" rows="9" class="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm leading-7 outline-none focus:border-cyan-300 focus:bg-white" @input="markShotPlanEdited(selectedShot, { promptChanged: true })" @blur="syncAnimationPromptFromCurrentShot(selectedShot)"></textarea>
+                </label>
+                <label class="block">
+                  <span class="text-xs font-black text-slate-400">剧情事实</span>
+                  <textarea v-model="selectedShot.storyFact" rows="2" class="mt-1 w-full resize-none rounded-xl border border-amber-100 bg-amber-50 p-4 text-sm leading-7 text-amber-900 outline-none focus:border-amber-300 focus:bg-white" @input="markStoryPlanFieldEdited(selectedShot, 'storyFact')" @blur="syncAnimationPromptFromCurrentShot(selectedShot)"></textarea>
+                </label>
+                <label class="block">
+                  <span class="text-xs font-black text-slate-400">5秒动作拆解</span>
+                  <textarea v-model="selectedShot.animationBeats" rows="3" class="mt-1 w-full resize-none rounded-xl border border-violet-100 bg-violet-50 p-4 text-sm leading-7 text-violet-950 outline-none focus:border-violet-300 focus:bg-white" @input="markStoryPlanFieldEdited(selectedShot, 'animationBeats')" @blur="syncAnimationPromptFromCurrentShot(selectedShot)"></textarea>
                 </label>
                 <div class="flex flex-wrap gap-2">
                   <button class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-black text-slate-700" @click="refreshSelectedPrompt">
@@ -1971,18 +2659,18 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                 <Video :size="22" />
               </div>
               <div>
-                <h2 class="font-black text-slate-950">05 首帧图生轻动画</h2>
-                <p class="mt-1 text-xs text-slate-400">使用已确认分镜图作为首帧图，调用视频模型生成缓慢、自然的小幅动画。</p>
+                <h2 class="font-black text-slate-950">05 首帧图生表演动画</h2>
+                <p class="mt-1 text-xs text-slate-400">使用已确认分镜图作为首帧图，优先生成角色表情、姿态和情绪动作，而不是简单推镜。</p>
               </div>
             </div>
 
             <div class="mb-5 grid gap-3 md:grid-cols-4">
-              <label>
-                <span class="text-xs font-black text-slate-400">视频模型</span>
-                <select v-model="videoModel" class="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm font-bold outline-none" @change="syncModelConfigModel">
-                  <option v-for="item in videoModelOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
-                </select>
-              </label>
+              <div class="rounded-2xl border border-violet-100 bg-violet-50 p-4 md:col-span-2">
+                <div class="text-sm font-black text-violet-900">第三方视频生成服务</div>
+                <p class="mt-2 text-xs leading-5 text-violet-700">
+                  目前使用人数不多，限时八折开放：0.8 元 / 5S 分镜。使用前请先联系开发者确认余额充足，微信 colin2534。
+                </p>
+              </div>
               <label>
                 <span class="text-xs font-black text-slate-400">分辨率</span>
                 <select v-model="videoResolution" class="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm font-bold outline-none">
@@ -1992,7 +2680,9 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
               </label>
               <label>
                 <span class="text-xs font-black text-slate-400">单镜头时长 {{ videoDuration }}s</span>
-                <input v-model.number="videoDuration" class="mt-4 w-full accent-violet-600" type="range" min="4" max="8" step="1" />
+                <select v-model.number="videoDuration" class="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm font-bold outline-none">
+                  <option :value="5">5s</option>
+                </select>
               </label>
               <label class="rounded-2xl border border-slate-100 bg-slate-50 p-4">
                 <span class="text-sm font-black text-slate-700">模型原生声音</span>
@@ -2003,7 +2693,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
               </label>
             </div>
 
-            <div class="mb-5 rounded-2xl border border-violet-100 bg-white p-4">
+            <div v-if="false" class="mb-5 rounded-2xl border border-violet-100 bg-white p-4">
               <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
                 <div>
                   <div class="text-sm font-black text-slate-950">视频模型实验配置</div>
@@ -2130,7 +2820,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
 
             <div class="mb-5 rounded-2xl border border-violet-100 bg-violet-50 p-4 text-sm leading-6 text-violet-800">
               <div class="font-black">生成规则</div>
-              <p class="mt-1">动画只做眨眼、呼吸、轻微表情和环境微动，不改变角色、服装、构图和绘本风格。生成后需要确认，才会进入最终组装。</p>
+              <p class="mt-1">动画以角色表演为主：低头、眼神、肩膀、手部、呼吸和情绪停顿。镜头尽量锁定，不把推近、平移当作主要动作。生成后需要确认，才会进入最终组装。</p>
             </div>
 
             <div class="mb-5 flex flex-wrap gap-2">
@@ -2156,19 +2846,34 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                     <span class="rounded-full px-2 py-1 text-[10px] font-black" :class="shot.videoApproved ? 'bg-violet-600 text-white' : (shot.videoUrl ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-400')">
                       {{ shot.videoApproved ? '动画已确认' : (shot.videoUrl ? '动画待确认' : (shot.videoStatus || '未生成')) }}
                     </span>
+                    <span class="rounded-full px-2 py-1 text-[10px] font-black" :class="shot.animationPromptApproved ? 'bg-emerald-600 text-white' : (shot.animationPromptEdited ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-400')">
+                      {{ shot.animationPromptApproved ? '提示词已确认' : (shot.animationPromptEdited ? '手动提示词' : '系统提示词') }}
+                    </span>
                   </div>
                 </div>
 
                 <div class="mt-4 grid gap-4 xl:grid-cols-[1fr_320px]">
                   <div class="space-y-3">
+                    <div class="rounded-xl border border-amber-100 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
+                      <div class="font-black">当前剧情事实</div>
+                      <p class="mt-1">{{ shot.storyFact || '未生成' }}</p>
+                    </div>
+                    <div class="rounded-xl border border-violet-100 bg-violet-50 p-3 text-xs leading-5 text-violet-900">
+                      <div class="font-black">5秒动作拆解</div>
+                      <p class="mt-1 whitespace-pre-wrap">{{ shot.animationBeats || '未生成' }}</p>
+                    </div>
                     <label class="block">
                       <span class="text-xs font-black text-slate-400">动画提示词</span>
-                      <textarea v-model="shot.animationPrompt" rows="6" class="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm leading-6 outline-none focus:border-violet-300 focus:bg-white"></textarea>
+                      <textarea v-model="shot.animationPrompt" rows="6" class="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm leading-6 outline-none focus:border-violet-300 focus:bg-white" @input="markAnimationPromptEdited(shot)" @blur="saveDraft(false)"></textarea>
                     </label>
                     <div class="flex flex-wrap gap-2">
                       <button class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-700" @click="refreshAnimationPrompt(shot)">
                         <RefreshCw :size="14" />
                         刷新动画提示词
+                      </button>
+                      <button class="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-black text-emerald-700" @click="approveAnimationPrompt(shot)">
+                        <CheckCircle2 :size="14" />
+                        确认提示词
                       </button>
                       <button class="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-3 py-2 text-xs font-black text-white disabled:cursor-not-allowed disabled:bg-slate-300" :disabled="shot.videoLoading || !shot.imageApproved" @click="generateShotVideo(shot)">
                         <Loader2 v-if="shot.videoLoading" :size="14" class="animate-spin" />
@@ -2302,14 +3007,27 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                 <PlayCircle v-else :size="16" />
                 {{ assembling ? '组装中...' : '组装成视频' }}
               </button>
+              <button class="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-5 py-3 text-sm font-black text-white disabled:cursor-not-allowed disabled:bg-slate-300" :disabled="!readyForAnimatedCompose || packagingAssets" @click="packageAssets">
+                <Loader2 v-if="packagingAssets" :size="16" class="animate-spin" />
+                <Save v-else :size="16" />
+                {{ packagingAssets ? '打包中...' : '打包下载分镜素材' }}
+              </button>
               <button class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-black text-slate-700" @click="copyText(productionPackage(), '生产包已复制')">
                 <Copy :size="16" />
                 复制生产包
               </button>
             </div>
+            <div class="mt-2 text-xs leading-5 text-slate-400">素材包包含逐镜头视频、首帧图、SRT 字幕和元数据；不会二次生成配音，避免重复扣费。</div>
 
             <div v-if="assembleError" class="mt-4 rounded-xl border border-red-100 bg-red-50 p-4 text-sm font-bold text-red-600">
               {{ assembleError }}
+            </div>
+
+            <div v-if="assetPackageUrl" class="mt-5 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+              <div class="text-sm font-black text-slate-800">分镜素材包已生成</div>
+              <a class="mt-3 inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-3 text-sm font-black text-white" :href="assetPackageUrl" target="_blank" rel="noreferrer">
+                下载 ZIP 素材包
+              </a>
             </div>
 
             <div v-if="videoUrl" class="mt-5 rounded-2xl border border-emerald-100 bg-emerald-50 p-4">

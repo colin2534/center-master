@@ -15,6 +15,7 @@ const router = createRouter({
       meta: { title: '运营工作台' },
       children: [
         { path: '', name: 'Index', component: () => import('../views/index.vue'), meta: { title: '工作台' } },
+        { path: 'ui/preview', name: 'UiDesignPreview', component: () => import('../views/design/UiPreview.vue'), meta: { title: 'UI效果稿' } },
         { path: 'operation/gemsbaby', name: 'GemsbabyOperationPlan', component: () => import('../views/operation/GemsbabyPlan.vue'), meta: { title: '鲸贝英语运营地图' } },
 
         { path: 'assets/product', name: 'ProductAssets', component: () => import('../views/ai/workflow/personal-info/Index.vue'), meta: { title: '产品资产' } },
