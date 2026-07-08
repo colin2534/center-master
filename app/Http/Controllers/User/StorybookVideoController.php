@@ -9,6 +9,7 @@ use App\Models\UserWallet;
 use App\Services\UserActions;
 use App\Services\VoiceBillingService;
 use App\Services\VideoGeneration\WorkbenchVideoModelAdapter;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -1124,33 +1125,37 @@ class StorybookVideoController extends Controller
             $estimate = $billing->estimateTts($text);
             $billing->assertEnoughBalance($userId, (float) $estimate['billed_amount']);
 
-            $response = $this->voiceHttp()
-                ->withHeaders([
-                    'Content-Type' => 'application/json',
-                    'model' => $this->voiceModel(),
-                ])
-                ->post($this->voiceUrl((string) config('voice_clone.tts_path', '/v1/tts')), [
-                    'text' => $text,
-                    'reference_id' => $voiceId,
-                    'temperature' => 0.7,
-                    'top_p' => 0.7,
-                    'prosody' => [
-                        'speed' => 1,
-                        'volume' => 0,
-                        'normalize_loudness' => true,
-                    ],
-                    'chunk_length' => 300,
-                    'normalize' => true,
-                    'format' => 'mp3',
-                    'sample_rate' => 44100,
-                    'mp3_bitrate' => 128,
-                    'latency' => 'balanced',
-                    'max_new_tokens' => 1024,
-                    'repetition_penalty' => 1.2,
-                    'min_chunk_length' => 50,
-                    'condition_on_previous_chunks' => true,
-                    'early_stop_threshold' => 1,
-                ]);
+            try {
+                $response = $this->voiceHttp()
+                    ->withHeaders([
+                        'Content-Type' => 'application/json',
+                        'model' => $this->voiceModel(),
+                    ])
+                    ->post($this->voiceUrl((string) config('voice_clone.tts_path', '/v1/tts')), [
+                        'text' => $text,
+                        'reference_id' => $voiceId,
+                        'temperature' => 0.7,
+                        'top_p' => 0.7,
+                        'prosody' => [
+                            'speed' => 1,
+                            'volume' => 0,
+                            'normalize_loudness' => true,
+                        ],
+                        'chunk_length' => 300,
+                        'normalize' => true,
+                        'format' => 'mp3',
+                        'sample_rate' => 44100,
+                        'mp3_bitrate' => 128,
+                        'latency' => 'balanced',
+                        'max_new_tokens' => 1024,
+                        'repetition_penalty' => 1.2,
+                        'min_chunk_length' => 50,
+                        'condition_on_previous_chunks' => true,
+                        'early_stop_threshold' => 1,
+                    ]);
+            } catch (ConnectionException $e) {
+                throw new RuntimeException('Fish Audio 连接失败：请确认服务器代理正在运行后重试。'.$e->getMessage(), 0, $e);
+            }
 
             $contentType = (string) $response->header('Content-Type', '');
             if (!$response->successful() || str_contains($contentType, 'application/json') || $response->body() === '') {
@@ -1789,6 +1794,7 @@ ASS;
     {
         $request = Http::connectTimeout((int) config('voice_clone.connect_timeout', 60))
             ->timeout((int) config('voice_clone.timeout', 300))
+            ->retry(2, 1200)
             ->withToken($this->voiceApiKey());
 
         $proxy = trim((string) config('voice_clone.proxy', ''));

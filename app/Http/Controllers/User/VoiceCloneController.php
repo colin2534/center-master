@@ -6,6 +6,7 @@ use App\Exceptions\RunException;
 use App\Http\Controllers\Controller;
 use App\Models\AiApiIntegration;
 use App\Services\VoiceBillingService;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -87,10 +88,14 @@ class VoiceCloneController extends Controller
             'filename' => $audio->getClientOriginalName(),
         ];
 
-        $response = $this->voiceHttp()
-            ->send('POST', $this->url((string) config('voice_clone.create_model_path', '/model')), [
-                'multipart' => $multipart,
-            ]);
+        try {
+            $response = $this->voiceHttp()
+                ->send('POST', $this->url((string) config('voice_clone.create_model_path', '/model')), [
+                    'multipart' => $multipart,
+                ]);
+        } catch (ConnectionException $e) {
+            return $this->providerConnectionError($e);
+        }
 
         if (!$response->successful()) {
             return $this->providerError($response);
@@ -189,12 +194,16 @@ class VoiceCloneController extends Controller
             'early_stop_threshold' => 1,
         ];
 
-        $response = $this->voiceHttp()
-            ->withHeaders([
-                'Content-Type' => 'application/json',
-                'model' => $this->ttsModel(),
-            ])
-            ->post($this->url((string) config('voice_clone.tts_path', '/v1/tts')), $payload);
+        try {
+            $response = $this->voiceHttp()
+                ->withHeaders([
+                    'Content-Type' => 'application/json',
+                    'model' => $this->ttsModel(),
+                ])
+                ->post($this->url((string) config('voice_clone.tts_path', '/v1/tts')), $payload);
+        } catch (ConnectionException $e) {
+            return $this->providerConnectionError($e);
+        }
 
         if (!$response->successful()) {
             return $this->providerError($response);
@@ -263,6 +272,7 @@ class VoiceCloneController extends Controller
     {
         $request = Http::connectTimeout((int) config('voice_clone.connect_timeout', 60))
             ->timeout((int) config('voice_clone.timeout', 300))
+            ->retry(2, 1200)
             ->withToken($this->apiKey());
 
         $proxy = trim((string) config('voice_clone.proxy', ''));
@@ -351,5 +361,13 @@ class VoiceCloneController extends Controller
             'code' => $response->status(),
             'msg' => $message,
         ], min(max($response->status(), 400), 599));
+    }
+
+    private function providerConnectionError(ConnectionException $e)
+    {
+        return response()->json([
+            'code' => 502,
+            'msg' => 'Fish Audio 连接失败：请确认服务器代理正在运行后重试。'.$e->getMessage(),
+        ], 502);
     }
 }
