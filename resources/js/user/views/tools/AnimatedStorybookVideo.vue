@@ -150,14 +150,13 @@ const assetTabs = [
 ] as const;
 
 const stageItems = [
-  { key: 'script', label: '脚本拆解', icon: BookOpen, desc: '正文、台词、分镜' },
-  { key: 'assets', label: '风格资产', icon: Wand2, desc: '角色、场景、道具' },
-  { key: 'shots', label: '分镜列表', icon: FileText, desc: '批量审阅提示词' },
-  { key: 'studio', label: '分镜工作台', icon: ImageIcon, desc: '生图与确认' },
-  { key: 'animation', label: '表演动画', icon: Video, desc: '角色动作与情绪' },
-  { key: 'audio', label: '声音字幕', icon: Volume2, desc: 'BGM、朗读、字幕' },
-  { key: 'output', label: '组装输出', icon: PlayCircle, desc: '生成 MP4' },
-  { key: 'publish', label: '发布素材', icon: Clapperboard, desc: '标题、简介、标签' },
+  { key: 'script', label: '01 脚本拆解', icon: BookOpen, desc: '正文、台词、分镜' },
+  { key: 'assets', label: '02 风格资产', icon: Wand2, desc: '角色、场景、道具' },
+  { key: 'shots', label: '03 分镜列表', icon: FileText, desc: '审阅提示词、生图与确认' },
+  { key: 'animation', label: '04 表演动画', icon: Video, desc: '角色动作与情绪' },
+  { key: 'audio', label: '05 声音字幕', icon: Volume2, desc: 'BGM、朗读、字幕' },
+  { key: 'output', label: '06 组装输出', icon: PlayCircle, desc: '生成 MP4' },
+  { key: 'publish', label: '07 发布素材', icon: Clapperboard, desc: '标题、简介、标签' },
 ] as const;
 
 const columnName = ref('鲸贝英语故事');
@@ -222,6 +221,7 @@ const videoModel = ref(defaultVideoModel);
 const videoResolution = ref('720p');
 const videoDuration = ref(5);
 const videoAudio = ref(false);
+const animatedShotUnitCost = computed(() => (videoResolution.value.toLowerCase() === '1080p' ? 1.4 : 0.8));
 const batchAnimating = ref(false);
 const batchAnimationProgress = ref('');
 const videoConfigExpanded = ref(true);
@@ -1361,12 +1361,47 @@ function applyLittleFoxReferenceImages(force = false) {
   showNotice(applied > 0 ? `已填入 ${applied} 张小狐狸参考图` : '小狐狸参考图已存在');
 }
 
+function inferredPublishTitle(lines: string[]) {
+  const allText = lines.join(' ').toLowerCase();
+  if (allText.includes('fox') && allText.includes('crow')) return '小狐狸和小乌鸦：别被夸奖冲昏头';
+  if (allText.includes('fox')) return '小狐狸英语绘本：一个成长小故事';
+  const firstLine = lines[0] || '儿童英语绘本故事';
+  const firstCn = inferChineseSubtitle(firstLine);
+  return `${firstCn || firstLine}｜儿童英语绘本`;
+}
+
+function inferredPublishDescription(lines: string[]) {
+  const preview = lines
+    .slice(0, 6)
+    .map((line) => inferChineseSubtitle(line) || line)
+    .filter(Boolean)
+    .join(' ');
+  if (!preview) return '一篇适合亲子共读的儿童英语绘本故事，用温暖画面和简单台词帮助孩子理解成长中的小道理。';
+  return `一篇适合亲子共读的儿童英语绘本故事。${preview} 通过简单台词和动画画面，帮助孩子理解故事里的成长启示。`;
+}
+
+function inferredPublishTags(lines: string[]) {
+  const allText = lines.join(' ').toLowerCase();
+  const result = ['英语启蒙', '英语绘本', '儿童英语', '儿童故事', '亲子英语'];
+  if (allText.includes('fox')) result.push('小狐狸');
+  if (allText.includes('crow')) result.push('经典寓言');
+  if (allText.includes('no')) result.push('情绪教育');
+  return Array.from(new Set(result)).join(',');
+}
+
+function updatePublishMaterialsFromScript(lines = splitScript(scriptText.value)) {
+  videoTitle.value = inferredPublishTitle(lines);
+  videoDescription.value = inferredPublishDescription(lines);
+  tags.value = inferredPublishTags(lines);
+}
+
 function rebuildShots() {
   rebuildAssetsFromCurrentScript(false);
   const isDefaultScript = isDefaultLittleFoxScript();
   const previousByKey = new Map(shots.value.map((shot) => [shotStateKey(shot), shot]));
   const previousById = new Map(shots.value.map((shot) => [shot.id, shot]));
   const storyLines = splitScript(scriptText.value);
+  updatePublishMaterialsFromScript(storyLines);
   const nextShots: Shot[] = storyLines
     .map((line, index) => createShot(index + 1, 'story', line, translationMap[line] || '', index))
     .map((shot) => (isDefaultScript ? mergePreviousShotState(shot, previousByKey.get(shotStateKey(shot)) || previousById.get(shot.id)) : shot));
@@ -1384,7 +1419,7 @@ function rebuildShots() {
     });
   }
   saveDraft(false);
-  showNotice(isDefaultScript ? '已生成默认示例的完整故事计划' : '已按新脚本生成完整故事计划，后续流程已清空');
+  showNotice(isDefaultScript ? '已生成默认示例的完整故事计划' : '已按新脚本生成完整故事计划，后续流程和发布素材已更新');
 }
 
 function refreshSelectedPrompt() {
@@ -2659,7 +2694,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                 <Video :size="22" />
               </div>
               <div>
-                <h2 class="font-black text-slate-950">05 首帧图生表演动画</h2>
+                <h2 class="font-black text-slate-950">04 首帧图生表演动画</h2>
                 <p class="mt-1 text-xs text-slate-400">使用已确认分镜图作为首帧图，优先生成角色表情、姿态和情绪动作，而不是简单推镜。</p>
               </div>
             </div>
@@ -2668,7 +2703,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
               <div class="rounded-2xl border border-violet-100 bg-violet-50 p-4 md:col-span-2">
                 <div class="text-sm font-black text-violet-900">第三方视频生成服务</div>
                 <p class="mt-2 text-xs leading-5 text-violet-700">
-                  目前使用人数不多，限时八折开放：0.8 元 / 5S 分镜。使用前请先联系开发者确认余额充足，微信 colin2534。
+                  目前使用人数不多，限时八折开放：720P 0.8 元 / 5S 分镜，1080P 1.4 元 / 5S 分镜。当前选择预计 {{ animatedShotUnitCost }} 元 / 分镜。使用前请先联系开发者确认余额充足，微信 colin2534。
                 </p>
               </div>
               <label>
@@ -2913,7 +2948,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                 <Volume2 :size="22" />
               </div>
               <div>
-                <h2 class="font-black text-slate-950">06 声音、BGM 与字幕</h2>
+                <h2 class="font-black text-slate-950">05 声音、BGM 与字幕</h2>
                 <p class="mt-1 text-xs text-slate-400">组装视频时使用这些参数。音色生成依赖当前服务器 Fish Audio 连通性。</p>
               </div>
             </div>
@@ -2977,7 +3012,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                 <PlayCircle :size="22" />
               </div>
               <div>
-                <h2 class="font-black text-slate-950">07 组装输出</h2>
+                <h2 class="font-black text-slate-950">06 组装输出</h2>
                 <p class="mt-1 text-xs text-slate-400">所有分镜动画确认后，点击按钮在网站内生成 MP4。</p>
               </div>
             </div>
@@ -3045,7 +3080,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                 <FileText :size="22" />
               </div>
               <div>
-                <h2 class="font-black text-slate-950">08 发布素材</h2>
+                <h2 class="font-black text-slate-950">07 发布素材</h2>
                 <p class="mt-1 text-xs text-slate-400">视频生成后，标题、简介和标签也一起沉淀下来。</p>
               </div>
             </div>

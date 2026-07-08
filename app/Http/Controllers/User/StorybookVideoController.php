@@ -160,14 +160,15 @@ class StorybookVideoController extends Controller
             $model = (string) ($validated['model'] ?? config('ai_gateway.default_video_model', 'pixverse-video'));
             $adapter = app(WorkbenchVideoModelAdapter::class);
             $modelConfig = $this->resolveWorkbenchVideoConfig($validated['model_config'] ?? [], $model);
-            $shotCost = $this->animatedShotVideoCost();
+            $resolution = strtolower((string) ($validated['resolution'] ?? '720p'));
+            $shotCost = $this->animatedShotVideoCost($resolution);
             $this->assertEnoughAnimatedVideoBalance((int) $request->user()->id, $shotCost);
             $clientBusinessId = 'animated_storybook_'.(int) $request->user()->id.'_'.Str::uuid()->toString();
             $submitRequest = $adapter->buildSubmitRequest($modelConfig, [
                 'prompt' => trim((string) $validated['prompt']),
                 'first_frame_url' => (string) $validated['image_url'],
                 'aspect_ratio' => (string) ($validated['aspect_ratio'] ?? '16:9'),
-                'resolution' => strtolower((string) ($validated['resolution'] ?? '720p')),
+                'resolution' => $resolution,
                 'duration' => (int) ($validated['duration'] ?? 5),
                 'audio' => false,
             ], fn (string $source, string $transport): string => $this->resolveVideoImageInput($source, $transport, $modelConfig['provider'], $modelConfig));
@@ -201,7 +202,7 @@ class StorybookVideoController extends Controller
             $billing = $this->chargeAnimatedShotVideo((int) $request->user()->id, $shotCost, $modelConfig['model'], $clientBusinessId, [
                 'provider' => $modelConfig['provider'],
                 'duration' => (int) ($validated['duration'] ?? 5),
-                'resolution' => strtolower((string) ($validated['resolution'] ?? '720p')),
+                'resolution' => $resolution,
                 'raw_task_id' => trim((string) $taskId),
             ]);
             if ((!is_string($taskId) || trim($taskId) === '') && $videoUrl !== '') {
@@ -607,8 +608,12 @@ class StorybookVideoController extends Controller
         ];
     }
 
-    private function animatedShotVideoCost(): float
+    private function animatedShotVideoCost(string $resolution = '720p'): float
     {
+        if (strtolower($resolution) === '1080p') {
+            return round((float) config('ai_gateway.storybook_video_shot_cost_1080p', 1.40), 2);
+        }
+
         return round((float) config('ai_gateway.storybook_video_shot_cost', 0.80), 2);
     }
 

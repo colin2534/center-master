@@ -160,4 +160,5 @@ return [
     'default_chat_token_price_unit' => (int) env('AI_GATEWAY_DEFAULT_CHAT_TOKEN_PRICE_UNIT', 1000000),
     'default_image_cost' => (float) env('AI_GATEWAY_DEFAULT_IMAGE_COST', 0.30),
     'storybook_video_shot_cost' => (float) env('AI_GATEWAY_STORYBOOK_VIDEO_SHOT_COST', 0.80),
+    'storybook_video_shot_cost_1080p' => (float) env('AI_GATEWAY_STORYBOOK_VIDEO_SHOT_COST_1080P', 1.40),
 ];
