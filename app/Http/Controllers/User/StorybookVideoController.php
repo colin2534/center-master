@@ -26,6 +26,41 @@ use ZipArchive;
 
 class StorybookVideoController extends Controller
 {
+    public function planAnimatedStory(Request $request): JsonResponse
+    {
+        @set_time_limit(240);
+
+        $validated = $request->validate([
+            'script' => 'required|string|min:5|max:12000',
+            'style_anchor' => 'nullable|string|max:4000',
+            'asset_summary' => 'nullable|string|max:12000',
+        ]);
+
+        try {
+            $plan = $this->generateAnimatedStoryPlan(
+                trim((string) $validated['script']),
+                trim((string) ($validated['style_anchor'] ?? '')),
+                trim((string) ($validated['asset_summary'] ?? ''))
+            );
+
+            return response()->json([
+                'code' => 200,
+                'msg' => 'success',
+                'data' => $plan,
+            ]);
+        } catch (Throwable $e) {
+            Log::warning('Animated storybook AI story plan failed', [
+                'user_id' => $request->user()?->id,
+                'message' => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'code' => 500,
+                'msg' => 'AI 故事计划生成失败：'.$e->getMessage(),
+            ], 500);
+        }
+    }
+
     public function uploadBgm(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -418,6 +453,19 @@ class StorybookVideoController extends Controller
             $preparedShots = $this->prepareAnimatedShots($shots, $workDir);
             $voiceFiles = [];
 
+            if ((bool) ($payload['use_tts'] ?? true)) {
+                $voiceId = trim((string) ($payload['voice_id'] ?? ''));
+                if ($voiceId === '') {
+                    throw new RuntimeException('TTS is enabled, but voice ID is empty.');
+                }
+                $voiceFiles = $this->synthesizeShotAudios($preparedShots, $voiceId, $workDir, (int) $request->user()->id);
+                $this->applyAudioDurations(
+                    $preparedShots,
+                    $voiceFiles,
+                    (float) ($payload['title_pause'] ?? 1),
+                    (float) ($payload['sentence_pause'] ?? 0.5),
+                );
+            }
 
             $bgmPath = $this->storeBgm($request, $workDir, (bool) ($payload['bgm_expected'] ?? false));
             $metadataPath = $workDir.DIRECTORY_SEPARATOR.'metadata.json';
@@ -456,6 +504,184 @@ class StorybookVideoController extends Controller
         }
 
         return $request->all();
+    }
+
+    private function generateAnimatedStoryPlan(string $script, string $styleAnchor, string $assetSummary): array
+    {
+        $lines = $this->splitStoryScript($script);
+        if (count($lines) === 0) {
+            throw new RuntimeException('脚本为空');
+        }
+        if (count($lines) > 60) {
+            throw new RuntimeException('单次最多支持 60 个分镜');
+        }
+
+        $integration = AiApiIntegration::defaultFor(AiApiIntegration::CATEGORY_CHAT);
+        $baseUrl = trim((string) ($integration?->base_url ?? config('ai_gateway.yunwu_base_url', 'https://yunwu.ai/v1')));
+        $apiKey = trim((string) ($integration?->api_key ?? config('ai_gateway.yunwu_api_key', '')));
+        $model = trim((string) ($integration?->model ?? config('ai_gateway.default_chat_model', 'gpt-5.5')));
+        $path = trim((string) ($integration?->endpoint_path ?? '/chat/completions'));
+
+        if ($baseUrl === '' || $apiKey === '' || $model === '') {
+            throw new RuntimeException('后台默认 Chat 接口未配置完整');
+        }
+
+        $schema = [
+            'shots' => [
+                [
+                    'id' => 1,
+                    'english' => $lines[0],
+                    'chinese' => '对应中文字幕',
+                    'scene' => '本镜头画面描述',
+                    'emotion' => '本镜头情绪',
+                    'linked_assets' => '本镜头关联角色、场景、道具',
+                    'image_prompt' => '完整图片生成提示词',
+                    'story_fact' => '本镜头只允许表现的剧情事实，并说明前后镜头边界',
+                    'animation_beats' => '0-1秒、1-2秒、2-3.5秒、3.5-5秒动作拆解',
+                ],
+            ],
+            'publish' => [
+                'title' => '发布标题',
+                'description' => '发布简介',
+                'tags' => ['标签1', '标签2'],
+            ],
+        ];
+
+        $numberedLines = collect($lines)
+            ->map(fn (string $line, int $index) => ($index + 1).'. '.$line)
+            ->implode("\n");
+
+        $messages = [
+            [
+                'role' => 'system',
+                'content' => implode("\n", [
+                    '你是儿童英语动画绘本导演、分镜师和图生视频提示词设计师。',
+                    '任务：一次性理解完整脚本，把每一句拆成一个独立分镜，并填充后续制作流程需要的全部字段。',
+                    '硬性规则：',
+                    '1. shots 数量必须与输入脚本行数完全一致，顺序完全一致。',
+                    '2. english 必须逐字保留原句，不得改写。',
+                    '3. chinese 必须翻译成自然中文，不允许照抄英文。',
+                    '4. scene 必须根据当前句子和全故事上下文具体描述画面，不允许使用“亲切互动”“自然互动”等空泛模板。',
+                    '5. image_prompt 必须可直接用于生图，明确角色、动作、位置、道具、背景、画风；不得在图片里生成文字、字幕、logo、水印或乱码。',
+                    '6. story_fact 必须明确当前镜头只发生什么、前后剧情边界是什么，不能提前演后续剧情。',
+                    '7. animation_beats 必须按 5 秒拆解动作；没有实质剧情动作时，只做眨眼、点头、呼吸、转头、尾巴/耳朵轻动等原地轻表演。',
+                    '8. 图生视频提示必须以角色表演为主，不要只写推进、放大、平移。',
+                    '9. 如果故事里有奶酪、唱歌、掉落、拿起、跑走等因果动作，必须严格按脚本顺序，不得提前。',
+                    '10. 只输出 JSON，不要 Markdown，不要解释。',
+                ]),
+            ],
+            [
+                'role' => 'user',
+                'content' => json_encode([
+                    'script_lines' => $numberedLines,
+                    'style_anchor' => $styleAnchor,
+                    'current_assets' => $assetSummary,
+                    'required_json_schema' => $schema,
+                ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            ],
+        ];
+
+        $response = Http::connectTimeout(30)
+            ->timeout(180)
+            ->withToken($apiKey)
+            ->withHeaders(['Content-Type' => 'application/json'])
+            ->post(rtrim($baseUrl, '/').'/'.ltrim($path ?: '/chat/completions', '/'), [
+                'model' => $model,
+                'messages' => $messages,
+                'temperature' => 0.2,
+                'response_format' => ['type' => 'json_object'],
+            ]);
+
+        if (!$response->successful()) {
+            throw new RuntimeException('Chat 接口返回 '.$response->status());
+        }
+
+        $content = data_get($response->json(), 'choices.0.message.content');
+        if (!is_string($content) || trim($content) === '') {
+            throw new RuntimeException('AI 返回内容为空');
+        }
+
+        $decoded = json_decode($content, true);
+        if (!is_array($decoded)) {
+            throw new RuntimeException('AI 返回不是有效 JSON');
+        }
+
+        return $this->normalizeAnimatedStoryPlan($decoded, $lines);
+    }
+
+    private function splitStoryScript(string $script): array
+    {
+        $lines = collect(preg_split('/\r?\n/', $script) ?: [])
+            ->map(fn ($line) => trim((string) $line))
+            ->filter()
+            ->values()
+            ->all();
+
+        if (count($lines) > 1) {
+            return $lines;
+        }
+
+        return collect(preg_split('/(?<=[.!?。！？])\s+/u', $script) ?: [])
+            ->map(fn ($line) => trim((string) $line))
+            ->filter()
+            ->values()
+            ->all();
+    }
+
+    private function normalizeAnimatedStoryPlan(array $decoded, array $lines): array
+    {
+        $shots = $decoded['shots'] ?? null;
+        if (!is_array($shots) || count($shots) !== count($lines)) {
+            throw new RuntimeException('AI 返回分镜数量与脚本行数不一致');
+        }
+
+        $normalizedShots = [];
+        foreach (array_values($shots) as $index => $shot) {
+            if (!is_array($shot)) {
+                throw new RuntimeException('AI 返回分镜格式异常');
+            }
+
+            $english = trim((string) ($shot['english'] ?? $lines[$index]));
+            $chinese = trim((string) ($shot['chinese'] ?? ''));
+            $scene = trim((string) ($shot['scene'] ?? ''));
+            $emotion = trim((string) ($shot['emotion'] ?? ''));
+            $linkedAssets = trim((string) ($shot['linked_assets'] ?? $shot['linkedAssets'] ?? ''));
+            $imagePrompt = trim((string) ($shot['image_prompt'] ?? $shot['prompt'] ?? ''));
+            $storyFact = trim((string) ($shot['story_fact'] ?? $shot['storyFact'] ?? ''));
+            $animationBeats = trim((string) ($shot['animation_beats'] ?? $shot['animationBeats'] ?? ''));
+
+            if ($english === '' || $chinese === '' || $scene === '' || $emotion === '' || $imagePrompt === '' || $storyFact === '' || $animationBeats === '') {
+                throw new RuntimeException('AI 返回分镜缺少必要字段');
+            }
+
+            $normalizedShots[] = [
+                'id' => $index + 1,
+                'kind' => 'story',
+                'english' => $lines[$index],
+                'chinese' => $chinese,
+                'scene' => $scene,
+                'emotion' => $emotion,
+                'linked_assets' => $linkedAssets,
+                'image_prompt' => $imagePrompt,
+                'story_fact' => $storyFact,
+                'animation_beats' => $animationBeats,
+            ];
+        }
+
+        $publish = is_array($decoded['publish'] ?? null) ? $decoded['publish'] : [];
+        $tags = $publish['tags'] ?? [];
+        if (is_string($tags)) {
+            $tags = preg_split('/[,，#\s]+/u', $tags) ?: [];
+        }
+
+        return [
+            'shots' => $normalizedShots,
+            'publish' => [
+                'title' => trim((string) ($publish['title'] ?? '')),
+                'description' => trim((string) ($publish['description'] ?? '')),
+                'tags' => array_values(array_filter(array_map('strval', is_array($tags) ? $tags : []))),
+            ],
+        ];
     }
 
     private function prepareImages(array $shots, string $workDir): array
@@ -1520,8 +1746,10 @@ ASS;
             'title' => (string) ($payload['title'] ?? ''),
             'created_at' => Carbon::now()->toDateTimeString(),
             'sentence_pause' => (float) ($payload['sentence_pause'] ?? 0.5),
-            'use_tts' => false,
-            'note' => '素材包不二次生成配音；如需逐句音频，请使用单独音频生成功能或最终组装流程。',
+            'use_tts' => count(array_filter($voiceFiles)) > 0,
+            'note' => count(array_filter($voiceFiles)) > 0
+                ? '素材包已包含逐镜头配音文件，可在剪映中单独微调。'
+                : '本次未启用配音，素材包不包含逐镜头音频。',
             'shots' => $items,
         ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '{}';
     }

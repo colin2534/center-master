@@ -149,6 +149,7 @@ Route::group([
     $router->post('/animated-storybook-video/shot-video', 'StorybookVideoController@submitAnimatedShot');
     $router->post('/animated-storybook-video/shot-video/status', 'StorybookVideoController@animatedShotStatusWithConfig');
     $router->get('/animated-storybook-video/shot-video/{taskId}', 'StorybookVideoController@animatedShotStatus')->where('taskId', '[A-Za-z0-9_\\-]+');
+    $router->post('/animated-storybook-video/story-plan', 'StorybookVideoController@planAnimatedStory');
     $router->post('/animated-storybook-video/assemble', 'StorybookVideoController@assembleAnimated');
     $router->post('/animated-storybook-video/package-assets', 'StorybookVideoController@packageAnimatedAssets');
 

@@ -75,6 +75,23 @@ type Shot = {
   animationBeatsEdited?: boolean;
 };
 
+type AiStoryPlanShot = {
+  id: number;
+  kind?: Shot['kind'];
+  english: string;
+  chinese: string;
+  scene: string;
+  emotion: string;
+  linked_assets?: string;
+  linkedAssets?: string;
+  image_prompt?: string;
+  prompt?: string;
+  story_fact?: string;
+  storyFact?: string;
+  animation_beats?: string;
+  animationBeats?: string;
+};
+
 type VideoModelWorkbenchConfig = {
   name: string;
   provider: string;
@@ -186,6 +203,8 @@ const imageSize = ref('1536x1024');
 const imageQuality = ref('auto');
 const batchGenerating = ref(false);
 const batchProgress = ref('');
+const storyPlanning = ref(false);
+const storyPlanError = ref('');
 const videoModelOptions = [
   { value: 'grok-imagine-video', label: '云雾 Grok（对照，不推荐）' },
   { value: 'pixverse-video', label: 'pixverse-video' },
@@ -731,7 +750,7 @@ function syncModelConfigModel() {
 function stageStatus(key: StageKey) {
   if (key === 'script') return shots.value.length > 0 ? '已拆解' : '待拆解';
   if (key === 'assets') return styleAnchor.value.trim() && characters.value.length > 0 ? '已配置' : '待配置';
-  if (key === 'shots') return preparedCount.value === shots.value.length && shots.value.length > 0 ? '已确认' : `${preparedCount.value}/${shots.value.length || 0}`;
+  if (key === 'shots') return imageApprovedCount.value === shots.value.length && shots.value.length > 0 ? '已确认' : `${imageApprovedCount.value}/${shots.value.length || 0}`;
   if (key === 'studio') return imageApprovedCount.value === shots.value.length && shots.value.length > 0 ? '已确认' : `${imageApprovedCount.value}/${shots.value.length || 0}`;
   if (key === 'animation') return videoApprovedCount.value === shots.value.length && shots.value.length > 0 ? '已确认' : `${videoApprovedCount.value}/${shots.value.length || 0}`;
   if (key === 'audio') return bgmStoredUrl.value || bgmFile.value ? '有 BGM' : '可选';
@@ -1004,6 +1023,26 @@ ${assetSummary()}
 生成要求：只生成画面，不要在图片中添加任何文字、字幕、logo、水印或乱码。横屏构图，主体清晰，后续会统一添加字幕。`;
 }
 
+function hasLittleFoxInShot(text: string) {
+  return /little\s*fox|fox|小狐狸|狐狸/i.test(text);
+}
+
+function enforceImagePromptConsistency(shot: Pick<Shot, 'english' | 'scene' | 'linkedAssets' | 'prompt'>) {
+  const source = `${shot.english}\n${shot.scene}\n${shot.linkedAssets}\n${shot.prompt}`;
+  const prompt = String(shot.prompt || '').trim();
+  const constraints: string[] = [];
+
+  if (hasLittleFoxInShot(source)) {
+    constraints.push(
+      '角色一致性硬约束：如果画面中出现 Little Fox / 小狐狸，必须保持同一只橙色小狐狸，白色脸颊和白尾尖，穿黄色上衣、蓝色牛仔背带裤、红白格围巾、棕色小鞋。围巾不能变成纯红色、蓝色或其他颜色；上衣不能变成绿色、红色或白色；背带裤必须是蓝色牛仔材质。'
+    );
+  }
+
+  constraints.push('画面中不要生成任何文字、字幕、logo、水印或乱码。');
+
+  return [prompt, ...constraints].filter(Boolean).join('\n\n');
+}
+
 function inferPerformanceBeats(line: string, scene = '', imagePrompt = '', plannedCrowState?: CrowShotState) {
   const lower = line.toLowerCase();
   const isCrowStory = isCrowStoryContext(`${line}\n${scene}\n${imagePrompt}`);
@@ -1242,6 +1281,47 @@ function createShot(id: number, kind: Shot['kind'], english: string, chinese: st
   };
 }
 
+function createShotFromAiPlan(item: AiStoryPlanShot, index: number): Shot {
+  const linkedAssets = String(item.linked_assets || item.linkedAssets || '').trim();
+  const prompt = String(item.image_prompt || item.prompt || '').trim();
+  const storyFact = String(item.story_fact || item.storyFact || '').trim();
+  const animationBeats = String(item.animation_beats || item.animationBeats || '').trim();
+  const shot: Shot = {
+    id: index + 1,
+    kind: 'story',
+    english: String(item.english || '').trim(),
+    chinese: String(item.chinese || '').trim(),
+    scene: String(item.scene || '').trim(),
+    emotion: String(item.emotion || '').trim(),
+    linkedAssets,
+    prompt,
+    imageUrl: '',
+    prepared: false,
+    imageApproved: false,
+    imageLoading: false,
+    imageError: '',
+    storyFact,
+    storyFactEdited: false,
+    animationBeats,
+    animationBeatsEdited: false,
+    animationPrompt: '',
+    animationPromptEdited: false,
+    animationPromptApproved: false,
+    videoUrl: '',
+    videoApproved: false,
+    videoLoading: false,
+    videoError: '',
+    videoTaskId: '',
+    videoRawTaskId: '',
+    videoStatus: '',
+    videoProgress: 0,
+    duration: estimateDuration(String(item.english || ''), 'story'),
+  };
+  shot.prompt = enforceImagePromptConsistency(shot);
+  shot.animationPrompt = buildAnimationPrompt(shot);
+  return shot;
+}
+
 function applyWholeStoryPlan(targetShots: Shot[], preserveManualAnimation = true) {
   const wholePlan = inferWholeStoryPlan(targetShots);
   targetShots.forEach((shot, index) => {
@@ -1395,31 +1475,78 @@ function updatePublishMaterialsFromScript(lines = splitScript(scriptText.value))
   tags.value = inferredPublishTags(lines);
 }
 
-function rebuildShots() {
+async function rebuildShots() {
+  if (storyPlanning.value) return;
+  storyPlanError.value = '';
+  storyPlanning.value = true;
+  const storyLines = splitScript(scriptText.value);
+  if (storyLines.length === 0) {
+    storyPlanning.value = false;
+    storyPlanError.value = '请先输入脚本';
+    showNotice('请先输入脚本');
+    return;
+  }
+
   rebuildAssetsFromCurrentScript(false);
   const isDefaultScript = isDefaultLittleFoxScript();
-  const previousByKey = new Map(shots.value.map((shot) => [shotStateKey(shot), shot]));
-  const previousById = new Map(shots.value.map((shot) => [shot.id, shot]));
-  const storyLines = splitScript(scriptText.value);
-  updatePublishMaterialsFromScript(storyLines);
-  const nextShots: Shot[] = storyLines
-    .map((line, index) => createShot(index + 1, 'story', line, translationMap[line] || '', index))
-    .map((shot) => (isDefaultScript ? mergePreviousShotState(shot, previousByKey.get(shotStateKey(shot)) || previousById.get(shot.id)) : shot));
 
-  applyWholeStoryPlan(nextShots, isDefaultScript);
-  shots.value = nextShots;
-  selectedShotId.value = nextShots[0]?.id || 1;
-  if (isDefaultScript) {
-    shots.value.forEach((shot, index) => {
-      const imageUrl = littleFoxReferenceImages[index] || '';
-      if (!imageUrl || shot.imageUrl) return;
-      shot.imageUrl = imageUrl;
-      shot.imageApproved = true;
-      shot.prepared = true;
+  try {
+    const response = await fetch('/user/animated-storybook-video/story-plan', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        script: scriptText.value,
+        style_anchor: styleAnchor.value,
+        asset_summary: assetSummary(),
+      }),
     });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.code !== 200) {
+      throw new Error(data.msg || 'AI 故事计划生成失败');
+    }
+
+    const planShots = Array.isArray(data.data?.shots) ? data.data.shots : [];
+    if (planShots.length !== storyLines.length) {
+      throw new Error('AI 返回分镜数量与脚本行数不一致');
+    }
+
+    const previousByKey = new Map(shots.value.map((shot) => [shotStateKey(shot), shot]));
+    const previousById = new Map(shots.value.map((shot) => [shot.id, shot]));
+    const nextShots: Shot[] = planShots
+      .map((item: AiStoryPlanShot, index: number) => createShotFromAiPlan(item, index))
+      .map((shot: Shot) => (isDefaultScript ? mergePreviousShotState(shot, previousByKey.get(shotStateKey(shot)) || previousById.get(shot.id)) : shot));
+
+    shots.value = nextShots;
+    selectedShotId.value = nextShots[0]?.id || 1;
+    const publish = data.data?.publish || {};
+    videoTitle.value = String(publish.title || '').trim() || inferredPublishTitle(storyLines);
+    videoDescription.value = String(publish.description || '').trim() || inferredPublishDescription(storyLines);
+    tags.value = Array.isArray(publish.tags) && publish.tags.length > 0
+      ? publish.tags.join(',')
+      : inferredPublishTags(storyLines);
+
+    if (isDefaultScript) {
+      shots.value.forEach((shot, index) => {
+        const imageUrl = littleFoxReferenceImages[index] || '';
+        if (!imageUrl || shot.imageUrl) return;
+        shot.imageUrl = imageUrl;
+        shot.imageApproved = true;
+        shot.prepared = true;
+      });
+    }
+    saveDraft(false);
+    showNotice('AI 已生成完整故事计划，后续流程和发布素材已更新');
+  } catch (error: any) {
+    const message = error?.message || 'AI 故事计划生成失败';
+    storyPlanError.value = message;
+    showNotice(message);
+  } finally {
+    storyPlanning.value = false;
   }
-  saveDraft(false);
-  showNotice(isDefaultScript ? '已生成默认示例的完整故事计划' : '已按新脚本生成完整故事计划，后续流程和发布素材已更新');
 }
 
 function refreshSelectedPrompt() {
@@ -1430,7 +1557,10 @@ function refreshSelectedPrompt() {
 
 function refreshShotPrompt(shot: Shot) {
   shot.linkedAssets = inferLinkedAssets(shot.english, shot.kind);
-  shot.prompt = buildPrompt(shot.english, shot.scene, shot.emotion, shot.linkedAssets, shot.kind);
+  shot.prompt = enforceImagePromptConsistency({
+    ...shot,
+    prompt: buildPrompt(shot.english, shot.scene, shot.emotion, shot.linkedAssets, shot.kind),
+  });
   shot.prepared = false;
   shot.imageApproved = false;
   saveDraft(false);
@@ -1491,7 +1621,7 @@ async function generateShotImage(shot: Shot) {
         Accept: 'application/json',
       },
       body: JSON.stringify({
-        prompt: shot.prompt,
+        prompt: enforceImagePromptConsistency(shot),
         model: imageModel.value,
         size: imageSize.value,
         quality: imageQuality.value === 'auto' ? '' : imageQuality.value,
@@ -1599,6 +1729,17 @@ function approveAnimationPrompt(shot: Shot) {
   showNotice(`镜头 ${shot.id} 动画提示词已确认`);
 }
 
+function approveAllAnimationPrompts() {
+  const available = shots.value.filter((shot) => shot.animationPrompt.trim());
+  available.forEach((shot) => {
+    shot.animationPromptEdited = true;
+    shot.animationPromptApproved = true;
+    shot.videoApproved = false;
+  });
+  saveDraft(false);
+  showNotice(`已确认 ${available.length} 条动画提示词`);
+}
+
 function approveVideo(shot: Shot) {
   if (!shot.videoUrl) {
     showNotice('请先生成本镜头动画');
@@ -1609,6 +1750,17 @@ function approveVideo(shot: Shot) {
   shot.videoProgress = 100;
   saveDraft(false);
   showNotice(`镜头 ${shot.id} 动画已确认`);
+}
+
+function approveAllVideos() {
+  const available = shots.value.filter((shot) => Boolean(shot.videoUrl));
+  available.forEach((shot) => {
+    shot.videoApproved = true;
+    shot.videoStatus = 'completed';
+    shot.videoProgress = 100;
+  });
+  saveDraft(false);
+  showNotice(`已确认 ${available.length} 条已有动画`);
 }
 
 async function pollShotVideo(shot: Shot, taskId: string) {
@@ -2080,8 +2232,7 @@ function loadDraft() {
   loadSeriesDefaultAssets();
   const raw = localStorage.getItem(storageKey);
   if (!raw) {
-    rebuildShots();
-    applyLittleFoxReferenceImages(false);
+    shots.value = [];
     draftReady.value = true;
     return;
   }
@@ -2149,8 +2300,8 @@ function loadDraft() {
       applyLittleFoxReferenceImages(false);
     }
   } catch {
-    rebuildShots();
-    applyLittleFoxReferenceImages(false);
+    shots.value = [];
+    storyPlanError.value = '草稿读取失败，请重新生成完整故事计划';
   } finally {
     draftReady.value = true;
   }
@@ -2266,8 +2417,8 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
             <div class="mb-3 text-sm font-black">流程状态</div>
             <div class="space-y-3 text-xs leading-6 text-slate-500">
               <div class="rounded-2xl bg-emerald-50 p-3 text-emerald-700">
-                <div class="font-black">提示词</div>
-                <p>{{ preparedCount }}/{{ shots.length }} 已确认</p>
+                <div class="font-black">分镜图片</div>
+                <p>{{ imageApprovedCount }}/{{ shots.length }} 已确认</p>
               </div>
               <div class="rounded-2xl bg-cyan-50 p-3 text-cyan-700">
                 <div class="font-black">图片</div>
@@ -2306,10 +2457,14 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                   <div class="font-black">分镜规则</div>
                   <p class="mt-1">不生成标题图，不生成结尾引导图。正文第 1 行就是视频第 1 个镜头。后续步骤只做确认和微调。</p>
                 </div>
-                <button class="flex w-full items-center justify-center gap-2 rounded-xl bg-cyan-600 px-4 py-3 text-sm font-black text-white hover:bg-cyan-700" @click="rebuildShots">
-                  <Wand2 :size="17" />
-                  生成完整故事计划
+                <button class="flex w-full items-center justify-center gap-2 rounded-xl bg-cyan-600 px-4 py-3 text-sm font-black text-white hover:bg-cyan-700 disabled:cursor-not-allowed disabled:bg-slate-300" :disabled="storyPlanning" @click="rebuildShots">
+                  <Loader2 v-if="storyPlanning" :size="17" class="animate-spin" />
+                  <Wand2 v-else :size="17" />
+                  {{ storyPlanning ? 'AI 正在拆解...' : '生成完整故事计划' }}
                 </button>
+                <div v-if="storyPlanError" class="rounded-2xl border border-red-100 bg-red-50 p-3 text-xs font-bold leading-5 text-red-700">
+                  {{ storyPlanError }}
+                </div>
               </div>
             </div>
           </section>
@@ -2859,10 +3014,18 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
             </div>
 
             <div class="mb-5 flex flex-wrap gap-2">
+              <button class="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-black text-emerald-700" @click="approveAllAnimationPrompts">
+                <CheckCircle2 :size="16" />
+                批量确认提示词
+              </button>
               <button class="inline-flex items-center gap-2 rounded-xl bg-violet-600 px-4 py-3 text-sm font-black text-white disabled:cursor-not-allowed disabled:bg-slate-300" :disabled="batchAnimating" @click="generateApprovedShotVideos">
                 <Loader2 v-if="batchAnimating" :size="16" class="animate-spin" />
                 <Sparkles v-else :size="16" />
                 {{ batchAnimating ? batchAnimationProgress : '批量生成已确认图片的动画' }}
+              </button>
+              <button class="inline-flex items-center gap-2 rounded-xl border border-cyan-200 bg-cyan-50 px-4 py-3 text-sm font-black text-cyan-700" @click="approveAllVideos">
+                <CheckCircle2 :size="16" />
+                批量确认已有动画
               </button>
             </div>
 
@@ -3052,7 +3215,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                 复制生产包
               </button>
             </div>
-            <div class="mt-2 text-xs leading-5 text-slate-400">素材包包含逐镜头视频、首帧图、SRT 字幕和元数据；不会二次生成配音，避免重复扣费。</div>
+            <div class="mt-2 text-xs leading-5 text-slate-400">素材包包含逐镜头视频、首帧图、SRT 字幕和元数据；启用配音时会同步生成逐镜头 MP3，方便在剪映里微调。</div>
 
             <div v-if="assembleError" class="mt-4 rounded-xl border border-red-100 bg-red-50 p-4 text-sm font-bold text-red-600">
               {{ assembleError }}
