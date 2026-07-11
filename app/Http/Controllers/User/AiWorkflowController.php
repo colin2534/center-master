@@ -1602,8 +1602,6 @@ PROMPT;
             return response()->json(['code' => 401, 'msg' => '请登录后操作']);
         }
 
-        $workflowConfigs = config('center.workflow', []);
-
         // --- 🚨 物理强制解析页码 (核心修复点) ---
         $page = 1;
         // 直接解析 $_SERVER['REQUEST_URI']，不依赖 $request->query()
@@ -1623,18 +1621,46 @@ PROMPT;
         $offset = ($page - 1) * $perPage;
 
         // 获取总数
-        $query = \App\Models\UserWorkflow::where('user_id', $user->id);
+        $query = UserTransaction::query()
+            ->where('user_id', $user->id)
+            ->where('type', false)
+            ->where('point_type', 'balance');
+
+        $startDate = trim((string) $request->query('start_date', ''));
+        $endDate = trim((string) $request->query('end_date', ''));
+        if ($startDate !== '') {
+            $query->where('transaction_at', '>=', Carbon::parse($startDate)->startOfDay());
+        }
+        if ($endDate !== '') {
+            $query->where('transaction_at', '<=', Carbon::parse($endDate)->endOfDay());
+        }
         $total = $query->count();
 
         // 物理分页查询
-        $records = \App\Models\UserWorkflow::where('user_id', $user->id)
-            ->select(['id', 'type', 'status', 'output_data', 'created_at','cost'])
-            ->orderBy('created_at', 'desc')
+        $records = (clone $query)
+            ->orderByDesc('transaction_at')
+            ->orderByDesc('id')
             ->skip($offset)
             ->take($perPage)
             ->get();
 
-        $items = $records->map(function ($item) use ($workflowConfigs) {
+        $items = $records->map(function (UserTransaction $item) {
+            $data = is_array($item->transaction_data) ? $item->transaction_data : [];
+            $sourceLabel = $this->consumptionSourceLabel($item, $data);
+
+            return [
+                'id' => $item->id,
+                'record_kind' => 'consumption',
+                'model_name' => $sourceLabel,
+                'source_label' => $sourceLabel,
+                'detail' => (string) $item->detail,
+                'status' => 2,
+                'amount' => (float) $item->price,
+                'cost' => (float) $item->price,
+                'time' => ($item->transaction_at ?? $item->created_at)->format(DATE_W3C),
+            ];
+
+            /* Legacy workflow-list mapping retained below only until the next cleanup pass.
             $config = $workflowConfigs[$item->type] ?? [];
             if ((int) $item->status === -2) {
                 $item = $this->settlePendingWorkflowIfPossible($item, is_array($config) ? $config : []);
@@ -1651,6 +1677,7 @@ PROMPT;
                 'cost'       => $cost,
                 'time'       => $item->created_at->format(DATE_W3C),
             ];
+            */
         });
 
         return response()->json([
@@ -1667,6 +1694,43 @@ PROMPT;
     /**
      * 获取单条 AI 运行记录的详细内容
      */
+    private function consumptionSourceLabel(UserTransaction $transaction, array $data): string
+    {
+        $source = (string) ($data['source'] ?? '');
+        $requestType = (string) ($data['request_type'] ?? '');
+        $endpoint = (string) ($data['endpoint'] ?? '');
+
+        if ($source === 'animated_storybook_video') {
+            return '动画绘本视频';
+        }
+
+        if ($source === 'voice_clone') {
+            return (string) ($data['billing_type'] ?? '') === 'create_voice' ? '音色克隆' : '语音合成';
+        }
+
+        if ($source === 'animated_storybook_plan') {
+            return '动画绘本 AI 脚本拆解';
+        }
+
+        if ($source === 'ai_gateway') {
+            if ($requestType === 'image_generation') {
+                return '图片生成';
+            }
+
+            if ($requestType === 'chat' || str_contains($endpoint, 'chat')) {
+                return 'AI 对话';
+            }
+
+            return 'AI 模型调用';
+        }
+
+        if ($transaction->transaction_type === UserTransaction::TransactionType_workflow) {
+            return '工作流生成';
+        }
+
+        return '余额消费';
+    }
+
     public function show(Request $request, $id)
     {
         // 1. 严格限制只能看自己的记录

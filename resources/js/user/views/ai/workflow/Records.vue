@@ -9,6 +9,20 @@
             <h2 class="text-2xl font-bold text-slate-800">余额消耗明细</h2>
         </div>
 
+        <div class="mb-4 flex flex-col gap-3 rounded-2xl border border-gray-100 bg-white p-4 shadow-sm md:flex-row md:items-end">
+            <label class="flex-1">
+                <span class="text-xs font-bold text-slate-500">起始日期</span>
+                <input v-model="startDate" type="date" class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-400" />
+            </label>
+            <label class="flex-1">
+                <span class="text-xs font-bold text-slate-500">截止日期</span>
+                <input v-model="endDate" type="date" class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-blue-400" />
+            </label>
+            <button @click="fetchRecords(1)" :disabled="loading" class="rounded-xl bg-blue-600 px-5 py-2.5 text-sm font-bold text-white disabled:opacity-50">
+                {{ loading ? '查询中' : '查询' }}
+            </button>
+        </div>
+
         <div
             class="overflow-hidden rounded-[2rem] border border-gray-100 bg-white shadow-[0_10px_30px_rgba(0,0,0,0.02)]"
         >
@@ -52,7 +66,10 @@
                         <td class="px-8 py-6 font-bold text-slate-800">
                             <div class="flex items-center gap-3">
                                 <span class="text-lg">🧠</span>
-                                {{ record.model_name }}
+                                <div>
+                                  <div>{{ record.source_label || record.model_name }}</div>
+                                  <div v-if="record.detail" class="mt-1 text-xs font-medium text-slate-400">{{ record.detail }}</div>
+                                </div>
                             </div>
                         </td>
 
@@ -78,14 +95,15 @@
 
                         <td class="px-8 py-6">
                             <button
-                                v-if="record.status === 2"
+                                v-if="record.record_kind !== 'consumption' && record.status === 2"
                                 @click="goToDetail(record)"
                                 class="rounded-lg bg-blue-500 px-4 py-2 text-sm font-bold text-white shadow-sm shadow-blue-500/30 transition-all hover:bg-blue-600"
                             >
                                 查看结果
                             </button>
+                            <span v-if="record.record_kind === 'consumption'" class="text-xs font-medium text-slate-400">扣费完成</span>
                             <span
-                                v-else
+                                v-else-if="record.record_kind !== 'consumption'"
                                 class="text-xs font-medium text-slate-400"
                                 >{{ record.status === -2 ? '余额不足，结果已留存' : '生成中/失败' }}</span
                             >
@@ -130,6 +148,9 @@ const records = ref([]);
 const currentPage = ref(1);
 const totalPages = ref(1);
 const router = useRouter();
+const today = new Date().toISOString().slice(0, 10);
+const startDate = ref(today);
+const endDate = ref(today);
 
 // 🚨 救命的函数 1：把数字状态转成文字
 const statusText = (s) => {
@@ -170,7 +191,13 @@ const loading = ref(false); // 增加 loading 状态
 const fetchRecords = async (page = 1) => {
   loading.value = true; // 开始加载
   try {
-    const res = await axios.get(`/user/ai/workflow/records?page=${page}`);
+    const res = await axios.get('/user/ai/workflow/records', {
+      params: {
+        page,
+        start_date: startDate.value,
+        end_date: endDate.value,
+      },
+    });
     if (res.data.code === 200) {
       const result = res.data.data;
       records.value = result.data;

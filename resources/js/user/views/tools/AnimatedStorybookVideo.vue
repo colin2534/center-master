@@ -90,6 +90,8 @@ type AiStoryPlanShot = {
   storyFact?: string;
   animation_beats?: string;
   animationBeats?: string;
+  recommended_edit_duration?: number;
+  recommendedEditDuration?: number;
 };
 
 type VideoModelWorkbenchConfig = {
@@ -811,6 +813,12 @@ function estimateDuration(text: string, kind: Shot['kind']) {
   return Math.max(2.8, Math.min(5.5, text.replace(/[^\w]/g, '').length / 8 + 1.3));
 }
 
+function normalizeRecommendedEditDuration(value: unknown, fallback = 4) {
+  const duration = Number(value);
+  if (duration === 3 || duration === 4 || duration === 5) return duration;
+  return fallback;
+}
+
 /* disabled: corrupted helper block kept for reference during recovery
 function inferScene(line: string, index: number) {
   const lower = line.toLowerCase();
@@ -1196,7 +1204,7 @@ function currentShotVisualSource(shot: Pick<Shot, 'scene'> & Partial<Pick<Shot, 
   return String(shot.scene || '').trim();
 }
 
-function buildAnimationPrompt(shot: Pick<Shot, 'english' | 'scene' | 'emotion' | 'kind'> & Partial<Pick<Shot, 'prompt' | 'linkedAssets' | 'storyFact' | 'animationBeats'>>) {
+function buildAnimationPrompt(shot: Pick<Shot, 'english' | 'scene' | 'emotion' | 'kind' | 'duration'> & Partial<Pick<Shot, 'prompt' | 'linkedAssets' | 'storyFact' | 'animationBeats'>>) {
   const imagePrompt = currentShotVisualSource(shot);
   const effectiveScene = imagePrompt || shot.scene;
   const performanceBeats = String(shot.animationBeats || '').trim() || inferPerformanceBeats(shot.english, effectiveScene, imagePrompt);
@@ -1218,16 +1226,23 @@ function buildAnimationPrompt(shot: Pick<Shot, 'english' | 'scene' | 'emotion' |
   const movementRule = movementAllowed
     ? '镜头运动规则：本镜头包含跑、走或位移动作。允许角色在画面内发生清楚的小幅到中幅位移，例如向右侧跑出一段距离；不要把角色锁成原地跑步。镜头可以轻微跟随，但不要剧烈摇晃。'
     : '镜头运动规则：本镜头没有明确位移动作时，镜头基本锁定，角色只做表情、姿态和小幅表演。';
+  const editDuration = normalizeRecommendedEditDuration(shot.duration);
+  const timingRule = editDuration === 3
+    ? '剪辑节奏：建议成片取前 3 秒。0-0.8 秒建立姿态和情绪，0.8-2.3 秒完成本镜唯一动作，2.3-3 秒落在清楚的表情或姿态；3-5 秒只自然保持，不新增剧情。'
+    : editDuration === 4
+      ? '剪辑节奏：建议成片取前 4 秒。0-1 秒建立姿态和情绪，1-3 秒完成本镜唯一动作，3-4 秒自然收住；4-5 秒只保持余量，不新增剧情。'
+      : '剪辑节奏：本镜包含连续动作或信息变化，建议保留完整 5 秒。按动作拆解完成全镜，但仍不可提前演后续剧情。';
   return [
     '使用已确认分镜图作为严格首帧。必须保持首帧里的角色外貌、服装、构图、颜色、背景和手绘绘本质感，不要重新设计画面。',
     '视频目标：图生视频，5秒，无原生声音。首帧图是视觉锁定依据，不是宽泛参考。',
     '动画重点：做角色表演，而不是简单推镜。主要动作来自眼神、眨眼、头部角度、耳朵、肩膀、手部、姿态、呼吸和情绪停顿。',
     '无关键剧情动作的镜头：允许眨眼、轻轻点头、轻微转头、呼吸起伏、耳朵或尾巴小幅摆动，让画面有生命感；禁止为了填满5秒而提前演后续剧情。',
+    timingRule,
     movementRule,
     speakingRule,
     crowConstraint,
     storyFact ? `当前剧情事实：${storyFact}` : '',
-    `5秒动作拆解：${performanceBeats}`,
+    `动作拆解（生成素材仍为 5 秒）：${performanceBeats}`,
     `当前画面描述（以已编辑图片提示词为准）：${effectiveScene}`,
     imagePrompt && shot.scene ? `系统原始画面描述（仅作辅助，不覆盖已编辑图片提示词）：${shot.scene}` : '',
     `当前情绪：${shot.emotion}`,
@@ -1247,6 +1262,7 @@ function createShot(id: number, kind: Shot['kind'], english: string, chinese: st
       : inferScene(english, index);
   const emotion = kind === 'opening' ? '好奇、温暖、引出故事' : kind === 'ending' ? '治愈、鼓励、轻松' : inferEmotion(english);
   const linkedAssets = inferLinkedAssets(english, kind);
+  const duration = normalizeRecommendedEditDuration(estimateDuration(english, kind), 4);
 
   return {
     id,
@@ -1266,7 +1282,7 @@ function createShot(id: number, kind: Shot['kind'], english: string, chinese: st
     storyFactEdited: false,
     animationBeats: '',
     animationBeatsEdited: false,
-    animationPrompt: buildAnimationPrompt({ english, scene, emotion, kind }),
+    animationPrompt: buildAnimationPrompt({ english, scene, emotion, kind, duration }),
     animationPromptEdited: false,
     animationPromptApproved: false,
     videoUrl: '',
@@ -1277,7 +1293,7 @@ function createShot(id: number, kind: Shot['kind'], english: string, chinese: st
     videoRawTaskId: '',
     videoStatus: '',
     videoProgress: 0,
-    duration: estimateDuration(english, kind),
+    duration,
   };
 }
 
@@ -1315,7 +1331,7 @@ function createShotFromAiPlan(item: AiStoryPlanShot, index: number): Shot {
     videoRawTaskId: '',
     videoStatus: '',
     videoProgress: 0,
-    duration: estimateDuration(String(item.english || ''), 'story'),
+    duration: normalizeRecommendedEditDuration(item.recommended_edit_duration ?? item.recommendedEditDuration, 4),
   };
   shot.prompt = enforceImagePromptConsistency(shot);
   shot.animationPrompt = buildAnimationPrompt(shot);
@@ -1706,6 +1722,12 @@ function markShotPlanEdited(shot: Shot, options: { promptChanged?: boolean; text
 function markStoryPlanFieldEdited(shot: Shot, field: 'storyFact' | 'animationBeats') {
   if (field === 'storyFact') shot.storyFactEdited = true;
   if (field === 'animationBeats') shot.animationBeatsEdited = true;
+  syncAnimationPromptFromCurrentShot(shot);
+  scheduleAutoSave();
+}
+
+function updateShotEditDuration(shot: Shot, value: unknown) {
+  shot.duration = normalizeRecommendedEditDuration(value, 4);
   syncAnimationPromptFromCurrentShot(shot);
   scheduleAutoSave();
 }
@@ -2209,7 +2231,7 @@ function hydrateShot(item: any): Shot {
     videoRawTaskId: String(item.videoRawTaskId || ''),
     videoStatus: String(item.videoStatus || ''),
     videoProgress: Number(item.videoProgress || 0),
-    duration: Number(item.duration || 4),
+    duration: normalizeRecommendedEditDuration(item.duration, 4),
   } as Shot;
   if (!shot.animationPrompt.trim()) {
     shot.animationPrompt = buildAnimationPrompt(shot);
@@ -2622,16 +2644,8 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                       </label>
                     </div>
                     <label class="block">
-                      <span class="text-xs font-black text-slate-400">图片提示词</span>
+                      <span class="text-xs font-black text-slate-400">图片提示词（中文）</span>
                       <textarea v-model="shot.prompt" rows="5" class="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm leading-6 outline-none focus:border-cyan-300 focus:bg-white" @input="markShotPlanEdited(shot, { promptChanged: true })" @blur="syncAnimationPromptFromCurrentShot(shot)"></textarea>
-                    </label>
-                    <label class="block">
-                      <span class="text-xs font-black text-slate-400">剧情事实</span>
-                      <textarea v-model="shot.storyFact" rows="2" class="mt-1 w-full resize-none rounded-xl border border-amber-100 bg-amber-50 px-3 py-2 text-sm leading-6 text-amber-900 outline-none focus:border-amber-300 focus:bg-white" @input="markStoryPlanFieldEdited(shot, 'storyFact')" @blur="syncAnimationPromptFromCurrentShot(shot)"></textarea>
-                    </label>
-                    <label class="block">
-                      <span class="text-xs font-black text-slate-400">5秒动作拆解</span>
-                      <textarea v-model="shot.animationBeats" rows="3" class="mt-1 w-full resize-none rounded-xl border border-violet-100 bg-violet-50 px-3 py-2 text-sm leading-6 text-violet-950 outline-none focus:border-violet-300 focus:bg-white" @input="markStoryPlanFieldEdited(shot, 'animationBeats')" @blur="syncAnimationPromptFromCurrentShot(shot)"></textarea>
                     </label>
                     <div class="flex flex-wrap gap-2">
                       <button class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-700" @click="refreshShotPrompt(shot)">
@@ -3047,6 +3061,9 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                     <span class="rounded-full px-2 py-1 text-[10px] font-black" :class="shot.animationPromptApproved ? 'bg-emerald-600 text-white' : (shot.animationPromptEdited ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-400')">
                       {{ shot.animationPromptApproved ? '提示词已确认' : (shot.animationPromptEdited ? '手动提示词' : '系统提示词') }}
                     </span>
+                    <span class="rounded-full bg-violet-50 px-2 py-1 text-[10px] font-black text-violet-700">
+                      建议剪辑 {{ shot.duration }}s
+                    </span>
                   </div>
                 </div>
 
@@ -3057,9 +3074,17 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                       <p class="mt-1">{{ shot.storyFact || '未生成' }}</p>
                     </div>
                     <div class="rounded-xl border border-violet-100 bg-violet-50 p-3 text-xs leading-5 text-violet-900">
-                      <div class="font-black">5秒动作拆解</div>
+                      <div class="font-black">动作拆解（建议 {{ shot.duration }} 秒，素材生成 5 秒）</div>
                       <p class="mt-1 whitespace-pre-wrap">{{ shot.animationBeats || '未生成' }}</p>
                     </div>
+                    <label class="block">
+                      <span class="text-xs font-black text-slate-400">建议剪辑时长</span>
+                      <select :value="shot.duration" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-violet-300" @change="updateShotEditDuration(shot, ($event.target as HTMLSelectElement).value)">
+                        <option :value="3">3 秒：轻表演 / 对话</option>
+                        <option :value="4">4 秒：单动作 / 短互动</option>
+                        <option :value="5">5 秒：连续动作 / 状态变化</option>
+                      </select>
+                    </label>
                     <label class="block">
                       <span class="text-xs font-black text-slate-400">动画提示词</span>
                       <textarea v-model="shot.animationPrompt" rows="6" class="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm leading-6 outline-none focus:border-violet-300 focus:bg-white" @input="markAnimationPromptEdited(shot)" @blur="saveDraft(false)"></textarea>

@@ -9,6 +9,7 @@ use App\Models\UserWallet;
 use App\Services\UserActions;
 use App\Services\VoiceBillingService;
 use App\Services\VideoGeneration\WorkbenchVideoModelAdapter;
+use App\Services\Workflow\YunwuBilling;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\JsonResponse;
@@ -41,6 +42,10 @@ class StorybookVideoController extends Controller
                 trim((string) $validated['script']),
                 trim((string) ($validated['style_anchor'] ?? '')),
                 trim((string) ($validated['asset_summary'] ?? ''))
+            );
+            $plan['billing'] = $this->chargeAnimatedStoryPlan(
+                (int) $request->user()->id,
+                is_array($plan['billing'] ?? null) ? $plan['billing'] : []
             );
 
             return response()->json([
@@ -530,6 +535,7 @@ class StorybookVideoController extends Controller
             'shots' => [
                 [
                     'id' => 1,
+                    'recommended_edit_duration' => 4,
                     'english' => $lines[0],
                     'chinese' => '对应中文字幕',
                     'scene' => '本镜头画面描述',
@@ -555,6 +561,7 @@ class StorybookVideoController extends Controller
             [
                 'role' => 'system',
                 'content' => implode("\n", [
+                    '新增字段：每个 shots 项必须包含 recommended_edit_duration，且只能是整数 3、4、5。单句对话、轻表情、单一小动作选 3；普通单动作或短互动选 4；连续动作、明显位移、道具状态变化或同镜头多段信息选 5。该值是建议成片剪辑长度，视频源素材仍会生成 5 秒：3 秒镜头必须在前 3 秒完成动作，4 秒镜头必须在前 4 秒完成动作，余下时间只自然停留，绝不补演后续剧情。',
                     '你是儿童英语动画绘本导演、分镜师和图生视频提示词设计师。',
                     '任务：一次性理解完整脚本，把每一句拆成一个独立分镜，并填充后续制作流程需要的全部字段。',
                     '硬性规则：',
@@ -563,6 +570,7 @@ class StorybookVideoController extends Controller
                     '3. chinese 必须翻译成自然中文，不允许照抄英文。',
                     '4. scene 必须根据当前句子和全故事上下文具体描述画面，不允许使用“亲切互动”“自然互动”等空泛模板。',
                     '5. image_prompt 必须可直接用于生图，明确角色、动作、位置、道具、背景、画风；不得在图片里生成文字、字幕、logo、水印或乱码。',
+                    '5a. image_prompt、scene、emotion、linked_assets、story_fact、animation_beats 必须全部使用自然中文撰写，便于用户直接审阅和编辑；英文只允许保留在 english 字段。',
                     '6. story_fact 必须明确当前镜头只发生什么、前后剧情边界是什么，不能提前演后续剧情。',
                     '7. animation_beats 必须按 5 秒拆解动作；没有实质剧情动作时，只做眨眼、点头、呼吸、转头、尾巴/耳朵轻动等原地轻表演。',
                     '8. 图生视频提示必须以角色表演为主，不要只写推进、放大、平移。',
@@ -606,7 +614,15 @@ class StorybookVideoController extends Controller
             throw new RuntimeException('AI 返回不是有效 JSON');
         }
 
-        return $this->normalizeAnimatedStoryPlan($decoded, $lines);
+        $plan = $this->normalizeAnimatedStoryPlan($decoded, $lines);
+        $usage = data_get($response->json(), 'usage', []);
+        $plan['billing'] = app(YunwuBilling::class)->chat(
+            $model,
+            is_array($usage) ? $usage : [],
+            $response->json()
+        );
+
+        return $plan;
     }
 
     private function splitStoryScript(string $script): array
@@ -649,9 +665,13 @@ class StorybookVideoController extends Controller
             $imagePrompt = trim((string) ($shot['image_prompt'] ?? $shot['prompt'] ?? ''));
             $storyFact = trim((string) ($shot['story_fact'] ?? $shot['storyFact'] ?? ''));
             $animationBeats = trim((string) ($shot['animation_beats'] ?? $shot['animationBeats'] ?? ''));
+            $recommendedEditDuration = (int) ($shot['recommended_edit_duration'] ?? $shot['recommendedEditDuration'] ?? 4);
 
-            if ($english === '' || $chinese === '' || $scene === '' || $emotion === '' || $imagePrompt === '' || $storyFact === '' || $animationBeats === '') {
+            if ($english === '' || $chinese === '' || $scene === '' || $emotion === '' || $imagePrompt === '' || $storyFact === '' || $animationBeats === '' || !in_array($recommendedEditDuration, [3, 4, 5], true)) {
                 throw new RuntimeException('AI 返回分镜缺少必要字段');
+            }
+            if (! $this->containsChinese($imagePrompt)) {
+                throw new RuntimeException('AI 返回的图片提示词不是中文，请重新拆解脚本');
             }
 
             $normalizedShots[] = [
@@ -665,6 +685,7 @@ class StorybookVideoController extends Controller
                 'image_prompt' => $imagePrompt,
                 'story_fact' => $storyFact,
                 'animation_beats' => $animationBeats,
+                'recommended_edit_duration' => $recommendedEditDuration,
             ];
         }
 
@@ -674,14 +695,25 @@ class StorybookVideoController extends Controller
             $tags = preg_split('/[,，#\s]+/u', $tags) ?: [];
         }
 
+        $title = trim((string) ($publish['title'] ?? ''));
+        $description = trim((string) ($publish['description'] ?? ''));
+        if (! $this->containsChinese($title) || ! $this->containsChinese($description)) {
+            throw new RuntimeException('AI 返回的发布预览不是中文，请重新拆解脚本');
+        }
+
         return [
             'shots' => $normalizedShots,
             'publish' => [
-                'title' => trim((string) ($publish['title'] ?? '')),
-                'description' => trim((string) ($publish['description'] ?? '')),
+                'title' => $title,
+                'description' => $description,
                 'tags' => array_values(array_filter(array_map('strval', is_array($tags) ? $tags : []))),
             ],
         ];
+    }
+
+    private function containsChinese(string $text): bool
+    {
+        return preg_match('/\p{Han}/u', $text) === 1;
     }
 
     private function prepareImages(array $shots, string $workDir): array
@@ -877,6 +909,41 @@ class StorybookVideoController extends Controller
                 'cost' => $cost,
                 'balance' => (float) ($wallet?->balance ?? 0),
                 'transaction_id' => (int) $transaction->id,
+            ];
+        });
+    }
+
+    private function chargeAnimatedStoryPlan(int $userId, array $billing): array
+    {
+        $amount = round((float) ($billing['billable_cost'] ?? 0), 4);
+        if ($amount <= 0) {
+            return $billing + ['transaction_id' => null, 'billed_amount' => 0.0];
+        }
+
+        return DB::transaction(function () use ($userId, $billing, $amount) {
+            $transaction = (new UserActions())->walletChange(
+                point_type: 'balance',
+                user_id: $userId,
+                type: false,
+                price: $amount,
+                detail: 'Animated storybook AI script planning',
+                order_id: null,
+                transaction_type: UserTransaction::TransactionType_AiGateway,
+                transaction_data: [
+                    'source' => 'animated_storybook_plan',
+                    'model' => (string) ($billing['model'] ?? ''),
+                    'billing_type' => 'chat',
+                    'usage' => $billing['usage'] ?? [],
+                    'upstream_cost' => (float) ($billing['upstream_cost'] ?? 0),
+                    'billing_multiplier' => (float) ($billing['billing_multiplier'] ?? 2),
+                    'billed_amount' => $amount,
+                ],
+                transaction_at: Carbon::now()
+            );
+
+            return $billing + [
+                'transaction_id' => (int) $transaction->id,
+                'billed_amount' => $amount,
             ];
         });
     }
