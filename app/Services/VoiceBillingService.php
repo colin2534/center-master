@@ -36,7 +36,7 @@ class VoiceBillingService
     public function assertEnoughBalance(int $userId, float $amount): void
     {
         $wallet = UserWallet::query()->firstOrCreate(['id' => $userId]);
-        if (bccomp((string) $wallet->balance, (string) $amount, 4) < 0) {
+        if (bccomp((string) $wallet->balance, '0', 4) <= 0) {
             throw new RunException('账户余额不足，请先充值。');
         }
     }
@@ -81,7 +81,7 @@ class VoiceBillingService
                 $wallet->balance = 0;
             }
 
-            if (bccomp((string) $wallet->balance, (string) $amount, 4) < 0) {
+            if (bccomp((string) $wallet->balance, '0', 4) <= 0) {
                 throw new RunException('账户余额不足，请先充值。');
             }
 

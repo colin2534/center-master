@@ -37,6 +37,10 @@ class StorybookVideoController extends Controller
             'asset_summary' => 'nullable|string|max:12000',
         ]);
 
+        if ($response = $this->nonPositiveBalanceResponse((int) $request->user()->id)) {
+            return $response;
+        }
+
         try {
             $plan = $this->generateAnimatedStoryPlan(
                 trim((string) $validated['script']),
@@ -111,6 +115,12 @@ class StorybookVideoController extends Controller
 
         if (count($shots) > 80) {
             return response()->json(['code' => 422, 'msg' => 'A single video supports at most 80 shots.'], 422);
+        }
+
+        if ((bool) ($payload['use_tts'] ?? true)) {
+            if ($response = $this->nonPositiveBalanceResponse((int) $request->user()->id)) {
+                return $response;
+            }
         }
 
         $uuid = (string) Str::uuid();
@@ -913,6 +923,43 @@ class StorybookVideoController extends Controller
         });
     }
 
+    private function insufficientBalanceResponse(int $userId, float $cost): ?JsonResponse
+    {
+        if ($cost <= 0) {
+            return null;
+        }
+
+        $wallet = UserWallet::query()->firstOrCreate(['id' => $userId]);
+        if (bccomp((string) $wallet->balance, (string) $cost, 4) >= 0) {
+            return null;
+        }
+
+        return response()->json([
+            'code' => 402,
+            'msg' => '余额不足，请先充值后再生成绘本。',
+            'data' => [
+                'required_balance' => round($cost, 4),
+                'current_balance' => (float) $wallet->balance,
+            ],
+        ], 402);
+    }
+
+    private function nonPositiveBalanceResponse(int $userId): ?JsonResponse
+    {
+        $wallet = UserWallet::query()->firstOrCreate(['id' => $userId]);
+        if (bccomp((string) $wallet->balance, '0', 4) > 0) {
+            return null;
+        }
+
+        return response()->json([
+            'code' => 402,
+            'msg' => '余额不足，请先充值后再生成绘本。',
+            'data' => [
+                'current_balance' => (float) $wallet->balance,
+            ],
+        ], 402);
+    }
+
     private function chargeAnimatedStoryPlan(int $userId, array $billing): array
     {
         $amount = round((float) ($billing['billable_cost'] ?? 0), 4);
@@ -921,15 +968,24 @@ class StorybookVideoController extends Controller
         }
 
         return DB::transaction(function () use ($userId, $billing, $amount) {
-            $transaction = (new UserActions())->walletChange(
-                point_type: 'balance',
-                user_id: $userId,
-                type: false,
-                price: $amount,
-                detail: 'Animated storybook AI script planning',
-                order_id: null,
-                transaction_type: UserTransaction::TransactionType_AiGateway,
-                transaction_data: [
+            $wallet = UserWallet::query()->where('id', $userId)->lockForUpdate()->firstOrFail();
+            if (bccomp((string) $wallet->balance, '0', 4) <= 0) {
+                throw new RuntimeException('余额不足，请先充值后再生成绘本。');
+            }
+
+            $wallet->balance = bcsub((string) $wallet->balance, (string) $amount, 4);
+            $wallet->total_consumption = bcadd((string) ($wallet->total_consumption ?? 0), (string) $amount, 4);
+            $wallet->save();
+
+            $transaction = UserTransaction::query()->create([
+                'user_id' => $userId,
+                'point_type' => 'balance',
+                'type' => false,
+                'price' => $amount,
+                'detail' => 'Animated storybook AI script planning',
+                'order_id' => null,
+                'transaction_type' => UserTransaction::TransactionType_AiGateway,
+                'transaction_data' => [
                     'source' => 'animated_storybook_plan',
                     'model' => (string) ($billing['model'] ?? ''),
                     'billing_type' => 'chat',
@@ -938,8 +994,8 @@ class StorybookVideoController extends Controller
                     'billing_multiplier' => (float) ($billing['billing_multiplier'] ?? 2),
                     'billed_amount' => $amount,
                 ],
-                transaction_at: Carbon::now()
-            );
+                'transaction_at' => Carbon::now(),
+            ]);
 
             return $billing + [
                 'transaction_id' => (int) $transaction->id,
