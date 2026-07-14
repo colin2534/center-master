@@ -20,6 +20,7 @@ type VoiceItem = {
 const items = ref<VoiceItem[]>([]);
 const loading = ref(false);
 const saving = ref(false);
+const generatingSamples = ref(false);
 const message = ref('');
 const error = ref('');
 
@@ -70,6 +71,20 @@ async function loadItems() {
     error.value = e?.response?.data?.message || e?.message || '加载失败';
   } finally {
     loading.value = false;
+  }
+}
+
+async function generateMissingSamples() {
+  generatingSamples.value = true;
+  error.value = '';
+  try {
+    const res = await axios.post('/api/admin/voice-gallery/generate-missing-samples');
+    items.value = res.data?.data?.items || items.value;
+    showMessage(`已生成 ${res.data?.data?.generated || 0} 个站内试听。`);
+  } catch (e: any) {
+    error.value = e?.response?.data?.message || e?.message || '试听生成失败';
+  } finally {
+    generatingSamples.value = false;
   }
 }
 
@@ -153,9 +168,10 @@ onMounted(loadItems);
         <h1 class="text-2xl font-bold text-gray-900">声音广场</h1>
         <p class="mt-1 text-sm text-gray-500">维护用户端可直接选用或收藏的通用音色 ID。</p>
       </div>
-      <button class="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 py-2.5 text-sm font-semibold text-gray-700" @click="loadItems">
-        <RefreshCw :size="17" :class="{ 'animate-spin': loading }" /> 刷新
-      </button>
+      <div class="flex gap-2">
+        <button class="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white disabled:bg-gray-300" :disabled="generatingSamples" @click="generateMissingSamples"><RefreshCw :size="17" :class="{ 'animate-spin': generatingSamples }" />生成缺失试听</button>
+        <button class="inline-flex items-center gap-2 rounded-lg border border-gray-200 bg-white px-4 py-2.5 text-sm font-semibold text-gray-700" @click="loadItems"><RefreshCw :size="17" :class="{ 'animate-spin': loading }" /> 刷新</button>
+      </div>
     </header>
 
     <p v-if="message" class="rounded-xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-700">{{ message }}</p>

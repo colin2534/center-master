@@ -247,6 +247,7 @@ Route::group([
     $router->patch('/api-integrations/{id}/default', 'ApiIntegrationController@setDefault')->where('id', '[0-9]+');
     $router->delete('/api-integrations/{id}', 'ApiIntegrationController@destroy')->where('id', '[0-9]+');
     $router->get('/voice-gallery', 'VoiceGalleryController@index');
+    $router->post('/voice-gallery/generate-missing-samples', 'VoiceGalleryController@generateMissingSamples');
     $router->post('/voice-gallery', 'VoiceGalleryController@store');
     $router->patch('/voice-gallery/{id}', 'VoiceGalleryController@update')->where('id', '[0-9]+');
     $router->delete('/voice-gallery/{id}', 'VoiceGalleryController@destroy')->where('id', '[0-9]+');

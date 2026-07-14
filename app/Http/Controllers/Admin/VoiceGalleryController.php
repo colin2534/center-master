@@ -60,6 +60,32 @@ class VoiceGalleryController extends AdminBaseController
         ]);
     }
 
+    public function generateMissingSamples(): JsonResponse
+    {
+        $attempted = 0;
+        $generated = 0;
+
+        VoiceGalleryItem::query()
+            ->where(function ($query) {
+                $query->whereNull('sample_url')->orWhere('sample_url', '');
+            })
+            ->orderBy('id')
+            ->chunkById(20, function ($items) use (&$attempted, &$generated) {
+                foreach ($items as $item) {
+                    $attempted++;
+                    if ($this->generateSampleIfNeeded($item)) {
+                        $generated++;
+                    }
+                }
+            });
+
+        return $this->Success([
+            'attempted' => $attempted,
+            'generated' => $generated,
+            'items' => $this->items(),
+        ]);
+    }
+
     private function items()
     {
         return VoiceGalleryItem::query()
@@ -90,17 +116,17 @@ class VoiceGalleryController extends AdminBaseController
         ]);
     }
 
-    private function generateSampleIfNeeded(VoiceGalleryItem $item): void
+    public function generateSampleIfNeeded(VoiceGalleryItem $item): bool
     {
         if (filled($item->sample_url)) {
-            return;
+            return false;
         }
 
         $integration = AiApiIntegration::defaultFor(AiApiIntegration::CATEGORY_AUDIO);
         $baseUrl = trim((string) ($integration?->base_url ?: config('voice_clone.base_url')));
         $apiKey = trim((string) ($integration?->api_key ?: config('voice_clone.api_key')));
         if ($baseUrl === '' || $apiKey === '') {
-            return;
+            return false;
         }
 
         try {
@@ -122,14 +148,16 @@ class VoiceGalleryController extends AdminBaseController
                 'prosody' => ['speed' => 1, 'volume' => 0, 'normalize_loudness' => true],
             ]);
             if (!$response->successful() || str_contains((string) $response->header('Content-Type', ''), 'application/json') || $response->body() === '') {
-                return;
+                return false;
             }
 
             $path = 'voice-gallery/'.Carbon::now()->format('Ymd').'/'.Str::lower(Str::random(12)).'.mp3';
             Storage::disk('audio')->put($path, $response->body());
             $item->forceFill(['sample_url' => url('/uploads/audios/'.$path)])->save();
+            return true;
         } catch (\Throwable) {
             // A gallery item is still valid without a sample. The admin can save it and retry later.
+            return false;
         }
     }
 }
