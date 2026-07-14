@@ -94,6 +94,13 @@ type AiStoryPlanShot = {
   recommendedEditDuration?: number;
 };
 
+type AiStoryPlanAssets = {
+  characters?: Array<Partial<CharacterCard>>;
+  scenes?: Array<Partial<AssetCard>>;
+  props?: Array<Partial<AssetCard>>;
+  costumes?: Array<Partial<AssetCard>>;
+};
+
 type VideoModelWorkbenchConfig = {
   name: string;
   provider: string;
@@ -207,6 +214,7 @@ const batchGenerating = ref(false);
 const batchProgress = ref('');
 const storyPlanning = ref(false);
 const storyPlanError = ref('');
+const plannedScriptFingerprint = ref('');
 const videoModelOptions = [
   { value: 'grok-imagine-video', label: '云雾 Grok（对照，不推荐）' },
   { value: 'pixverse-video', label: 'pixverse-video' },
@@ -327,6 +335,42 @@ function mergeAssetsById<T extends { id: string }>(defaultItems: T[], inferredIt
     if (item.id && !merged.has(item.id)) merged.set(item.id, item);
   });
   return Array.from(merged.values());
+}
+
+function assetText(item: { id?: string; name?: string; visual?: string }) {
+  return `${item.id || ''} ${item.name || ''} ${item.visual || ''}`.toLowerCase();
+}
+
+function seriesAssetMatchesScript(item: { id?: string; name?: string; visual?: string }, script: string) {
+  const source = `${assetText(item)} ${script}`.toLowerCase();
+  const aliases = [
+    ['fox', '小狐狸', '狐狸'],
+    ['cat', 'kitten', '小猫', '猫咪'],
+    ['girl', '小女孩', '女孩'],
+    ['boy', '小男孩', '男孩'],
+    ['crow', 'raven', '乌鸦'],
+    ['bird', '小鸟'],
+    ['bunny', 'rabbit', '小兔', '兔子'],
+    ['monkey', '小猴', '猴子'],
+  ];
+  const assetAliases = aliases.filter((group) => group.some((alias) => assetText(item).includes(alias)));
+  if (assetAliases.length > 0) return assetAliases.some((group) => group.some((alias) => script.toLowerCase().includes(alias)));
+
+  const name = String(item.name || '').trim().toLowerCase();
+  return name.length > 1 && script.toLowerCase().includes(name);
+}
+
+function relevantSeriesDefaults(script: string): SeriesDefaultAssets | null {
+  const profile = useSeriesDefaultAssets.value ? seriesDefaultAssets.value : null;
+  if (!profile) return null;
+
+  return {
+    ...profile,
+    characters: profile.characters.filter((item) => seriesAssetMatchesScript(item, script)),
+    scenes: profile.scenes.filter((item) => seriesAssetMatchesScript(item, script)),
+    props: profile.props.filter((item) => seriesAssetMatchesScript(item, script)),
+    costumes: profile.costumes.filter((item) => seriesAssetMatchesScript(item, script)),
+  };
 }
 
 function loadSeriesDefaultAssets() {
@@ -463,6 +507,12 @@ function inferCharactersFromScript(text: string): CharacterCard[] {
   if (hasAny(text, ['little fox', 'fox', '小狐狸', '狐狸'])) {
     push({ id: 'fox', name: 'Little Fox', role: '主角', visual: '橙色小狐狸，白色脸颊和白尾尖，体型小巧，表情机灵可爱。服装默认沿用黄色上衣、蓝色背带裤、红白格围巾、棕色小鞋，除非脚本另有要求。', personality: '聪明、会观察、会表达情绪，动作要有儿童绘本里的灵动感。', notes: '所有镜头保持五官、毛色、服装一致；不要变成写实狐狸。' });
   }
+  if (hasAny(text, ['kitten', 'cat', '小猫', '猫咪'])) {
+    push({ id: 'cat', name: 'Kitten', role: '角色', visual: '一只可爱的小猫，毛色、服装和体型以脚本描述为准，五官清晰，表情有动画感。', personality: '按脚本设定。', notes: '所有镜头保持毛色、五官和服装一致。' });
+  }
+  if (hasAny(text, ['little girl', 'girl', '小女孩', '女孩'])) {
+    push({ id: 'girl', name: 'Little Girl', role: '角色', visual: '一个儿童女孩，发型、肤色、服装和年龄以脚本描述为准，五官清晰，表情有动画感。', personality: '按脚本设定。', notes: '所有镜头保持发型、服装和五官一致。' });
+  }
   if (hasAny(text, ['crow', 'raven', '小乌鸦', '乌鸦'])) {
     push({ id: 'crow', name: 'Crow', role: '关键角色', visual: '黑色小乌鸦，圆眼睛，短喙，停在树枝上时轮廓清楚，可爱但不凶，羽毛有轻微蓝黑光泽。', personality: '有点骄傲、容易被夸奖打动，动作以歪头、眨眼、张嘴为主。', notes: '乌鸦嘴里有食物时要保持清楚；说话或唱歌时才张嘴。' });
   }
@@ -476,20 +526,21 @@ function inferCharactersFromScript(text: string): CharacterCard[] {
     push({ id: 'monkey', name: 'Monkey', role: '朋友', visual: '棕色小猴，圆脸，大眼睛，动作活泼。', personality: '活泼、友好、有点冒失。', notes: '只在脚本明确出现小猴时使用。' });
   }
 
-  return result.length > 0 ? result : createDefaultCharacters().slice(0, 1);
+  return result.length > 0 ? result : [{ id: 'story-protagonist', name: '故事主角', role: '待 AI 确认', visual: '请依据新脚本识别主角的外貌、服装、年龄与稳定特征。', personality: '请依据新脚本确认。', notes: 'AI 故事计划生成后会用实际角色资产替换。' }];
 }
 
 function inferScenesFromScript(text: string): AssetCard[] {
-  const inferred: AssetCard[] = [
-    { id: 'storybook-forest', name: '绘本森林', visual: '温暖明亮的儿童绘本森林，背景柔和低对比，角色轮廓清晰，适合横屏分镜。', usage: '作为故事主场景，承载多数角色互动。', locked: true },
-  ];
+  const inferred: AssetCard[] = [];
+  if (hasAny(text, ['forest', 'woods', '树林', '森林'])) {
+    inferred.push({ id: 'storybook-forest', name: '绘本森林', visual: '温暖明亮的儿童绘本森林，背景柔和低对比，角色轮廓清晰，适合横屏分镜。', usage: '作为故事主场景，承载多数角色互动。', locked: true });
+  }
   if (hasAny(text, ['crow', 'raven', '小乌鸦', '乌鸦', 'tree', 'branch', '树枝', '大树'])) {
     inferred.push({ id: 'tree-branch', name: '大树枝头', visual: '一棵结实的大树，树枝横向伸出，能让乌鸦停在上面；背景保持简洁，不抢角色。', usage: '乌鸦站在树枝上、狐狸在树下说话的核心场景。', locked: true });
   }
   if (hasAny(text, ['rest', 'tired', '累', '休息'])) {
     inferred.push({ id: 'rest-area', name: '森林休息区', visual: '森林里的树桩或小长椅，旁边有小花和落叶，适合表现疲惫和安慰。', usage: '用于疲惫、休息、情绪转折镜头。', locked: true });
   }
-  return inferred;
+  return inferred.length > 0 ? inferred : [{ id: 'story-main-scene', name: '故事主场景', visual: '请依据新脚本识别主场景、空间结构和关键环境物。', usage: 'AI 故事计划生成后会用实际场景资产替换。', locked: true }];
 }
 
 function inferPropsFromScript(text: string): AssetCard[] {
@@ -986,6 +1037,31 @@ function assetSummary() {
   return `角色资产:\n${characterText}\n\n场景资产:\n${sceneText}\n\n道具资产:\n${propText}\n\n服装资产:\n${costumeText}`;
 }
 
+function currentAssetGenerationConstraints() {
+  return [
+    '以下是用户已确认并可能手动编辑过的风格资产，生成时必须以此为最终准则；不得沿用旧故事角色、服装、场景或道具。',
+    `统一风格锚点：${styleAnchor.value}`,
+    assetSummary(),
+  ].join('\n\n');
+}
+
+function promptWithCurrentAssetConstraints(shot: Pick<Shot, 'prompt' | 'english' | 'scene' | 'linkedAssets'>) {
+  return [
+    enforceImagePromptConsistency(shot),
+    currentAssetGenerationConstraints(),
+    '本镜头只允许使用当前关联资产和脚本事实；如果旧提示词与上述资产冲突，以上述资产为准。',
+  ].filter(Boolean).join('\n\n');
+}
+
+function persistAssetEdits() {
+  shots.value.forEach((shot) => {
+    if (!shot.animationPromptEdited && !shot.animationPromptApproved) {
+      shot.animationPrompt = buildAnimationPrompt(shot);
+    }
+  });
+  saveDraft(false);
+}
+
 function inferLinkedAssets(line: string, kind: Shot['kind']) {
   const lower = line.toLowerCase();
   const crowContext = isCrowStoryContext(line);
@@ -1247,6 +1323,7 @@ function buildAnimationPrompt(shot: Pick<Shot, 'english' | 'scene' | 'emotion' |
     imagePrompt && shot.scene ? `系统原始画面描述（仅作辅助，不覆盖已编辑图片提示词）：${shot.scene}` : '',
     `当前情绪：${shot.emotion}`,
     shot.linkedAssets ? `当前关联资产：${shot.linkedAssets}` : '',
+    `已确认风格资产（最终准则）：${currentAssetGenerationConstraints()}`,
     `本镜头台词/旁白：${shot.english}`,
     '辅助运动可以有非常轻微的树叶摆动、光线呼吸或衣物细动，但不能替代角色表演。',
     '禁止问题：不要生成发光或模糊的耳朵边缘、光晕描边、边缘糊化、毛发融化、爪子变形、服装改变、背景漂移、过度数字漫画感、塑料3D感。',
@@ -1338,6 +1415,51 @@ function createShotFromAiPlan(item: AiStoryPlanShot, index: number): Shot {
   return shot;
 }
 
+function normalizeAiCharacters(items: unknown): CharacterCard[] {
+  if (!Array.isArray(items)) return [];
+  return items.map((item, index) => {
+    const source = (item || {}) as Partial<CharacterCard>;
+    return {
+      id: String(source.id || `character-${index + 1}`),
+      name: String(source.name || `角色 ${index + 1}`),
+      role: String(source.role || '角色'),
+      visual: String(source.visual || ''),
+      personality: String(source.personality || ''),
+      notes: String(source.notes || ''),
+      seriesDefault: false,
+    };
+  }).filter((item) => item.visual.trim() !== '');
+}
+
+function normalizeAiAssetCards(items: unknown, kind: string): AssetCard[] {
+  if (!Array.isArray(items)) return [];
+  return items.map((item, index) => {
+    const source = (item || {}) as Partial<AssetCard>;
+    return {
+      id: String(source.id || `${kind}-${index + 1}`),
+      name: String(source.name || `${kind} ${index + 1}`),
+      visual: String(source.visual || ''),
+      usage: String(source.usage || ''),
+      locked: true,
+      seriesDefault: false,
+    };
+  }).filter((item) => item.visual.trim() !== '');
+}
+
+function applyAiStoryAssets(rawAssets: unknown) {
+  const assets = (rawAssets || {}) as AiStoryPlanAssets;
+  const aiCharacters = normalizeAiCharacters(assets.characters);
+  const aiScenes = normalizeAiAssetCards(assets.scenes, 'scene');
+  const aiProps = normalizeAiAssetCards(assets.props, 'prop');
+  const aiCostumes = normalizeAiAssetCards(assets.costumes, 'costume');
+  const defaults = relevantSeriesDefaults(scriptText.value);
+
+  characters.value = mergeAssetsById(defaults?.characters || [], aiCharacters);
+  scenes.value = mergeAssetsById(defaults?.scenes || [], aiScenes);
+  props.value = mergeAssetsById(defaults?.props || [], aiProps);
+  costumes.value = mergeAssetsById(defaults?.costumes || [], aiCostumes);
+}
+
 function applyWholeStoryPlan(targetShots: Shot[], preserveManualAnimation = true) {
   const wholePlan = inferWholeStoryPlan(targetShots);
   targetShots.forEach((shot, index) => {
@@ -1397,12 +1519,29 @@ function isDefaultLittleFoxScript() {
   return splitScript(scriptText.value).join('\n') === splitScript(defaultScript).join('\n');
 }
 
+function currentScriptFingerprint() {
+  return splitScript(scriptText.value).join('\n');
+}
+
+function resetForNewScript(showMessage = true) {
+  if (currentScriptFingerprint() === plannedScriptFingerprint.value) return;
+
+  rebuildAssetsFromCurrentScript(false);
+  shots.value = [];
+  selectedShotId.value = 1;
+  assetPackageUrl.value = '';
+  videoUrl.value = '';
+  updatePublishMaterialsFromScript();
+  saveDraft(false);
+  if (showMessage) showNotice('检测到新脚本，已清空旧分镜和素材；请重新生成完整故事计划。');
+}
+
 function rebuildAssetsFromCurrentScript(showMessage = true) {
   const inferredCharacters = inferCharactersFromScript(scriptText.value);
   const inferredScenes = inferScenesFromScript(scriptText.value);
   const inferredProps = inferPropsFromScript(scriptText.value);
   const inferredCostumes = inferCostumesFromScript(scriptText.value);
-  const profile = useSeriesDefaultAssets.value ? seriesDefaultAssets.value : null;
+  const profile = relevantSeriesDefaults(scriptText.value);
 
   if (isDefaultLittleFoxScript()) {
     characters.value = profile ? mergeAssetsById(profile.characters, createDefaultCharacters()) : createDefaultCharacters();
@@ -1423,7 +1562,7 @@ function rebuildAssetsFromCurrentScript(showMessage = true) {
   });
 
   saveDraft(false);
-  if (showMessage) showNotice(profile ? '已按系列默认资产和当前脚本重建资产' : '已按当前脚本重建风格资产');
+  if (showMessage) showNotice(profile ? '已保留与当前脚本匹配的系列默认资产，并重建其余资产' : '已按当前脚本重建风格资产');
 }
 
 function applyLittleFoxReferenceImages(force = false) {
@@ -1503,6 +1642,7 @@ async function rebuildShots() {
     return;
   }
 
+  resetForNewScript(false);
   rebuildAssetsFromCurrentScript(false);
   const isDefaultScript = isDefaultLittleFoxScript();
 
@@ -1530,6 +1670,8 @@ async function rebuildShots() {
       throw new Error('AI 返回分镜数量与脚本行数不一致');
     }
 
+    applyAiStoryAssets(data.data?.assets);
+
     const previousByKey = new Map(shots.value.map((shot) => [shotStateKey(shot), shot]));
     const previousById = new Map(shots.value.map((shot) => [shot.id, shot]));
     const nextShots: Shot[] = planShots
@@ -1537,6 +1679,7 @@ async function rebuildShots() {
       .map((shot: Shot) => (isDefaultScript ? mergePreviousShotState(shot, previousByKey.get(shotStateKey(shot)) || previousById.get(shot.id)) : shot));
 
     shots.value = nextShots;
+    plannedScriptFingerprint.value = currentScriptFingerprint();
     selectedShotId.value = nextShots[0]?.id || 1;
     const publish = data.data?.publish || {};
     videoTitle.value = String(publish.title || '').trim() || inferredPublishTitle(storyLines);
@@ -1637,7 +1780,7 @@ async function generateShotImage(shot: Shot) {
         Accept: 'application/json',
       },
       body: JSON.stringify({
-        prompt: enforceImagePromptConsistency(shot),
+        prompt: promptWithCurrentAssetConstraints(shot),
         model: imageModel.value,
         size: imageSize.value,
         quality: imageQuality.value === 'auto' ? '' : imageQuality.value,
@@ -2153,6 +2296,7 @@ function saveDraft(withNotice = true) {
       outputPlatform: outputPlatform.value,
       styleAnchor: styleAnchor.value,
       scriptText: scriptText.value,
+      plannedScriptFingerprint: plannedScriptFingerprint.value,
       openingTitleEn: openingTitleEn.value,
       openingTitleCn: openingTitleCn.value,
       endingLineEn: endingLineEn.value,
@@ -2268,6 +2412,7 @@ function loadDraft() {
     const savedStyleAnchor = String(data.styleAnchor || '').trim();
     styleAnchor.value = savedStyleAnchor === '' || savedStyleAnchor === legacyStyleAnchor || savedStyleAnchor === digitalComicStyleAnchor ? defaultStyleAnchor : savedStyleAnchor;
     scriptText.value = data.scriptText ?? scriptText.value;
+    plannedScriptFingerprint.value = String(data.plannedScriptFingerprint || (Array.isArray(data.shots) && data.shots.length > 0 ? currentScriptFingerprint() : ''));
     openingTitleEn.value = data.openingTitleEn ?? openingTitleEn.value;
     openingTitleCn.value = data.openingTitleCn ?? openingTitleCn.value;
     endingLineEn.value = data.endingLineEn ?? endingLineEn.value;
@@ -2472,7 +2617,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
             <div class="grid gap-4 lg:grid-cols-[1fr_260px]">
               <label class="block">
                 <span class="text-xs font-black text-slate-400">正文脚本</span>
-                <textarea v-model="scriptText" rows="12" class="mt-2 w-full resize-none rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm leading-7 outline-none focus:border-cyan-300 focus:bg-white"></textarea>
+                <textarea v-model="scriptText" rows="12" class="mt-2 w-full resize-none rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm leading-7 outline-none focus:border-cyan-300 focus:bg-white" @change="() => resetForNewScript()"></textarea>
               </label>
               <div class="space-y-3">
                 <div class="rounded-2xl border border-cyan-100 bg-cyan-50 p-4 text-xs leading-6 text-cyan-800">
@@ -2504,7 +2649,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
 
             <label class="block">
               <span class="text-xs font-black text-slate-400">统一风格锚点</span>
-              <textarea v-model="styleAnchor" rows="4" class="mt-2 w-full resize-none rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm leading-7 outline-none focus:border-cyan-300 focus:bg-white"></textarea>
+              <textarea v-model="styleAnchor" rows="4" class="mt-2 w-full resize-none rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm leading-7 outline-none focus:border-cyan-300 focus:bg-white" @input="persistAssetEdits"></textarea>
             </label>
 
             <div class="mt-5 rounded-2xl border border-violet-100 bg-violet-50 p-4">
@@ -2512,7 +2657,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                 <div>
                   <div class="text-sm font-black text-violet-950">系列默认资产</div>
                   <p class="mt-1 text-xs leading-5 text-violet-700">
-                    适合“小狐狸系列”这种连续绘本。保存后，新脚本会优先保留默认角色和风格，再自动补充乌鸦、奶酪、大树等新资产。
+                    适合“小狐狸系列”这类连续绘本。只会保留新脚本中仍明确出现的默认资产；输入小猫、小女孩等新故事时，旧资产不会混入。
                   </p>
                   <p v-if="seriesDefaultAssets" class="mt-1 text-xs font-bold text-violet-600">
                     已保存 {{ seriesDefaultAssetCount }} 个默认资产
@@ -2548,9 +2693,9 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                   <input v-model="item.seriesDefault" type="checkbox" class="accent-violet-600" />
                   系列默认
                 </label>
-                <input v-model="item.name" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-black outline-none" />
-                <textarea v-model="item.visual" rows="3" class="mt-3 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs leading-5 outline-none"></textarea>
-                <textarea v-model="item.personality" rows="2" class="mt-3 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs leading-5 outline-none"></textarea>
+                <input v-model="item.name" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-black outline-none" @input="persistAssetEdits" />
+                <textarea v-model="item.visual" rows="3" class="mt-3 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs leading-5 outline-none" @input="persistAssetEdits"></textarea>
+                <textarea v-model="item.personality" rows="2" class="mt-3 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs leading-5 outline-none" @input="persistAssetEdits"></textarea>
               </article>
             </div>
 
@@ -2560,9 +2705,9 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                   <input v-model="item.seriesDefault" type="checkbox" class="accent-violet-600" />
                   系列默认
                 </label>
-                <input v-model="item.name" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-black outline-none" />
-                <textarea v-model="item.visual" rows="3" class="mt-3 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs leading-5 outline-none"></textarea>
-                <input v-model="item.usage" class="mt-3 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none" />
+                <input v-model="item.name" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-black outline-none" @input="persistAssetEdits" />
+                <textarea v-model="item.visual" rows="3" class="mt-3 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs leading-5 outline-none" @input="persistAssetEdits"></textarea>
+                <input v-model="item.usage" class="mt-3 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none" @input="persistAssetEdits" />
               </article>
             </div>
           </section>

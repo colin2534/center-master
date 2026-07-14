@@ -87,6 +87,24 @@ it('allows animated story chat planning to start with any positive balance', fun
             'choices' => [[
                 'message' => [
                     'content' => json_encode([
+                        'assets' => [
+                            'characters' => [[
+                                'id' => 'little-fox',
+                                'name' => '小狐狸',
+                                'role' => '主角',
+                                'visual' => '橙色小狐狸，白色脸颊。',
+                                'personality' => '友善。',
+                                'notes' => '所有镜头保持毛色一致。',
+                            ]],
+                            'scenes' => [[
+                                'id' => 'forest',
+                                'name' => '森林',
+                                'visual' => '明亮的儿童绘本森林。',
+                                'usage' => '故事发生地。',
+                            ]],
+                            'props' => [],
+                            'costumes' => [],
+                        ],
                         'shots' => [[
                             'id' => 1,
                             'recommended_edit_duration' => 4,

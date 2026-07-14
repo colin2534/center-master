@@ -76,16 +76,29 @@ it('records an animated storybook AI planning charge after a successful plan', f
     ]);
 
     $plan = [
+        'assets' => [
+            'characters' => [
+                ['id' => 'little-cat', 'name' => '小猫', 'role' => '主角', 'visual' => '橘色小猫，圆眼睛，穿蓝色背带裤。', 'personality' => '好奇、友善。', 'notes' => '所有镜头保持橘色毛发和蓝色背带裤。'],
+                ['id' => 'little-girl', 'name' => '小女孩', 'role' => '朋友', 'visual' => '扎马尾的小女孩，穿黄色连衣裙。', 'personality' => '开朗、耐心。', 'notes' => '所有镜头保持马尾和黄色连衣裙。'],
+            ],
+            'scenes' => [
+                ['id' => 'garden', 'name' => '小花园', 'visual' => '有花草和石子路的小花园。', 'usage' => '故事主要发生地。'],
+            ],
+            'props' => [],
+            'costumes' => [
+                ['id' => 'cat-overalls', 'name' => '小猫背带裤', 'visual' => '蓝色牛仔背带裤。', 'usage' => '小猫所有镜头保持一致。'],
+            ],
+        ],
         'shots' => [[
             'id' => 1,
             'recommended_edit_duration' => 3,
-            'english' => 'Little Fox waved.',
-            'chinese' => '小狐狸挥了挥手。',
-            'scene' => '小狐狸站在森林小路上挥手。',
+            'english' => 'Little Cat waved to a little girl.',
+            'chinese' => '小猫向小女孩挥了挥手。',
+            'scene' => '小猫在小花园的石子路上向小女孩挥手。',
             'emotion' => '开心',
-            'linked_assets' => 'Little Fox, forest path',
-            'image_prompt' => '小狐狸站在森林小路上挥手，儿童绘本风格，画面中不要文字。',
-            'story_fact' => '只表现小狐狸挥手，不推进后续剧情。',
+            'linked_assets' => '小猫、小女孩、小花园、小猫背带裤',
+            'image_prompt' => '小花园里，穿蓝色背带裤的橘色小猫向穿黄色连衣裙的小女孩挥手，儿童绘本风格，画面中不要文字。',
+            'story_fact' => '只表现小猫向小女孩挥手，不推进后续剧情。',
             'animation_beats' => '0-1秒抬手，1-2秒挥手，2-3秒微笑停住。',
         ]],
         'publish' => ['title' => '测试标题', 'description' => '测试简介', 'tags' => ['测试']],
@@ -100,12 +113,14 @@ it('records an animated storybook AI planning charge after a successful plan', f
 
     $this->actingAs($user, 'web')
         ->postJson('/user/animated-storybook-video/story-plan', [
-            'script' => 'Little Fox waved.',
+            'script' => 'Little Cat waved to a little girl.',
             'style_anchor' => 'Children storybook style.',
-            'asset_summary' => 'Little Fox',
+            'asset_summary' => '故事主角',
         ])
         ->assertOk()
-        ->assertJsonPath('code', 200);
+        ->assertJsonPath('code', 200)
+        ->assertJsonPath('data.assets.characters.0.name', '小猫')
+        ->assertJsonPath('data.assets.characters.1.name', '小女孩');
 
     expect(UserTransaction::query()
         ->where('user_id', $user->id)
@@ -146,6 +161,14 @@ it('rejects an animated story plan when the user-editable image prompt is not Ch
     ]);
 
     $plan = [
+        'assets' => [
+            'characters' => [
+                ['id' => 'little-fox', 'name' => '小狐狸', 'role' => '主角', 'visual' => '橙色小狐狸。', 'personality' => '友善。', 'notes' => '保持毛色一致。'],
+            ],
+            'scenes' => [],
+            'props' => [],
+            'costumes' => [],
+        ],
         'shots' => [[
             'id' => 1,
             'recommended_edit_duration' => 3,

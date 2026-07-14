@@ -542,6 +542,34 @@ class StorybookVideoController extends Controller
         }
 
         $schema = [
+            'assets' => [
+                'characters' => [[
+                    'id' => 'character-id',
+                    'name' => '角色名称',
+                    'role' => '主角或配角',
+                    'visual' => '稳定外貌、服装、年龄或物种特征',
+                    'personality' => '性格与表演特征',
+                    'notes' => '跨分镜必须保持的约束',
+                ]],
+                'scenes' => [[
+                    'id' => 'scene-id',
+                    'name' => '场景名称',
+                    'visual' => '空间、光线、关键环境物',
+                    'usage' => '出现在哪些镜头',
+                ]],
+                'props' => [[
+                    'id' => 'prop-id',
+                    'name' => '道具名称',
+                    'visual' => '外观与状态',
+                    'usage' => '剧情用途与状态变化',
+                ]],
+                'costumes' => [[
+                    'id' => 'costume-id',
+                    'name' => '服装名称',
+                    'visual' => '服装外观与颜色',
+                    'usage' => '适用角色与一致性规则',
+                ]],
+            ],
             'shots' => [
                 [
                     'id' => 1,
@@ -579,6 +607,7 @@ class StorybookVideoController extends Controller
                     '2. english 必须逐字保留原句，不得改写。',
                     '3. chinese 必须翻译成自然中文，不允许照抄英文。',
                     '4. scene 必须根据当前句子和全故事上下文具体描述画面，不允许使用“亲切互动”“自然互动”等空泛模板。',
+                    '4a. 必须先输出 assets 全局资产包：只提取当前脚本实际出现或持续需要的角色、场景、道具、服装。新脚本中没有出现的小狐狸、森林、小鸟等旧资产绝不能输出。角色为小猫、小女孩等新角色时，必须按照脚本事实建立其专属资产卡。',
                     '5. image_prompt 必须可直接用于生图，明确角色、动作、位置、道具、背景、画风；不得在图片里生成文字、字幕、logo、水印或乱码。',
                     '5a. image_prompt、scene、emotion、linked_assets、story_fact、animation_beats 必须全部使用自然中文撰写，便于用户直接审阅和编辑；英文只允许保留在 english 字段。',
                     '6. story_fact 必须明确当前镜头只发生什么、前后剧情边界是什么，不能提前演后续剧情。',
@@ -712,12 +741,62 @@ class StorybookVideoController extends Controller
         }
 
         return [
+            'assets' => $this->normalizeAnimatedStoryAssets($decoded['assets'] ?? null),
             'shots' => $normalizedShots,
             'publish' => [
                 'title' => $title,
                 'description' => $description,
                 'tags' => array_values(array_filter(array_map('strval', is_array($tags) ? $tags : []))),
             ],
+        ];
+    }
+
+    private function normalizeAnimatedStoryAssets(mixed $rawAssets): array
+    {
+        if (!is_array($rawAssets) || !is_array($rawAssets['characters'] ?? null) || count($rawAssets['characters']) === 0) {
+            throw new RuntimeException('AI 返回的风格资产不完整，请重新拆解脚本');
+        }
+
+        $normalizeList = function (mixed $items, string $kind, array $fields, bool $required = false): array {
+            if (!is_array($items)) {
+                if ($required) {
+                    throw new RuntimeException('AI 返回的 '.$kind.' 资产不完整，请重新拆解脚本');
+                }
+
+                return [];
+            }
+
+            $normalized = [];
+            foreach (array_values($items) as $index => $item) {
+                if (!is_array($item)) {
+                    continue;
+                }
+
+                $entry = ['id' => trim((string) ($item['id'] ?? ''))];
+                foreach ($fields as $field) {
+                    $entry[$field] = trim((string) ($item[$field] ?? ''));
+                }
+
+                if (in_array('', $entry, true)) {
+                    throw new RuntimeException('AI 返回的 '.$kind.' 资产缺少必要字段，请重新拆解脚本');
+                }
+
+                $entry['id'] = preg_replace('/[^a-z0-9-]+/i', '-', strtolower($entry['id'])) ?: $kind.'-'.($index + 1);
+                $normalized[] = $entry;
+            }
+
+            if ($required && count($normalized) === 0) {
+                throw new RuntimeException('AI 返回的 '.$kind.' 资产为空，请重新拆解脚本');
+            }
+
+            return $normalized;
+        };
+
+        return [
+            'characters' => $normalizeList($rawAssets['characters'], '角色', ['name', 'role', 'visual', 'personality', 'notes'], true),
+            'scenes' => $normalizeList($rawAssets['scenes'] ?? [], '场景', ['name', 'visual', 'usage']),
+            'props' => $normalizeList($rawAssets['props'] ?? [], '道具', ['name', 'visual', 'usage']),
+            'costumes' => $normalizeList($rawAssets['costumes'] ?? [], '服装', ['name', 'visual', 'usage']),
         ];
     }
 
