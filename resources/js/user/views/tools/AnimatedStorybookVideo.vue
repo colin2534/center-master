@@ -1053,6 +1053,14 @@ function promptWithCurrentAssetConstraints(shot: Pick<Shot, 'prompt' | 'english'
   ].filter(Boolean).join('\n\n');
 }
 
+function animationPromptWithCurrentAssetConstraints(shot: Pick<Shot, 'animationPrompt' | 'english' | 'scene' | 'linkedAssets'>) {
+  return [
+    shot.animationPrompt,
+    currentAssetGenerationConstraints(),
+    '执行规则：当前已确认资产高于动画提示词中的旧描述。若两者冲突，必须以当前资产和已确认首帧图为准；不得沿用旧故事角色、服装、场景或道具。',
+  ].filter(Boolean).join('\n\n');
+}
+
 function persistAssetEdits() {
   shots.value.forEach((shot) => {
     if (!shot.animationPromptEdited && !shot.animationPromptApproved) {
@@ -1465,10 +1473,10 @@ function applyWholeStoryPlan(targetShots: Shot[], preserveManualAnimation = true
   targetShots.forEach((shot, index) => {
     shot.chinese = shot.chinese || inferChineseSubtitle(shot.english);
     shot.linkedAssets = shot.linkedAssets || inferLinkedAssets(shot.english, shot.kind);
-    if (!shot.storyFactEdited) {
+    if (!shot.storyFact.trim()) {
       shot.storyFact = wholePlan[index]?.storyFact || inferStoryFact(shot, index, targetShots);
     }
-    if (!shot.animationBeatsEdited) {
+    if (!shot.animationBeats.trim()) {
       shot.animationBeats = wholePlan[index]?.animationBeats || inferPerformanceBeats(shot.english, currentShotVisualSource(shot), shot.prompt);
     }
     if (!preserveManualAnimation || (!shot.animationPromptEdited && !shot.animationPromptApproved)) {
@@ -1526,7 +1534,7 @@ function currentScriptFingerprint() {
 function resetForNewScript(showMessage = true) {
   if (currentScriptFingerprint() === plannedScriptFingerprint.value) return;
 
-  rebuildAssetsFromCurrentScript(false);
+  clearAssetsForNewScript();
   shots.value = [];
   selectedShotId.value = 1;
   assetPackageUrl.value = '';
@@ -1536,33 +1544,12 @@ function resetForNewScript(showMessage = true) {
   if (showMessage) showNotice('检测到新脚本，已清空旧分镜和素材；请重新生成完整故事计划。');
 }
 
-function rebuildAssetsFromCurrentScript(showMessage = true) {
-  const inferredCharacters = inferCharactersFromScript(scriptText.value);
-  const inferredScenes = inferScenesFromScript(scriptText.value);
-  const inferredProps = inferPropsFromScript(scriptText.value);
-  const inferredCostumes = inferCostumesFromScript(scriptText.value);
+function clearAssetsForNewScript() {
   const profile = relevantSeriesDefaults(scriptText.value);
-
-  if (isDefaultLittleFoxScript()) {
-    characters.value = profile ? mergeAssetsById(profile.characters, createDefaultCharacters()) : createDefaultCharacters();
-    scenes.value = profile ? mergeAssetsById(profile.scenes, createDefaultScenes()) : createDefaultScenes();
-    props.value = profile ? mergeAssetsById(profile.props, createDefaultProps()) : createDefaultProps();
-    costumes.value = profile ? mergeAssetsById(profile.costumes, createDefaultCostumes()) : createDefaultCostumes();
-  } else {
-    characters.value = profile ? mergeAssetsById(profile.characters, inferredCharacters) : inferredCharacters;
-    scenes.value = profile ? mergeAssetsById(profile.scenes, inferredScenes) : inferredScenes;
-    props.value = profile ? mergeAssetsById(profile.props, inferredProps) : inferredProps;
-    costumes.value = profile ? mergeAssetsById(profile.costumes, inferredCostumes) : inferredCostumes;
-  }
-
-  shots.value.forEach((shot) => {
-    shot.linkedAssets = inferLinkedAssets(shot.english, shot.kind);
-    shot.prompt = buildPrompt(shot.english, shot.scene, shot.emotion, shot.linkedAssets, shot.kind);
-    shot.prepared = false;
-  });
-
-  saveDraft(false);
-  if (showMessage) showNotice(profile ? '已保留与当前脚本匹配的系列默认资产，并重建其余资产' : '已按当前脚本重建风格资产');
+  characters.value = cloneList(profile?.characters || []);
+  scenes.value = cloneList(profile?.scenes || []);
+  props.value = cloneList(profile?.props || []);
+  costumes.value = cloneList(profile?.costumes || []);
 }
 
 function applyLittleFoxReferenceImages(force = false) {
@@ -1643,7 +1630,6 @@ async function rebuildShots() {
   }
 
   resetForNewScript(false);
-  rebuildAssetsFromCurrentScript(false);
   const isDefaultScript = isDefaultLittleFoxScript();
 
   try {
@@ -1715,7 +1701,7 @@ function refreshSelectedPrompt() {
 }
 
 function refreshShotPrompt(shot: Shot) {
-  shot.linkedAssets = inferLinkedAssets(shot.english, shot.kind);
+  shot.linkedAssets = shot.linkedAssets.trim() || inferLinkedAssets(shot.english, shot.kind);
   shot.prompt = enforceImagePromptConsistency({
     ...shot,
     prompt: buildPrompt(shot.english, shot.scene, shot.emotion, shot.linkedAssets, shot.kind),
@@ -1851,6 +1837,8 @@ function markShotPlanEdited(shot: Shot, options: { promptChanged?: boolean; text
     shot.chinese = inferChineseSubtitle(shot.english);
   }
   if (options.textChanged) {
+    shot.storyFact = '';
+    shot.animationBeats = '';
     shot.storyFactEdited = false;
     shot.animationBeatsEdited = false;
   }
@@ -1998,7 +1986,7 @@ async function generateShotVideo(shot: Shot) {
         model: defaultVideoModel,
         model_config: videoModelPayload(),
         image_url: shot.imageUrl,
-        prompt: shot.animationPrompt,
+        prompt: animationPromptWithCurrentAssetConstraints(shot),
         aspect_ratio: videoAspectRatioValue(),
         duration: videoDuration.value,
         resolution: videoResolution.value,
@@ -2682,8 +2670,8 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
               <button v-for="tab in assetTabs" :key="tab.key" class="rounded-xl px-4 py-2 text-sm font-black transition" :class="activeAssetTab === tab.key ? 'bg-slate-950 text-white' : 'bg-slate-100 text-slate-500'" @click="activeAssetTab = tab.key">
                 {{ tab.label }}
               </button>
-              <button class="rounded-xl border border-violet-200 bg-violet-50 px-4 py-2 text-sm font-black text-violet-700 transition hover:bg-violet-100" @click="rebuildAssetsFromCurrentScript(true)">
-                按脚本重建资产
+              <button class="rounded-xl border border-violet-200 bg-violet-50 px-4 py-2 text-sm font-black text-violet-700 transition hover:bg-violet-100" :disabled="storyPlanning" @click="rebuildShots">
+                AI 重建完整计划
               </button>
             </div>
 
