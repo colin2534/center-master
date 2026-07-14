@@ -295,7 +295,9 @@ class StorybookVideoController extends Controller
                 ],
             ]);
         } catch (Throwable $e) {
-            return response()->json(['code' => 500, 'msg' => $e->getMessage()], 500);
+            Log::warning('Animated storybook video submission failed', ['message' => $e->getMessage()]);
+
+            return response()->json(['code' => 500, 'msg' => $this->formatAnimatedShotError($e)], 500);
         }
     }
 
@@ -322,7 +324,9 @@ class StorybookVideoController extends Controller
                 'data' => $data,
             ]);
         } catch (Throwable $e) {
-            return response()->json(['code' => 500, 'msg' => $e->getMessage()], 500);
+            Log::warning('Animated storybook video status check failed', ['message' => $e->getMessage()]);
+
+            return response()->json(['code' => 500, 'msg' => $this->formatAnimatedShotError($e)], 500);
         }
     }
 
@@ -366,7 +370,9 @@ class StorybookVideoController extends Controller
                 'data' => $data,
             ]);
         } catch (Throwable $e) {
-            return response()->json(['code' => 500, 'msg' => $e->getMessage()], 500);
+            Log::warning('Animated storybook configured video status check failed', ['message' => $e->getMessage()]);
+
+            return response()->json(['code' => 500, 'msg' => $this->formatAnimatedShotError($e)], 500);
         }
     }
 
@@ -504,7 +510,9 @@ class StorybookVideoController extends Controller
                 ],
             ]);
         } catch (Throwable $e) {
-            return response()->json(['code' => 500, 'msg' => 'Asset package failed: '.$e->getMessage()], 500);
+            Log::warning('Animated storybook asset package failed', ['message' => $e->getMessage()]);
+
+            return response()->json(['code' => 500, 'msg' => '素材包生成失败，请稍后重试。'], 500);
         }
     }
 
@@ -677,7 +685,30 @@ class StorybookVideoController extends Controller
             return 'AI 服务暂时没有响应，系统已自动重试一次仍未成功。请稍后再试；本次不会扣除拆解费用。';
         }
 
-        return $message;
+        if (Str::contains($normalized, ['not configured', 'api key', 'configuration'])) {
+            return 'AI 服务暂不可用，请联系开发者处理。';
+        }
+
+        if (Str::contains($normalized, ['json', '图片提示词', 'assets', '分镜'])) {
+            return 'AI 返回的拆解结果不完整，请重新拆解脚本。';
+        }
+
+        return 'AI 故事计划暂时生成失败，请稍后重试；本次不会扣除拆解费用。';
+    }
+
+    private function formatAnimatedShotError(Throwable $exception): string
+    {
+        $message = Str::lower($exception->getMessage());
+
+        if ($exception instanceof ConnectionException || Str::contains($message, ['curl error 28', 'timed out', 'timeout'])) {
+            return '动画生成服务响应超时，请稍后重试。本次不会扣除生成费用。';
+        }
+
+        if (Str::contains($message, ['not configured', 'api key', 'configuration'])) {
+            return '动画服务暂不可用，请联系开发者处理。';
+        }
+
+        return '动画任务暂时无法完成，请稍后重试。';
     }
 
     private function splitStoryScript(string $script): array
@@ -1603,13 +1634,12 @@ class StorybookVideoController extends Controller
                         'early_stop_threshold' => 1,
                     ]);
             } catch (ConnectionException $e) {
-                throw new RuntimeException('Fish Audio 连接失败：请确认服务器代理正在运行后重试。'.$e->getMessage(), 0, $e);
+                throw new RuntimeException('语音生成服务连接失败，请稍后重试。', 0, $e);
             }
 
             $contentType = (string) $response->header('Content-Type', '');
             if (!$response->successful() || str_contains($contentType, 'application/json') || $response->body() === '') {
-                $message = $response->json('message') ?: $response->json('error.message') ?: 'Voice generation failed. Check Fish Audio network or proxy settings.';
-                throw new RuntimeException((string) $message);
+                throw new RuntimeException('语音生成服务暂时无法完成，请稍后重试。');
             }
 
             $path = $workDir.DIRECTORY_SEPARATOR.sprintf('voice_%03d.mp3', (int) $shot['index']);
@@ -2222,16 +2252,9 @@ ASS;
 
     private function formatAssembleError(Throwable $e): string
     {
-        $message = trim($e->getMessage());
-        if ($message === '') {
-            $message = 'Unknown error.';
-        }
+        Log::warning('Storybook video assembly failed', ['message' => $e->getMessage()]);
 
-        if (str_starts_with($message, 'Video assembly failed')) {
-            return $message;
-        }
-
-        return 'Video assembly failed: '.$message;
+        return '视频组装暂时失败，请检查已确认的素材后稍后重试。';
     }
 
     private function voiceApiKey(): string
