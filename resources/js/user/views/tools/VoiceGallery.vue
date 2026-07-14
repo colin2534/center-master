@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import axios from 'axios';
-import { Copy, Heart, Mic2, RefreshCw, Search, Star } from 'lucide-vue-next';
+import { Copy, Heart, Mic2, PlayCircle, RefreshCw, Search } from 'lucide-vue-next';
 import { computed, onMounted, ref } from 'vue';
 
 type VoiceItem = {
@@ -21,6 +21,7 @@ const error = ref('');
 const notice = ref('');
 const keyword = ref('');
 const activeCategory = ref('全部');
+const previewUrls = ref<Record<number, string>>({});
 
 const categories = computed(() => ['全部', ...Array.from(new Set(voices.value.map((item) => item.category || '通用')))]);
 const filteredVoices = computed(() => {
@@ -72,6 +73,13 @@ async function toggleFavorite(voice: VoiceItem) {
   } catch (e: any) {
     error.value = e?.response?.data?.message || e?.message || '收藏失败';
   }
+}
+
+async function previewVoice(voice: VoiceItem) {
+  if (previewUrls.value[voice.id]) return;
+  if (!voice.sample_url) return;
+  previewUrls.value = { ...previewUrls.value, [voice.id]: voice.sample_url };
+  window.setTimeout(() => document.querySelector<HTMLAudioElement>(`#voice-preview-${voice.id}`)?.play(), 0);
 }
 
 onMounted(loadVoices);
@@ -153,9 +161,11 @@ onMounted(loadVoices);
           <button class="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2 text-xs font-black text-white" @click="copyId(voice)">
             <Copy :size="14" /> 复制 ID
           </button>
-          <a v-if="voice.sample_url" :href="voice.sample_url" target="_blank" class="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-2 text-xs font-black text-slate-600">
-            <Star :size="14" /> 试听
-          </a>
+          <button v-if="voice.sample_url && !previewUrls[voice.id]" class="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-4 py-2 text-xs font-black text-slate-600" @click="previewVoice(voice)">
+            <PlayCircle :size="14" />试听
+          </button>
+          <audio v-if="previewUrls[voice.id]" :id="`voice-preview-${voice.id}`" :src="previewUrls[voice.id]" controls class="w-full"></audio>
+          <span v-if="!voice.sample_url" class="inline-flex items-center rounded-xl bg-slate-100 px-3 py-2 text-xs font-bold text-slate-400">试听准备中</span>
         </div>
       </article>
 

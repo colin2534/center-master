@@ -16,6 +16,7 @@ return [
     'base_url' => rtrim(env('VOICE_CLONE_API_BASE_URL', 'https://api.fish.audio'), '/'),
     'create_model_path' => env('VOICE_CLONE_CREATE_MODEL_PATH', '/model'),
     'tts_path' => env('VOICE_CLONE_TTS_PATH', '/v1/tts'),
+    'asr_path' => env('VOICE_CLONE_ASR_PATH', '/v1/asr'),
     'tts_model' => env('VOICE_CLONE_TTS_MODEL', 's2-pro'),
     'connect_timeout' => (int) env('VOICE_CLONE_CONNECT_TIMEOUT', 60),
     'timeout' => (int) env('VOICE_CLONE_TIMEOUT', 300),

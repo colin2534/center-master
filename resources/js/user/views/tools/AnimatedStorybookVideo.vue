@@ -7,6 +7,7 @@ import {
   Copy,
   FileText,
   Image as ImageIcon,
+  LibraryBig,
   Loader2,
   Music2,
   PlayCircle,
@@ -18,6 +19,12 @@ import {
   Volume2,
   Wand2,
 } from 'lucide-vue-next';
+
+const workbenchProps = withDefaults(defineProps<{
+  staticMode?: boolean;
+}>(), {
+  staticMode: false,
+});
 
 type CharacterCard = {
   id: string;
@@ -75,6 +82,19 @@ type Shot = {
   animationBeatsEdited?: boolean;
 };
 
+type ImportedContentMaterial = {
+  id: number;
+  title?: string;
+  source_platform: string;
+  source_url?: string;
+  author_name?: string;
+  tags?: string[];
+  original_text?: string;
+  transcript?: string;
+  cleaned_text?: string;
+  status: string;
+};
+
 type AiStoryPlanShot = {
   id: number;
   kind?: Shot['kind'];
@@ -122,8 +142,8 @@ type VideoModelWorkbenchConfig = {
   extra_headers_json: string;
 };
 
-const storageKey = 'jingbei_animated_storybook_video_draft_v1';
-const seriesDefaultAssetsKey = 'jingbei_animated_storybook_series_default_assets_v1';
+const storageKey = workbenchProps.staticMode ? 'jingbei_static_storybook_video_draft_v1' : 'jingbei_animated_storybook_video_draft_v1';
+const seriesDefaultAssetsKey = workbenchProps.staticMode ? 'jingbei_static_storybook_series_default_assets_v1' : 'jingbei_animated_storybook_series_default_assets_v1';
 const animationPromptVersion = 9;
 const builtInBgm = {
   name: '快乐学英语内置 BGM',
@@ -175,7 +195,7 @@ const assetTabs = [
   { key: 'costumes', label: '服装' },
 ] as const;
 
-const stageItems = [
+const animatedStageItems = [
   { key: 'script', label: '01 脚本拆解', icon: BookOpen, desc: '正文、台词、分镜' },
   { key: 'assets', label: '02 风格资产', icon: Wand2, desc: '角色、场景、道具' },
   { key: 'shots', label: '03 分镜列表', icon: FileText, desc: '审阅提示词、生图与确认' },
@@ -185,18 +205,37 @@ const stageItems = [
   { key: 'publish', label: '07 发布素材', icon: Clapperboard, desc: '标题、简介、标签' },
 ] as const;
 
+const stageItems = computed(() => workbenchProps.staticMode
+  ? [
+      { key: 'script', label: '01 脚本拆解', icon: BookOpen, desc: '正文、台词、分镜' },
+      { key: 'assets', label: '02 风格资产', icon: Wand2, desc: '角色、场景、道具' },
+      { key: 'shots', label: '03 分镜列表', icon: FileText, desc: '审阅提示词、生图与确认' },
+      { key: 'audio', label: '04 声音字幕', icon: Volume2, desc: 'BGM、朗读、字幕' },
+      { key: 'output', label: '05 组装输出', icon: PlayCircle, desc: '素材包与 MP4' },
+      { key: 'publish', label: '06 发布素材', icon: Clapperboard, desc: '标题、简介、标签' },
+    ]
+  : animatedStageItems,
+);
+
 const columnName = ref('鲸贝英语故事');
-const aspectRatio = ref('16:9 横屏');
-const productionMode = ref('首帧表演动画');
+const aspectRatio = ref(workbenchProps.staticMode ? '9:16 竖屏' : '16:9 横屏');
+const productionMode = ref(workbenchProps.staticMode ? '静态竖版分镜图' : '首帧表演动画');
 const outputPlatform = ref('抖音 / 小红书');
 const scriptText = ref(defaultScript);
+const materialImporterOpen = ref(false);
+const materialImporterLoading = ref(false);
+const materialImporterError = ref('');
+const materialImporterKeyword = ref('');
+const materialImporterItems = ref<ImportedContentMaterial[]>([]);
+const importedMaterial = ref<ImportedContentMaterial | null>(null);
 const openingTitleEn = ref('Little Fox Learns to Say No');
 const openingTitleCn = ref('小狐狸学会说“不”');
 const endingLineEn = ref('Can you be brave enough to say "no"?');
 const endingLineCn = ref('你也能勇敢地说“不”吗？');
 const legacyStyleAnchor = '16:9 横屏儿童英语绘本画面。角色主体偏大，轮廓线条清晰，表情明确，色彩明亮温暖，有手绘纸感和轻水彩质感，但不要泥版画质感。小狐狸固定形象：橙色毛发、白色脸颊和白尾尖、黄色上衣、蓝色背带裤、红白格围巾、棕色小鞋。画面干净、可爱、适合短视频竖屏中展示横屏画面。不要文字、不要水印、不要乱码。';
 const digitalComicStyleAnchor = '高清横屏 16:9 儿童英语绘本动画风格。主体角色必须清晰突出，使用干净明确的深棕色或深灰色轮廓线，边缘清楚，五官大而可爱，表情明确，角色站在前景。背景保持温馨森林绘本感，但降低细节密度，背景略柔和、低对比，不抢主体。角色颜色鲜明，背景比角色更暗、更柔和，避免角色和背景同色系融合。小狐狸固定形象：橙色毛发、白色脸颊和白尾尖、黄色上衣、蓝色背带裤、红白格围巾、棕色小鞋。角色占画面高度 45%-60%，主体完整，不被字幕遮挡。整体明亮、童真、治愈，但主体必须第一眼被看到。关键词：children storybook animation, clear character silhouette, clean outline, cute expressive eyes, soft painted background, subject separation, gentle cinematic lighting。禁止文字、水印、乱码。';
-const defaultStyleAnchor = legacyStyleAnchor;
+const staticPortraitStyleAnchor = '9:16 竖版儿童英语绘本插画风格，适合抖音与小红书。主体角色占画面高度 55%-70%，轮廓清晰、五官可爱、表情明确，保持手绘纸感和温暖轻水彩质感。背景要有真实的故事氛围和前中后景层次，但降低细节密度与对比度，不抢主体；角色与背景要有清楚的明暗和色彩分离。画面留出上方或下方干净区域给后期字幕使用。不要文字、字幕、logo、水印或乱码。';
+const defaultStyleAnchor = workbenchProps.staticMode ? staticPortraitStyleAnchor : legacyStyleAnchor;
 const styleAnchor = ref(defaultStyleAnchor);
 const openingTitleEnabled = ref(false);
 const openingTitleText = ref('Little Fox Learns to Say No');
@@ -208,7 +247,7 @@ const openingTitleBgOpacity = ref(28);
 const openingTitleDuration = ref(3);
 
 const imageModel = ref('gpt-image-2');
-const imageSize = ref('1536x1024');
+const imageSize = ref(workbenchProps.staticMode ? '1024x1536' : '1536x1024');
 const imageQuality = ref('auto');
 const batchGenerating = ref(false);
 const batchProgress = ref('');
@@ -371,6 +410,19 @@ function relevantSeriesDefaults(script: string): SeriesDefaultAssets | null {
     props: profile.props.filter((item) => seriesAssetMatchesScript(item, script)),
     costumes: profile.costumes.filter((item) => seriesAssetMatchesScript(item, script)),
   };
+}
+
+function storyPlanAssetSummary() {
+  // A fresh story plan must not inherit whatever happened to be open in the draft.
+  // Only explicitly saved defaults that are provably mentioned in this script may be supplied.
+  const defaults = relevantSeriesDefaults(scriptText.value);
+  if (!defaults) return '';
+
+  const characterText = defaults.characters.map((item) => `${item.name}: ${item.visual}; 性格: ${item.personality}`).join('\n');
+  const sceneText = defaults.scenes.map((item) => `${item.name}: ${item.visual}; 用途: ${item.usage}`).join('\n');
+  const propText = defaults.props.map((item) => `${item.name}: ${item.visual}; 用途: ${item.usage}`).join('\n');
+  const costumeText = defaults.costumes.map((item) => `${item.name}: ${item.visual}; 用途: ${item.usage}`).join('\n');
+  return `用户明确保留且与当前脚本匹配的系列资产：\n角色：${characterText}\n场景：${sceneText}\n道具：${propText}\n服装：${costumeText}`;
 }
 
 function loadSeriesDefaultAssets() {
@@ -581,6 +633,7 @@ const videoApprovedCount = computed(() => shots.value.filter((item) => item.vide
 const totalDuration = computed(() => Math.round(shots.value.reduce((sum, item) => sum + item.duration, 0)));
 const readyForStaticCompose = computed(() => shots.value.length > 0 && imageApprovedCount.value === shots.value.length);
 const readyForAnimatedCompose = computed(() => readyForStaticCompose.value && videoApprovedCount.value === shots.value.length);
+const readyForOutput = computed(() => workbenchProps.staticMode ? readyForStaticCompose.value : readyForAnimatedCompose.value);
 const currentAssetList = computed(() => {
   if (activeAssetTab.value === 'scenes') return scenes.value;
   if (activeAssetTab.value === 'props') return props.value;
@@ -1531,7 +1584,7 @@ function currentScriptFingerprint() {
   return splitScript(scriptText.value).join('\n');
 }
 
-function resetForNewScript(showMessage = true) {
+function resetForNewScript(showMessage = true, preserveImportedMaterial = false) {
   if (currentScriptFingerprint() === plannedScriptFingerprint.value) return;
 
   clearAssetsForNewScript();
@@ -1539,9 +1592,51 @@ function resetForNewScript(showMessage = true) {
   selectedShotId.value = 1;
   assetPackageUrl.value = '';
   videoUrl.value = '';
+  if (!preserveImportedMaterial) importedMaterial.value = null;
   updatePublishMaterialsFromScript();
   saveDraft(false);
   if (showMessage) showNotice('检测到新脚本，已清空旧分镜和素材；请重新生成完整故事计划。');
+}
+
+async function loadMaterialImporter(preselectId?: string | null) {
+  materialImporterLoading.value = true;
+  materialImporterError.value = '';
+  try {
+    const params = new URLSearchParams({ status: 'library', per_page: '50' });
+    if (materialImporterKeyword.value.trim()) params.set('q', materialImporterKeyword.value.trim());
+    const response = await fetch(`/user/content-materials?${params.toString()}`, { headers: { Accept: 'application/json' } });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || payload?.status !== 'success') throw new Error(payload?.message || '素材库读取失败');
+    materialImporterItems.value = Array.isArray(payload?.data?.items) ? payload.data.items : [];
+    if (preselectId) {
+      const selected = materialImporterItems.value.find((item) => String(item.id) === String(preselectId));
+      if (selected) importedMaterial.value = selected;
+    }
+  } catch (error: any) {
+    materialImporterError.value = error?.message || '素材库读取失败，请稍后重试。';
+  } finally {
+    materialImporterLoading.value = false;
+  }
+}
+
+async function openMaterialImporter(preselectId?: string | null) {
+  materialImporterOpen.value = true;
+  await loadMaterialImporter(preselectId);
+}
+
+function importMaterialAsScript(material: ImportedContentMaterial) {
+  const sourceText = String(material.cleaned_text || material.transcript || material.original_text || '').trim();
+  if (!sourceText) {
+    materialImporterError.value = '这条素材还没有正文或字幕。请先补充转录内容后再导入。';
+    return;
+  }
+
+  scriptText.value = sourceText;
+  importedMaterial.value = material;
+  resetForNewScript(false, true);
+  materialImporterOpen.value = false;
+  showNotice(`已从素材库导入“${material.title || '未命名素材'}”，请生成完整故事计划后再进入后续步骤。`);
+  saveDraft(false);
 }
 
 function clearAssetsForNewScript() {
@@ -1642,7 +1737,7 @@ async function rebuildShots() {
       body: JSON.stringify({
         script: scriptText.value,
         style_anchor: styleAnchor.value,
-        asset_summary: assetSummary(),
+        asset_summary: storyPlanAssetSummary(),
       }),
     });
 
@@ -2124,7 +2219,7 @@ function clearBgm() {
 }
 
 async function assembleVideo() {
-  if (!readyForAnimatedCompose.value || assembling.value) return;
+  if (!readyForOutput.value || assembling.value) return;
 
   assembling.value = true;
   assembleError.value = '';
@@ -2136,7 +2231,7 @@ async function assembleVideo() {
   if (bgmFile.value) form.append('bgm', bgmFile.value);
 
   try {
-    const response = await fetch('/user/animated-storybook-video/assemble', {
+    const response = await fetch(workbenchProps.staticMode ? '/user/storybook-video/assemble' : '/user/animated-storybook-video/assemble', {
       method: 'POST',
       headers: {
         Accept: 'application/json',
@@ -2201,7 +2296,7 @@ function animatedOutputPayload() {
 }
 
 async function packageAssets() {
-  if (!readyForAnimatedCompose.value || packagingAssets.value) return;
+  if (!readyForOutput.value || packagingAssets.value) return;
 
   packagingAssets.value = true;
   assembleError.value = '';
@@ -2212,7 +2307,7 @@ async function packageAssets() {
   if (bgmFile.value) form.append('bgm', bgmFile.value);
 
   try {
-    const response = await fetch('/user/animated-storybook-video/package-assets', {
+    const response = await fetch(workbenchProps.staticMode ? '/user/storybook-video/package-assets' : '/user/animated-storybook-video/package-assets', {
       method: 'POST',
       headers: {
         Accept: 'application/json',
@@ -2284,6 +2379,7 @@ function saveDraft(withNotice = true) {
       outputPlatform: outputPlatform.value,
       styleAnchor: styleAnchor.value,
       scriptText: scriptText.value,
+      importedMaterial: importedMaterial.value,
       plannedScriptFingerprint: plannedScriptFingerprint.value,
       openingTitleEn: openingTitleEn.value,
       openingTitleCn: openingTitleCn.value,
@@ -2400,6 +2496,7 @@ function loadDraft() {
     const savedStyleAnchor = String(data.styleAnchor || '').trim();
     styleAnchor.value = savedStyleAnchor === '' || savedStyleAnchor === legacyStyleAnchor || savedStyleAnchor === digitalComicStyleAnchor ? defaultStyleAnchor : savedStyleAnchor;
     scriptText.value = data.scriptText ?? scriptText.value;
+    importedMaterial.value = data.importedMaterial && typeof data.importedMaterial === 'object' ? data.importedMaterial : null;
     plannedScriptFingerprint.value = String(data.plannedScriptFingerprint || (Array.isArray(data.shots) && data.shots.length > 0 ? currentScriptFingerprint() : ''));
     openingTitleEn.value = data.openingTitleEn ?? openingTitleEn.value;
     openingTitleCn.value = data.openingTitleCn ?? openingTitleCn.value;
@@ -2462,7 +2559,11 @@ function loadDraft() {
   }
 }
 
-onMounted(loadDraft);
+onMounted(async () => {
+  await loadDraft();
+  const materialId = new URLSearchParams(window.location.search).get('material');
+  if (materialId) await openMaterialImporter(materialId);
+});
 
 watch(
   [
@@ -2521,11 +2622,11 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
         <div>
           <div class="inline-flex items-center gap-2 rounded-full bg-cyan-50 px-3 py-1 text-xs font-black text-cyan-700">
             <BookOpen :size="14" />
-            动画绘本
+            {{ workbenchProps.staticMode ? '静态绘本' : '动画绘本' }}
           </div>
-          <h1 class="mt-3 text-3xl font-black tracking-tight">动画绘本工作台</h1>
+          <h1 class="mt-3 text-3xl font-black tracking-tight">{{ workbenchProps.staticMode ? '绘本视频工作台' : '动画绘本工作台' }}</h1>
           <p class="mt-2 max-w-3xl text-sm leading-6 text-slate-500">
-            在同一个页面完成脚本拆分、资产确认、GPT 图片生成、首帧图生轻动画、声音字幕和 MP4 组装。
+            {{ workbenchProps.staticMode ? '在同一个页面完成脚本拆分、资产确认、竖版图片生成、声音字幕、素材包下载与 MP4 组装。' : '在同一个页面完成脚本拆分、资产确认、GPT 图片生成、首帧图生轻动画、声音字幕和 MP4 组装。' }}
           </p>
         </div>
         <div class="flex flex-wrap gap-2">
@@ -2547,21 +2648,21 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
       <div class="grid gap-6 xl:grid-cols-[260px_minmax(0,1fr)_320px]">
         <aside class="space-y-4 xl:sticky xl:top-6 xl:self-start">
           <section class="rounded-[1.5rem] border border-slate-100 bg-white p-4 shadow-sm">
-            <div class="mb-4 text-sm font-black text-slate-950">动画绘本 SOP</div>
+            <div class="mb-4 text-sm font-black text-slate-950">{{ workbenchProps.staticMode ? '静态绘本 SOP' : '动画绘本 SOP' }}</div>
             <div class="space-y-2">
               <button
                 v-for="item in stageItems"
                 :key="item.key"
                 class="w-full rounded-2xl border p-3 text-left transition"
-                :class="activeStage === item.key ? 'border-cyan-300 bg-cyan-50 shadow-sm' : 'border-slate-100 bg-white hover:bg-slate-50'"
-                @click="activeStage = item.key"
+                :class="activeStage === (item.key as StageKey) ? 'border-cyan-300 bg-cyan-50 shadow-sm' : 'border-slate-100 bg-white hover:bg-slate-50'"
+                @click="activeStage = item.key as StageKey"
               >
                 <div class="flex items-center justify-between gap-2">
                   <div class="flex items-center gap-2">
                     <component :is="item.icon" class="text-cyan-600" :size="17" />
                     <span class="text-sm font-black text-slate-900">{{ item.label }}</span>
                   </div>
-                  <span class="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-black text-slate-500">{{ stageStatus(item.key) }}</span>
+                  <span class="rounded-full bg-slate-100 px-2 py-1 text-[10px] font-black text-slate-500">{{ stageStatus(item.key as StageKey) }}</span>
                 </div>
                 <div class="mt-1 pl-7 text-xs text-slate-400">{{ item.desc }}</div>
               </button>
@@ -2579,13 +2680,13 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                 <div class="font-black">图片</div>
                 <p>{{ imageApprovedCount }}/{{ shots.length }} 已确认</p>
               </div>
-              <div class="rounded-2xl bg-violet-50 p-3 text-violet-700">
+              <div v-if="!workbenchProps.staticMode" class="rounded-2xl bg-violet-50 p-3 text-violet-700">
                 <div class="font-black">动画</div>
                 <p>{{ videoApprovedCount }}/{{ shots.length }} 已确认</p>
               </div>
               <div class="rounded-2xl bg-slate-50 p-3 text-slate-600">
                 <div class="font-black">合成</div>
-                <p>不生成片头片尾，视频直接从正文第一句开始。</p>
+                <p>{{ workbenchProps.staticMode ? '竖版图片可直接打包下载，也可在网站内组装为图片切换视频。' : '不生成片头片尾，视频直接从正文第一句开始。' }}</p>
               </div>
             </div>
           </section>
@@ -2599,13 +2700,21 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
               </div>
               <div>
                 <h2 class="font-black text-slate-950">01 脚本输入与完整故事计划</h2>
-                <p class="mt-1 text-xs text-slate-400">输入正文后，一次性生成分镜、字幕、图片提示词、剧情事实和动画动作拆解。</p>
+                <p class="mt-1 text-xs text-slate-400">{{ workbenchProps.staticMode ? '输入正文后，一次性生成资产、分镜、字幕、竖版图片提示词和发布素材。' : '输入正文后，一次性生成分镜、字幕、图片提示词、剧情事实和动画动作拆解。' }}</p>
               </div>
             </div>
             <div class="grid gap-4 lg:grid-cols-[1fr_260px]">
               <label class="block">
-                <span class="text-xs font-black text-slate-400">正文脚本</span>
+                <span class="flex items-center justify-between gap-3 text-xs font-black text-slate-400">
+                  正文脚本
+                  <button type="button" class="inline-flex items-center gap-1 rounded-lg border border-cyan-200 bg-white px-2.5 py-1.5 text-xs font-black text-cyan-700 transition hover:bg-cyan-50" @click="openMaterialImporter()">
+                    <LibraryBig :size="14" /> 从素材库导入
+                  </button>
+                </span>
                 <textarea v-model="scriptText" rows="12" class="mt-2 w-full resize-none rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm leading-7 outline-none focus:border-cyan-300 focus:bg-white" @change="() => resetForNewScript()"></textarea>
+                <p v-if="importedMaterial" class="mt-2 inline-flex items-center gap-1 rounded-lg bg-cyan-50 px-2.5 py-1.5 text-xs font-bold text-cyan-700">
+                  <LibraryBig :size="13" /> 已引用素材：{{ importedMaterial.title || '未命名素材' }}
+                </p>
               </label>
               <div class="space-y-3">
                 <div class="rounded-2xl border border-cyan-100 bg-cyan-50 p-4 text-xs leading-6 text-cyan-800">
@@ -2805,7 +2914,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                   </div>
 
                   <div>
-                    <div class="relative aspect-video overflow-hidden rounded-2xl bg-slate-100">
+                    <div class="relative overflow-hidden rounded-2xl bg-slate-100" :class="workbenchProps.staticMode ? 'aspect-[2/3]' : 'aspect-video'">
                       <div v-if="shot.imageApproved" class="absolute right-2 top-2 z-10 rounded-full bg-cyan-600 px-3 py-1 text-[10px] font-black text-white shadow">
                         已确认
                       </div>
@@ -3269,7 +3378,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                 <Volume2 :size="22" />
               </div>
               <div>
-                <h2 class="font-black text-slate-950">05 声音、BGM 与字幕</h2>
+                <h2 class="font-black text-slate-950">{{ workbenchProps.staticMode ? '04 声音、BGM 与字幕' : '05 声音、BGM 与字幕' }}</h2>
                 <p class="mt-1 text-xs text-slate-400">组装视频时使用这些参数。音色生成依赖当前服务器 Fish Audio 连通性。</p>
               </div>
             </div>
@@ -3333,11 +3442,11 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                 <PlayCircle :size="22" />
               </div>
               <div>
-                <h2 class="font-black text-slate-950">06 组装输出</h2>
-                <p class="mt-1 text-xs text-slate-400">所有分镜动画确认后，点击按钮在网站内生成 MP4。</p>
+                <h2 class="font-black text-slate-950">{{ workbenchProps.staticMode ? '05 组装输出' : '06 组装输出' }}</h2>
+                <p class="mt-1 text-xs text-slate-400">{{ workbenchProps.staticMode ? '所有竖版分镜图确认后，可先下载图片、音频和字幕素材包；也可在网站内生成图片切换 MP4。' : '所有分镜动画确认后，点击按钮在网站内生成 MP4。' }}</p>
               </div>
             </div>
-            <div class="grid gap-4 md:grid-cols-4">
+            <div class="grid gap-4" :class="workbenchProps.staticMode ? 'md:grid-cols-3' : 'md:grid-cols-4'">
               <div class="rounded-2xl bg-slate-50 p-4">
                 <div class="text-xs font-black text-slate-400">镜头数量</div>
                 <div class="mt-2 text-sm font-black">{{ shots.length }} 个镜头</div>
@@ -3351,19 +3460,19 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                 <div class="text-xs font-black text-slate-400">图片确认</div>
                 <div class="mt-2 text-sm font-black">{{ imageApprovedCount }}/{{ shots.length }}</div>
               </div>
-              <div class="rounded-2xl bg-slate-50 p-4">
+              <div v-if="!workbenchProps.staticMode" class="rounded-2xl bg-slate-50 p-4">
                 <div class="text-xs font-black text-slate-400">动画确认</div>
                 <div class="mt-2 text-sm font-black">{{ videoApprovedCount }}/{{ shots.length }}</div>
               </div>
             </div>
 
             <div class="mt-5 flex flex-wrap gap-2">
-              <button class="inline-flex items-center gap-2 rounded-xl bg-cyan-600 px-5 py-3 text-sm font-black text-white disabled:cursor-not-allowed disabled:bg-slate-300" :disabled="!readyForAnimatedCompose || assembling" @click="assembleVideo">
+              <button class="inline-flex items-center gap-2 rounded-xl bg-cyan-600 px-5 py-3 text-sm font-black text-white disabled:cursor-not-allowed disabled:bg-slate-300" :disabled="!readyForOutput || assembling" @click="assembleVideo">
                 <Loader2 v-if="assembling" :size="16" class="animate-spin" />
                 <PlayCircle v-else :size="16" />
                 {{ assembling ? '组装中...' : '组装成视频' }}
               </button>
-              <button class="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-5 py-3 text-sm font-black text-white disabled:cursor-not-allowed disabled:bg-slate-300" :disabled="!readyForAnimatedCompose || packagingAssets" @click="packageAssets">
+              <button class="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-5 py-3 text-sm font-black text-white disabled:cursor-not-allowed disabled:bg-slate-300" :disabled="!readyForOutput || packagingAssets" @click="packageAssets">
                 <Loader2 v-if="packagingAssets" :size="16" class="animate-spin" />
                 <Save v-else :size="16" />
                 {{ packagingAssets ? '打包中...' : '打包下载分镜素材' }}
@@ -3373,7 +3482,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                 复制生产包
               </button>
             </div>
-            <div class="mt-2 text-xs leading-5 text-slate-400">素材包包含逐镜头视频、首帧图、SRT 字幕和元数据；启用配音时会同步生成逐镜头 MP3，方便在剪映里微调。</div>
+            <div class="mt-2 text-xs leading-5 text-slate-400">{{ workbenchProps.staticMode ? '素材包包含逐镜头竖版图片、SRT 字幕和元数据；启用配音时会同步生成逐镜头 MP3，方便在剪映里微调。' : '素材包包含逐镜头视频、首帧图、SRT 字幕和元数据；启用配音时会同步生成逐镜头 MP3，方便在剪映里微调。' }}</div>
 
             <div v-if="assembleError" class="mt-4 rounded-xl border border-red-100 bg-red-50 p-4 text-sm font-bold text-red-600">
               {{ assembleError }}
@@ -3401,7 +3510,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                 <FileText :size="22" />
               </div>
               <div>
-                <h2 class="font-black text-slate-950">07 发布素材</h2>
+                <h2 class="font-black text-slate-950">{{ workbenchProps.staticMode ? '06 发布素材' : '07 发布素材' }}</h2>
                 <p class="mt-1 text-xs text-slate-400">视频生成后，标题、简介和标签也一起沉淀下来。</p>
               </div>
             </div>
@@ -3426,7 +3535,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
         <aside class="space-y-4 xl:sticky xl:top-6 xl:self-start">
           <section class="rounded-[1.5rem] border border-slate-100 bg-white p-4 shadow-sm">
             <div class="mb-3 text-sm font-black">当前镜头预览</div>
-            <div class="relative aspect-video overflow-hidden rounded-2xl bg-slate-100">
+            <div class="relative overflow-hidden rounded-2xl bg-slate-100" :class="workbenchProps.staticMode ? 'aspect-[2/3]' : 'aspect-video'">
               <div v-if="selectedShot?.imageApproved" class="absolute right-2 top-2 z-10 rounded-full bg-cyan-600 px-3 py-1 text-[10px] font-black text-white shadow">
                 已确认
               </div>
@@ -3456,6 +3565,44 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
 
         </aside>
       </div>
+
+      <Teleport to="body">
+        <div v-if="materialImporterOpen" class="fixed inset-0 z-[100] flex items-end bg-slate-950/45 sm:items-center sm:justify-center sm:p-6" @click.self="materialImporterOpen = false">
+          <section class="max-h-[90vh] w-full overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:max-w-3xl sm:rounded-3xl">
+            <header class="flex items-start justify-between border-b border-slate-100 px-5 py-4">
+              <div>
+                <div class="flex items-center gap-2 text-xs font-black text-cyan-700"><LibraryBig :size="15" /> 素材中心</div>
+                <h2 class="mt-1 text-lg font-black text-slate-950">从素材库导入</h2>
+                <p class="mt-1 text-xs leading-5 text-slate-400">仅显示已审核入库的素材。导入后会替换当前正文，并清空旧分镜、图片和动画草稿。</p>
+              </div>
+              <button class="rounded-xl p-2 text-slate-400 transition hover:bg-slate-100" @click="materialImporterOpen = false">关闭</button>
+            </header>
+            <div class="border-b border-slate-100 p-4">
+              <div class="flex gap-2">
+                <input v-model="materialImporterKeyword" class="min-w-0 flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-cyan-300" placeholder="搜索已入库素材" @keyup.enter="loadMaterialImporter()" />
+                <button class="rounded-xl border border-slate-200 px-3 py-2 text-xs font-black text-slate-600 hover:bg-slate-50" @click="loadMaterialImporter()">搜索</button>
+              </div>
+              <p v-if="materialImporterError" class="mt-2 text-xs font-bold text-rose-600">{{ materialImporterError }}</p>
+            </div>
+            <div class="max-h-[56vh] overflow-y-auto p-4">
+              <div v-if="materialImporterLoading" class="flex min-h-40 items-center justify-center text-sm font-bold text-slate-400"><Loader2 :size="17" class="mr-2 animate-spin" />正在读取素材库</div>
+              <div v-else-if="materialImporterItems.length === 0" class="flex min-h-40 flex-col items-center justify-center text-center"><LibraryBig :size="28" class="text-slate-300" /><p class="mt-3 text-sm font-bold text-slate-500">没有符合条件的已入库素材</p><a href="#/assets/materials" class="mt-2 text-xs font-black text-cyan-700 hover:underline" @click="materialImporterOpen = false">去素材中心收录或审核素材</a></div>
+              <div v-else class="space-y-3">
+                <article v-for="item in materialImporterItems" :key="item.id" class="rounded-2xl border border-slate-100 p-4 transition hover:border-cyan-200 hover:bg-cyan-50/30">
+                  <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div class="min-w-0">
+                      <div class="flex flex-wrap items-center gap-2"><span class="rounded bg-cyan-50 px-2 py-1 text-[10px] font-black text-cyan-700">{{ item.source_platform }}</span><span v-for="tag in (item.tags || []).slice(0, 3)" :key="tag" class="rounded bg-slate-100 px-2 py-1 text-[10px] font-black text-slate-500">{{ tag }}</span></div>
+                      <h3 class="mt-2 truncate text-sm font-black text-slate-950">{{ item.title || '未命名素材' }}</h3>
+                      <p class="mt-1 text-xs text-slate-400">{{ item.author_name || '未记录作者' }} · {{ item.cleaned_text || item.transcript || item.original_text ? '可导入文案' : '尚无文案或字幕' }}</p>
+                    </div>
+                    <button class="shrink-0 rounded-xl bg-slate-950 px-3 py-2 text-xs font-black text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300" :disabled="!(item.cleaned_text || item.transcript || item.original_text)" @click="importMaterialAsScript(item)">导入为脚本草稿</button>
+                  </div>
+                </article>
+              </div>
+            </div>
+          </section>
+        </div>
+      </Teleport>
     </div>
   </div>
 </template>

@@ -138,6 +138,26 @@ Route::group([
     $router->get('/local-materials/{source}/{id}', 'LocalMaterialController@show')->where(['source' => '[a-zA-Z0-9_-]+', 'id' => '[a-zA-Z0-9_-]+']);
     $router->get('/local-materials/{source}/{id}/image/{index}', 'LocalMaterialController@image')->where(['source' => '[a-zA-Z0-9_-]+', 'id' => '[a-zA-Z0-9_-]+', 'index' => '[0-9]+']);
 
+    // 素材中心：站内长期沉淀的对标、热点与手动收录素材。
+    $router->get('/content-materials', 'ContentMaterialController@index');
+    $router->post('/content-materials', 'ContentMaterialController@store');
+    $router->get('/content-materials/{id}', 'ContentMaterialController@show')->where('id', '[0-9]+');
+    $router->put('/content-materials/{id}', 'ContentMaterialController@update')->where('id', '[0-9]+');
+    $router->post('/content-materials/{id}/review', 'ContentMaterialController@review')->where('id', '[0-9]+');
+    $router->post('/content-materials/{id}/transcription', 'ContentMaterialTranscriptionController@submit')->where('id', '[0-9]+');
+    $router->get('/content-materials/{id}/transcription', 'ContentMaterialTranscriptionController@status')->where('id', '[0-9]+');
+    $router->delete('/content-materials/{id}', 'ContentMaterialController@destroy')->where('id', '[0-9]+');
+    $router->get('/content-material-folders', 'ContentMaterialFolderController@index');
+    $router->post('/content-material-folders', 'ContentMaterialFolderController@store');
+    $router->put('/content-material-folders/{id}', 'ContentMaterialFolderController@update')->where('id', '[0-9]+');
+    $router->delete('/content-material-folders/{id}', 'ContentMaterialFolderController@destroy')->where('id', '[0-9]+');
+    $router->get('/content-sources', 'ContentSourceController@index');
+    $router->post('/content-sources', 'ContentSourceController@store');
+    $router->put('/content-sources/{id}', 'ContentSourceController@update')->where('id', '[0-9]+');
+    $router->delete('/content-sources/{id}', 'ContentSourceController@destroy')->where('id', '[0-9]+');
+    $router->post('/content-sources/{id}/sync', 'ContentSourceController@sync')->where('id', '[0-9]+');
+    $router->get('/content-trends', 'ContentTrendController@index');
+
     $router->get('/voice-clone/voices', 'VoiceCloneController@voices');
     $router->post('/voice-clone/voices', 'VoiceCloneController@createVoice');
     $router->post('/voice-clone/tts', 'VoiceCloneController@synthesize');
@@ -146,6 +166,7 @@ Route::group([
     $router->delete('/voice-gallery/{id}/favorite', 'VoiceGalleryController@unfavorite')->where('id', '[0-9]+');
     $router->post('/storybook-video/bgm', 'StorybookVideoController@uploadBgm');
     $router->post('/storybook-video/assemble', 'StorybookVideoController@assemble');
+    $router->post('/storybook-video/package-assets', 'StorybookVideoController@packageAnimatedAssets');
     $router->post('/animated-storybook-video/shot-video', 'StorybookVideoController@submitAnimatedShot');
     $router->post('/animated-storybook-video/shot-video/status', 'StorybookVideoController@animatedShotStatusWithConfig');
     $router->get('/animated-storybook-video/shot-video/{taskId}', 'StorybookVideoController@animatedShotStatus')->where('taskId', '[A-Za-z0-9_\\-]+');

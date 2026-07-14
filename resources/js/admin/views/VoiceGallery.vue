@@ -250,9 +250,12 @@ onMounted(loadItems);
             <span class="mb-1 block text-gray-500">标签</span>
             <input v-model="form.tags_text" class="w-full rounded-lg border border-gray-200 px-3 py-2 outline-none focus:border-blue-400" placeholder="宣传片，男声，纪录片" />
           </label>
+          <div class="rounded-lg bg-blue-50 px-3 py-3 text-xs leading-5 text-blue-700">
+            保存新音色时会自动生成一段站内试听并存储。只有手动填入外部试听地址时，才会使用该地址。
+          </div>
           <label class="block text-sm">
-            <span class="mb-1 block text-gray-500">试听 URL</span>
-            <input v-model="form.sample_url" class="w-full rounded-lg border border-gray-200 px-3 py-2 outline-none focus:border-blue-400" placeholder="可选" />
+            <span class="mb-1 block text-gray-500">外部试听 URL（可选）</span>
+            <input v-model="form.sample_url" class="w-full rounded-lg border border-gray-200 px-3 py-2 outline-none focus:border-blue-400" placeholder="留空则自动生成并存储" />
           </label>
           <div class="grid grid-cols-2 gap-3">
             <label class="block text-sm">

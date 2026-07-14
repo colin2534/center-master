@@ -16,9 +16,20 @@ const router = createRouter({
       children: [
         { path: '', name: 'Index', component: () => import('../views/index.vue'), meta: { title: '工作台' } },
         { path: 'ui/preview', name: 'UiDesignPreview', component: () => import('../views/design/UiPreview.vue'), meta: { title: 'UI效果稿' } },
-        { path: 'operation/gemsbaby', name: 'GemsbabyOperationPlan', component: () => import('../views/operation/GemsbabyPlan.vue'), meta: { title: '鲸贝英语运营地图' } },
 
         { path: 'assets/product', name: 'ProductAssets', component: () => import('../views/ai/workflow/personal-info/Index.vue'), meta: { title: '产品资产' } },
+        { path: 'assets/materials', redirect: '/materials/library' },
+        { path: 'materials/library', name: 'ContentMaterialCenter', component: () => import('../views/assets/MaterialCenter.vue'), meta: { title: '素材库' } },
+        {
+          path: 'materials/benchmarks',
+          name: 'BenchmarkAccounts',
+          component: () => import('../views/assets/BenchmarkAccounts.vue'),
+          meta: {
+            title: '对标账号',
+            description: '对标账号将通过 TikHub 持续同步账号资料、最新作品与数据变化；TikHub 服务端凭证已验证，下一步接入账号追踪和首次同步。',
+          },
+        },
+        { path: 'materials/trends', name: 'TrendDiscovery', component: () => import('../views/assets/TrendDiscovery.vue'), meta: { title: '热点发现' } },
         {
           path: 'assets/real-ip',
           name: 'RealIpAssets',
@@ -83,6 +94,7 @@ const router = createRouter({
           },
         },
         { path: 'tools/voice-clone', name: 'VoiceCloneTool', component: () => import('../views/tools/VoiceClone.vue'), meta: { title: '音色克隆' } },
+        { path: 'tools/speech-synthesis', name: 'SpeechSynthesisTool', component: () => import('../views/tools/SpeechSynthesis.vue'), meta: { title: '语音合成' } },
         { path: 'tools/voice-gallery', name: 'VoiceGalleryTool', component: () => import('../views/tools/VoiceGallery.vue'), meta: { title: '声音广场' } },
         { path: 'tools/storybook-video', name: 'StorybookVideoTool', component: () => import('../views/tools/StorybookVideo.vue'), meta: { title: '绘本生成' } },
         { path: 'tools/animated-storybook-video', name: 'AnimatedStorybookVideoTool', component: () => import('../views/tools/AnimatedStorybookVideo.vue'), meta: { title: '动画绘本' } },

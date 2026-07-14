@@ -51,7 +51,6 @@ const usageRate = computed(() => {
 });
 
 const quickActions = [
-  { title: '鲸贝英语运营地图', desc: '按三域渠道执行获客与转化', route: '/operation/gemsbaby' },
   { title: '产品资产', desc: '清洗产品信息与核心母题', route: '/assets/product' },
   { title: '朋友圈', desc: '生成私域信任与转化文案', route: '/ai/workflow?type=private_domain_moments' },
   { title: '小红书', desc: '生成公域种草图文', route: '/ai/workflow?type=xiaohongshu_bomb' },

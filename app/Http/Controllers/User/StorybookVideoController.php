@@ -617,6 +617,7 @@ class StorybookVideoController extends Controller
                     '3. chinese 必须翻译成自然中文，不允许照抄英文。',
                     '4. scene 必须根据当前句子和全故事上下文具体描述画面，不允许使用“亲切互动”“自然互动”等空泛模板。',
                     '4a. 必须先输出 assets 全局资产包：只提取当前脚本实际出现或持续需要的角色、场景、道具、服装。新脚本中没有出现的小狐狸、森林、小鸟等旧资产绝不能输出。角色为小猫、小女孩等新角色时，必须按照脚本事实建立其专属资产卡。',
+                    '4b. current_assets 为空时，表示没有任何可沿用资产。严禁根据旧示例、默认故事或常见模板臆造“小狐狸、小鸟、小兔”等角色；只能从 script_lines 中识别角色和物件。',
                     '5. image_prompt 必须可直接用于生图，明确角色、动作、位置、道具、背景、画风；不得在图片里生成文字、字幕、logo、水印或乱码。',
                     '5a. image_prompt、scene、emotion、linked_assets、story_fact、animation_beats 必须全部使用自然中文撰写，便于用户直接审阅和编辑；英文只允许保留在 english 字段。',
                     '6. story_fact 必须明确当前镜头只发生什么、前后剧情边界是什么，不能提前演后续剧情。',
@@ -666,6 +667,7 @@ class StorybookVideoController extends Controller
         }
 
         $plan = $this->normalizeAnimatedStoryPlan($decoded, $lines);
+        $this->assertPlanMatchesCurrentScript($plan, $script, $assetSummary);
         $usage = data_get($response->json(), 'usage', []);
         $plan['billing'] = app(YunwuBilling::class)->chat(
             $model,
@@ -728,6 +730,36 @@ class StorybookVideoController extends Controller
             ->filter()
             ->values()
             ->all();
+    }
+
+    private function assertPlanMatchesCurrentScript(array $plan, string $script, string $assetSummary): void
+    {
+        if (trim($assetSummary) !== '') {
+            return;
+        }
+
+        $scriptLower = Str::lower($script);
+        $forbidden = [
+            ['aliases' => ['小狐狸', 'little fox'], 'script_terms' => ['小狐狸', '狐狸', 'little fox', ' fox']],
+            ['aliases' => ['小鸟', 'bird'], 'script_terms' => ['小鸟', '鸟', ' bird']],
+            ['aliases' => ['小兔', 'bunny', 'rabbit'], 'script_terms' => ['小兔', '兔子', 'bunny', 'rabbit']],
+        ];
+
+        $planText = json_encode($plan, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES) ?: '';
+        $planLower = Str::lower($planText);
+
+        foreach ($forbidden as $rule) {
+            $appearsInScript = collect($rule['script_terms'])->contains(
+                fn (string $term) => Str::contains($scriptLower, Str::lower($term))
+            );
+            $appearsInPlan = collect($rule['aliases'])->contains(
+                fn (string $term) => Str::contains($planLower, Str::lower($term))
+            );
+
+            if (!$appearsInScript && $appearsInPlan) {
+                throw new RuntimeException('AI 返回了与当前脚本无关的旧角色资产');
+            }
+        }
     }
 
     private function normalizeAnimatedStoryPlan(array $decoded, array $lines): array
@@ -1090,12 +1122,18 @@ class StorybookVideoController extends Controller
     {
         $amount = round((float) ($billing['billable_cost'] ?? 0), 4);
         if ($amount <= 0) {
-            return $billing + ['transaction_id' => null, 'billed_amount' => 0.0];
+            // Some compatible chat providers omit usage and cost fields. Planning is still a paid AI action,
+            // so apply the published minimum instead of silently creating an unbilled request.
+            $amount = round((float) config('ai_gateway.default_chat_cost', 0.01) * 2, 4);
+            $billing['upstream_cost'] = (float) config('ai_gateway.default_chat_cost', 0.01);
+            $billing['billing_multiplier'] = 2;
+            $billing['billable_cost'] = $amount;
+            $billing['source'] = 'minimum_chat_charge';
         }
 
         return DB::transaction(function () use ($userId, $billing, $amount) {
             $wallet = UserWallet::query()->where('id', $userId)->lockForUpdate()->firstOrFail();
-            if (bccomp((string) $wallet->balance, '0', 4) <= 0) {
+            if (bccomp((string) $wallet->balance, (string) $amount, 4) < 0) {
                 throw new RuntimeException('余额不足，请先充值后再生成绘本。');
             }
 

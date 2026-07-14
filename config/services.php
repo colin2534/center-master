@@ -35,4 +35,9 @@ return [
         ],
     ],
 
+    'tikhub' => [
+        'base_url' => env('TIKHUB_BASE_URL', 'https://api.tikhub.io'),
+        'api_key' => env('TIKHUB_API_KEY'),
+    ],
+
 ];

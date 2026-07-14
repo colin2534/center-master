@@ -72,6 +72,9 @@ class UserTransaction extends Model
     /** @var int 语音生成扣费 */
     const TransactionType_Voice = 8;
 
+    /** @var int 素材中心扣费 */
+    const TransactionType_ContentMaterial = 9;
+
     /**
      * 交易类型列表
      */
@@ -83,6 +86,7 @@ class UserTransaction extends Model
         self::TransactionType_SystemGift => '系统赠送',
         self::TransactionType_AiGateway => 'AI中转扣费',
         self::TransactionType_Voice => '语音生成扣费',
+        self::TransactionType_ContentMaterial => '素材中心扣费',
     ];
 
     /**

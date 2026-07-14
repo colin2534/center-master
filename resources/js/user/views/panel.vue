@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import axios from 'axios';
-import { Bot, Camera, ChevronDown, Clock, Database, FileText, Home, Image, KeyRound, LogOut, Menu as MenuIcon, MessageCircle, Mic2, Package, PenTool, Radar, Settings, Sparkles, Smartphone, User, Users, Video, Wallet, X } from 'lucide-vue-next';
+import { Bot, Camera, ChevronDown, Clock, Database, FileText, FolderOpen, Home, Image, KeyRound, LibraryBig, LogOut, Menu as MenuIcon, MessageCircle, Mic2, Package, PenTool, Radar, Settings, Sparkles, Smartphone, User, Users, Video, Wallet, X } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Account } from '@/user/account';
@@ -16,11 +16,10 @@ type MenuItem = {
 const router = useRouter();
 const route = useRoute();
 const mobileMenuOpen = ref(false);
-const expandedMenus = ref<string[]>(['IP资产库', '内容生产', '私域', '半公域', '公域', '附加小工具', '图片生成']);
+const expandedMenus = ref<string[]>(['IP资产库', '素材中心', '内容生产', '私域', '半公域', '公域', '附加小工具', '图片生成']);
 
 const menuItems: MenuItem[] = [
   { title: '工作台', icon: Home, route: '/' },
-  { title: '鲸贝英语运营地图', icon: Radar, route: '/operation/gemsbaby' },
   { title: '模型中转', icon: KeyRound, route: '/settings/api-gateway' },
   {
     title: 'IP资产库',
@@ -28,6 +27,15 @@ const menuItems: MenuItem[] = [
     children: [
       { title: '产品资产', icon: Package, route: '/assets/product' },
       { title: '真人IP资产', icon: User, route: '/assets/real-ip', badge: '即将上线' },
+    ],
+  },
+  {
+    title: '素材中心',
+    icon: LibraryBig,
+    children: [
+      { title: '对标账号', icon: Users, route: '/materials/benchmarks' },
+      { title: '热点发现', icon: Radar, route: '/materials/trends' },
+      { title: '素材库', icon: FolderOpen, route: '/materials/library' },
     ],
   },
   {
@@ -78,8 +86,15 @@ const menuItems: MenuItem[] = [
         ],
       },
       { title: '数字人', icon: Mic2, route: '/tools/digital-human' },
-      { title: '音色克隆', icon: Mic2, route: '/tools/voice-clone' },
-      { title: '声音广场', icon: Mic2, route: '/tools/voice-gallery' },
+      {
+        title: '音色克隆',
+        icon: Mic2,
+        children: [
+          { title: '音色克隆', route: '/tools/voice-clone' },
+          { title: '语音合成', route: '/tools/speech-synthesis' },
+          { title: '声音广场', route: '/tools/voice-gallery' },
+        ],
+      },
       { title: '文案爬取和对标创作', icon: PenTool, route: '/ai/workflow?type=copywriting_extract' },
       { title: 'AI客服', icon: MessageCircle, route: '/tools/wechat-service' },
     ],
