@@ -65,7 +65,7 @@ class StorybookVideoController extends Controller
 
             return response()->json([
                 'code' => 500,
-                'msg' => 'AI 故事计划生成失败：'.$e->getMessage(),
+                'msg' => 'AI 故事计划生成失败：'.$this->formatStoryPlanError($e),
             ], 500);
         }
     }
@@ -594,6 +594,7 @@ class StorybookVideoController extends Controller
         $numberedLines = collect($lines)
             ->map(fn (string $line, int $index) => ($index + 1).'. '.$line)
             ->implode("\n");
+        $maxTokens = min(7200, max(2400, 900 + count($lines) * 420));
 
         $messages = [
             [
@@ -614,7 +615,8 @@ class StorybookVideoController extends Controller
                     '7. animation_beats 必须按 5 秒拆解动作；没有实质剧情动作时，只做眨眼、点头、呼吸、转头、尾巴/耳朵轻动等原地轻表演。',
                     '8. 图生视频提示必须以角色表演为主，不要只写推进、放大、平移。',
                     '9. 如果故事里有奶酪、唱歌、掉落、拿起、跑走等因果动作，必须严格按脚本顺序，不得提前。',
-                    '10. 只输出 JSON，不要 Markdown，不要解释。',
+                    '10. 输出必须紧凑：每个 scene、emotion、linked_assets、story_fact 不超过 70 个中文字符；每个 image_prompt、animation_beats 不超过 150 个中文字符。不要重复全局资产卡的描述。',
+                    '11. 只输出 JSON，不要 Markdown，不要解释。',
                 ]),
             ],
             [
@@ -628,14 +630,16 @@ class StorybookVideoController extends Controller
             ],
         ];
 
-        $response = Http::connectTimeout(30)
-            ->timeout(180)
+        $response = Http::connectTimeout(15)
+            ->timeout(90)
+            ->retry(2, 1200, static fn (Throwable $exception): bool => $exception instanceof ConnectionException)
             ->withToken($apiKey)
             ->withHeaders(['Content-Type' => 'application/json'])
             ->post(rtrim($baseUrl, '/').'/'.ltrim($path ?: '/chat/completions', '/'), [
                 'model' => $model,
                 'messages' => $messages,
                 'temperature' => 0.2,
+                'max_tokens' => $maxTokens,
                 'response_format' => ['type' => 'json_object'],
             ]);
 
@@ -662,6 +666,18 @@ class StorybookVideoController extends Controller
         );
 
         return $plan;
+    }
+
+    private function formatStoryPlanError(Throwable $exception): string
+    {
+        $message = $exception->getMessage();
+        $normalized = Str::lower($message);
+
+        if ($exception instanceof ConnectionException || Str::contains($normalized, ['curl error 28', 'timed out', 'timeout'])) {
+            return 'AI 服务暂时没有响应，系统已自动重试一次仍未成功。请稍后再试；本次不会扣除拆解费用。';
+        }
+
+        return $message;
     }
 
     private function splitStoryScript(string $script): array

@@ -122,6 +122,12 @@ it('records an animated storybook AI planning charge after a successful plan', f
         ->assertJsonPath('data.assets.characters.0.name', '小猫')
         ->assertJsonPath('data.assets.characters.1.name', '小女孩');
 
+    Http::assertSent(function ($request) {
+        return $request->url() === 'https://planner.test/v1/chat/completions'
+            && $request['max_tokens'] >= 2400
+            && $request['response_format']['type'] === 'json_object';
+    });
+
     expect(UserTransaction::query()
         ->where('user_id', $user->id)
         ->whereJsonContains('transaction_data->source', 'animated_storybook_plan')
