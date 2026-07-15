@@ -1098,6 +1098,18 @@ function currentAssetGenerationConstraints() {
   ].join('\n\n');
 }
 
+function currentAnimationAssetConstraints() {
+  return [
+    '动画阶段以已确认首帧为最高优先级。只保持首帧中可见的角色身份、可见服装、构图、颜色、背景和手绘绘本质感。',
+    '如果资产卡、动画提示词和首帧图存在冲突，必须以首帧图的可见状态和遮挡关系为准。',
+    `统一风格锚点：${styleAnchor.value}`,
+    assetSummary(),
+    '服装一致性只适用于首帧中可见的部分。被被子、桌子、草丛、道具、画面边缘或其他物体遮挡的身体、裤子、鞋子、尾巴、手脚等，必须继续保持被遮挡。',
+    '不要为了展示完整服装而让肢体穿透遮挡物、从被子里伸出、从桌子下露出，或新增首帧中没有出现的身体部位。',
+    '睡觉、盖被子、坐在车里、躲在物体后、半身构图等镜头，允许服装和身体被合理遮挡；动作优先使用可见区域的轻微呼吸、眨眼、表情变化、头部小幅移动或环境细动。',
+  ].join('\n\n');
+}
+
 function promptWithCurrentAssetConstraints(shot: Pick<Shot, 'prompt' | 'english' | 'scene' | 'linkedAssets'>) {
   return [
     enforceImagePromptConsistency(shot),
@@ -1109,8 +1121,8 @@ function promptWithCurrentAssetConstraints(shot: Pick<Shot, 'prompt' | 'english'
 function animationPromptWithCurrentAssetConstraints(shot: Pick<Shot, 'animationPrompt' | 'english' | 'scene' | 'linkedAssets'>) {
   return [
     shot.animationPrompt,
-    currentAssetGenerationConstraints(),
-    '执行规则：当前已确认资产高于动画提示词中的旧描述。若两者冲突，必须以当前资产和已确认首帧图为准；不得沿用旧故事角色、服装、场景或道具。',
+    currentAnimationAssetConstraints(),
+    '执行规则：当前已确认首帧图高于资产卡和动画提示词中的旧描述。若两者冲突，必须以首帧图的可见角色、遮挡关系和当前分镜事实为准；不得沿用旧故事角色、服装、场景或道具。',
   ].filter(Boolean).join('\n\n');
 }
 
@@ -1370,7 +1382,7 @@ function buildAnimationPrompt(shot: Pick<Shot, 'english' | 'scene' | 'emotion' |
       ? '剪辑节奏：建议成片取前 4 秒。0-1 秒建立姿态和情绪，1-3 秒完成本镜唯一动作，3-4 秒自然收住；4-5 秒只保持余量，不新增剧情。'
       : '剪辑节奏：本镜包含连续动作或信息变化，建议保留完整 5 秒。按动作拆解完成全镜，但仍不可提前演后续剧情。';
   return [
-    '使用已确认分镜图作为严格首帧。必须保持首帧里的角色外貌、服装、构图、颜色、背景和手绘绘本质感，不要重新设计画面。',
+    '使用已确认分镜图作为严格首帧。必须保持首帧里的角色外貌、可见服装、构图、颜色、背景、遮挡关系和手绘绘本质感，不要重新设计画面。',
     '视频目标：图生视频，5秒，无原生声音。首帧图是视觉锁定依据，不是宽泛参考。',
     '动画重点：做角色表演，而不是简单推镜。主要动作来自眼神、眨眼、头部角度、耳朵、肩膀、手部、姿态、呼吸和情绪停顿。',
     '无关键剧情动作的镜头：允许眨眼、轻轻点头、轻微转头、呼吸起伏、耳朵或尾巴小幅摆动，让画面有生命感；禁止为了填满5秒而提前演后续剧情。',
@@ -1384,10 +1396,10 @@ function buildAnimationPrompt(shot: Pick<Shot, 'english' | 'scene' | 'emotion' |
     imagePrompt && shot.scene ? `系统原始画面描述（仅作辅助，不覆盖已编辑图片提示词）：${shot.scene}` : '',
     `当前情绪：${shot.emotion}`,
     shot.linkedAssets ? `当前关联资产：${shot.linkedAssets}` : '',
-    `已确认风格资产（最终准则）：${currentAssetGenerationConstraints()}`,
+    `已确认风格资产（动画阶段以首帧可见状态为最终准则）：${currentAnimationAssetConstraints()}`,
     `本镜头台词/旁白：${shot.english}`,
     '辅助运动可以有非常轻微的树叶摆动、光线呼吸或衣物细动，但不能替代角色表演。',
-    '禁止问题：不要生成发光或模糊的耳朵边缘、光晕描边、边缘糊化、毛发融化、爪子变形、服装改变、背景漂移、过度数字漫画感、塑料3D感。',
+    '禁止问题：不要生成发光或模糊的耳朵边缘、光晕描边、边缘糊化、毛发融化、爪子变形、可见服装改变、身体或鞋子穿透被子/桌子/草丛等遮挡物、背景漂移、过度数字漫画感、塑料3D感。',
     '画面中不要生成任何文字、字幕、logo、水印或乱码。',
   ].filter(Boolean).join('\n');
 }
