@@ -19,6 +19,8 @@ import {
   Volume2,
   Wand2,
 } from 'lucide-vue-next';
+import { classifyAnimationRisk, createSafeAnimationPlan } from '../../lib/animation-risk.mjs';
+import { shouldStartStoryPlan } from '../../lib/story-plan-trigger.mjs';
 
 const workbenchProps = withDefaults(defineProps<{
   staticMode?: boolean;
@@ -1098,16 +1100,21 @@ function currentAssetGenerationConstraints() {
   ].join('\n\n');
 }
 
-function currentAnimationAssetConstraints() {
+function currentShotAnimationAssetConstraints(shot: Partial<Pick<Shot, 'linkedAssets'>>) {
+  const linkedAssets = String(shot.linkedAssets || '');
+  const linkedCharacters = characters.value.filter((item) => seriesAssetMatchesScript(item, linkedAssets));
+  const linkedCostumes = costumes.value.filter((item) => seriesAssetMatchesScript(item, linkedAssets));
+  const characterText = linkedCharacters.map((item) => `${item.name}: ${item.visual}`).join('\n');
+  const costumeText = linkedCostumes.map((item) => `${item.name}: ${item.visual}`).join('\n');
+
   return [
     '动画阶段以已确认首帧为最高优先级。只保持首帧中可见的角色身份、可见服装、构图、颜色、背景和手绘绘本质感。',
     '如果资产卡、动画提示词和首帧图存在冲突，必须以首帧图的可见状态和遮挡关系为准。',
-    `统一风格锚点：${styleAnchor.value}`,
-    assetSummary(),
+    characterText ? `当前镜头角色外观：\n${characterText}` : '',
+    costumeText ? `当前镜头可见服装参考：\n${costumeText}` : '',
     '服装一致性只适用于首帧中可见的部分。被被子、桌子、草丛、道具、画面边缘或其他物体遮挡的身体、裤子、鞋子、尾巴、手脚等，必须继续保持被遮挡。',
     '不要为了展示完整服装而让肢体穿透遮挡物、从被子里伸出、从桌子下露出，或新增首帧中没有出现的身体部位。',
-    '睡觉、盖被子、坐在车里、躲在物体后、半身构图等镜头，允许服装和身体被合理遮挡；动作优先使用可见区域的轻微呼吸、眨眼、表情变化、头部小幅移动或环境细动。',
-  ].join('\n\n');
+  ].filter(Boolean).join('\n\n');
 }
 
 function promptWithCurrentAssetConstraints(shot: Pick<Shot, 'prompt' | 'english' | 'scene' | 'linkedAssets'>) {
@@ -1118,11 +1125,11 @@ function promptWithCurrentAssetConstraints(shot: Pick<Shot, 'prompt' | 'english'
   ].filter(Boolean).join('\n\n');
 }
 
-function animationPromptWithCurrentAssetConstraints(shot: Pick<Shot, 'animationPrompt' | 'english' | 'scene' | 'linkedAssets'>) {
+function animationPromptWithCurrentAssetConstraints(shot: Shot) {
   return [
     shot.animationPrompt,
-    currentAnimationAssetConstraints(),
-    '执行规则：当前已确认首帧图高于资产卡和动画提示词中的旧描述。若两者冲突，必须以首帧图的可见角色、遮挡关系和当前分镜事实为准；不得沿用旧故事角色、服装、场景或道具。',
+    currentShotAnimationAssetConstraints(shot),
+    '执行规则：当前已确认首帧图高于文字描述。只执行当前镜头允许的中低风险动作，不补充人物、车辆、道具或后续剧情。',
   ].filter(Boolean).join('\n\n');
 }
 
@@ -1353,15 +1360,33 @@ function currentShotVisualSource(shot: Pick<Shot, 'scene'> & Partial<Pick<Shot, 
   return String(shot.scene || '').trim();
 }
 
+function animationRiskForShot(shot: Partial<Pick<Shot, 'storyFact' | 'animationBeats' | 'scene' | 'prompt'>>) {
+  return classifyAnimationRisk({
+    storyFact: String(shot.storyFact || ''),
+    animationBeats: String(shot.animationBeats || ''),
+    scene: `${String(shot.scene || '')}\n${String(shot.prompt || '')}`,
+  });
+}
+
+function visibleAnimationSubject(shot: Partial<Pick<Shot, 'linkedAssets' | 'english'>>) {
+  const source = `${String(shot.linkedAssets || '')}\n${String(shot.english || '')}`;
+  const character = characters.value.find((item) => seriesAssetMatchesScript(item, source));
+  return character?.name || '画面中的主角';
+}
+
 function buildAnimationPrompt(shot: Pick<Shot, 'english' | 'scene' | 'emotion' | 'kind' | 'duration'> & Partial<Pick<Shot, 'prompt' | 'linkedAssets' | 'storyFact' | 'animationBeats'>>) {
   const imagePrompt = currentShotVisualSource(shot);
   const effectiveScene = imagePrompt || shot.scene;
-  const performanceBeats = String(shot.animationBeats || '').trim() || inferPerformanceBeats(shot.english, effectiveScene, imagePrompt);
   const storyFact = String(shot.storyFact || '').trim();
+  const risk = animationRiskForShot(shot);
+  const highRisk = risk.level === 'high';
+  const performanceBeats = highRisk
+    ? createSafeAnimationPlan({ emotion: shot.emotion, visibleSubject: visibleAnimationSubject(shot) })
+    : (String(shot.animationBeats || '').trim() || inferPerformanceBeats(shot.english, effectiveScene, imagePrompt));
   const speakingRule = inferSpeakingRule(shot.english, storyFact);
   const crowState = inferCrowShotState(`${shot.english}\n${storyFact}`);
-  const movementAllowed = allowsCharacterTravel(`${shot.english}\n${performanceBeats}`, `${storyFact}\n${effectiveScene}`);
-  const crowConstraint = isCrowStoryContext(`${shot.english}\n${storyFact}`)
+  const movementAllowed = !highRisk && allowsCharacterTravel(`${shot.english}\n${performanceBeats}`, `${storyFact}\n${effectiveScene}`);
+  const crowConstraint = !highRisk && isCrowStoryContext(`${shot.english}\n${storyFact}`)
     ? ({
         'fox-has-cheese': '狐狸和乌鸦故事事实约束：本镜头发生在奶酪已经离开乌鸦之后。奶酪应在小狐狸手里、怀里或身边；不要再要求奶酪留在乌鸦嘴里，也不要让乌鸦重新叼着奶酪。',
         'cheese-falling': '狐狸和乌鸦故事事实约束：本镜头是奶酪掉落阶段。奶酪可以从乌鸦嘴边自然下落，小狐狸可以准备接住；不要提前让小狐狸已经跑走。',
@@ -1372,7 +1397,9 @@ function buildAnimationPrompt(shot: Pick<Shot, 'english' | 'scene' | 'emotion' |
         generic: '狐狸和乌鸦故事事实约束：只表现当前分镜事实，不要补演后续剧情。',
       } as Record<CrowShotState, string>)[crowState]
     : '';
-  const movementRule = movementAllowed
+  const movementRule = highRisk
+    ? '镜头运动规则：本镜头已自动降为安全表演。镜头固定，背景和叙事性物体保持首帧状态，只允许主角做原地表情、呼吸、眨眼、轻微转头或姿态变化。'
+    : movementAllowed
     ? '镜头运动规则：本镜头包含跑、走或位移动作。允许角色在画面内发生清楚的小幅到中幅位移，例如向右侧跑出一段距离；不要把角色锁成原地跑步。镜头可以轻微跟随，但不要剧烈摇晃。'
     : '镜头运动规则：本镜头没有明确位移动作时，镜头基本锁定，角色只做表情、姿态和小幅表演。';
   const editDuration = normalizeRecommendedEditDuration(shot.duration);
@@ -1386,17 +1413,18 @@ function buildAnimationPrompt(shot: Pick<Shot, 'english' | 'scene' | 'emotion' |
     '视频目标：图生视频，5秒，无原生声音。首帧图是视觉锁定依据，不是宽泛参考。',
     '动画重点：做角色表演，而不是简单推镜。主要动作来自眼神、眨眼、头部角度、耳朵、肩膀、手部、姿态、呼吸和情绪停顿。',
     '无关键剧情动作的镜头：允许眨眼、轻轻点头、轻微转头、呼吸起伏、耳朵或尾巴小幅摆动，让画面有生命感；禁止为了填满5秒而提前演后续剧情。',
+    highRisk ? `安全降级：检测到${risk.reason}。该剧情事实只由首帧和旁白表达，动画不执行对象进出、出现消失、转移、复杂遮挡或数量变化。` : '',
     timingRule,
     movementRule,
     speakingRule,
     crowConstraint,
-    storyFact ? `当前剧情事实：${storyFact}` : '',
+    !highRisk && storyFact ? `当前剧情事实：${storyFact}` : '',
     `动作拆解（生成素材仍为 5 秒）：${performanceBeats}`,
-    `当前画面描述（以已编辑图片提示词为准）：${effectiveScene}`,
-    imagePrompt && shot.scene ? `系统原始画面描述（仅作辅助，不覆盖已编辑图片提示词）：${shot.scene}` : '',
+    highRisk ? '当前画面由首帧图片直接提供，不再重复包含高风险状态变化的文字描述。' : `当前画面描述（以已编辑图片提示词为准）：${effectiveScene}`,
+    !highRisk && imagePrompt && shot.scene ? `系统原始画面描述（仅作辅助，不覆盖已编辑图片提示词）：${shot.scene}` : '',
     `当前情绪：${shot.emotion}`,
-    shot.linkedAssets ? `当前关联资产：${shot.linkedAssets}` : '',
-    `已确认风格资产（动画阶段以首帧可见状态为最终准则）：${currentAnimationAssetConstraints()}`,
+    !highRisk && shot.linkedAssets ? `当前关联资产：${shot.linkedAssets}` : '',
+    currentShotAnimationAssetConstraints(shot),
     `本镜头台词/旁白：${shot.english}`,
     '辅助运动可以有非常轻微的树叶摆动、光线呼吸或衣物细动，但不能替代角色表演。',
     '禁止问题：不要生成发光或模糊的耳朵边缘、光晕描边、边缘糊化、毛发融化、爪子变形、可见服装改变、身体或鞋子穿透被子/桌子/草丛等遮挡物、背景漂移、过度数字漫画感、塑料3D感。',
@@ -1484,6 +1512,12 @@ function createShotFromAiPlan(item: AiStoryPlanShot, index: number): Shot {
     duration: normalizeRecommendedEditDuration(item.recommended_edit_duration ?? item.recommendedEditDuration, 4),
   };
   shot.prompt = enforceImagePromptConsistency(shot);
+  if (animationRiskForShot(shot).level === 'high') {
+    shot.animationBeats = createSafeAnimationPlan({
+      emotion: shot.emotion,
+      visibleSubject: visibleAnimationSubject(shot),
+    });
+  }
   shot.animationPrompt = buildAnimationPrompt(shot);
   return shot;
 }
@@ -1543,6 +1577,12 @@ function applyWholeStoryPlan(targetShots: Shot[], preserveManualAnimation = true
     }
     if (!shot.animationBeats.trim()) {
       shot.animationBeats = wholePlan[index]?.animationBeats || inferPerformanceBeats(shot.english, currentShotVisualSource(shot), shot.prompt);
+    }
+    if (!shot.animationBeatsEdited && animationRiskForShot(shot).level === 'high') {
+      shot.animationBeats = createSafeAnimationPlan({
+        emotion: shot.emotion,
+        visibleSubject: visibleAnimationSubject(shot),
+      });
     }
     if (!preserveManualAnimation || (!shot.animationPromptEdited && !shot.animationPromptApproved)) {
       shot.animationPrompt = buildAnimationPrompt(shot);
@@ -1724,7 +1764,8 @@ function updatePublishMaterialsFromScript(lines = splitScript(scriptText.value))
   tags.value = inferredPublishTags(lines);
 }
 
-async function rebuildShots() {
+async function rebuildShots(trigger = 'manual') {
+  if (!shouldStartStoryPlan(trigger)) return;
   if (storyPlanning.value) return;
   storyPlanError.value = '';
   storyPlanning.value = true;
@@ -2070,7 +2111,11 @@ async function generateShotVideo(shot: Shot) {
     showNotice('请先确认本镜头图片');
     return;
   }
-  if (!shot.animationPrompt.trim()) {
+  if (animationRiskForShot(shot).level === 'high') {
+    shot.animationPrompt = buildAnimationPrompt(shot);
+    shot.animationPromptEdited = false;
+    shot.animationPromptApproved = true;
+  } else if (!shot.animationPrompt.trim()) {
     refreshAnimationPrompt(shot);
   } else {
     syncAnimationPromptFromCurrentShot(shot);
@@ -2559,7 +2604,7 @@ function loadDraft() {
       }));
     }
     selectedShotId.value = shots.value[0]?.id || 1;
-    if (shots.value.length === 0) rebuildShots();
+    if (shots.value.length === 0) rebuildShots('restore');
     if (shots.value.length > 0 && isDefaultLittleFoxScript() && shots.value.some((shot) => !shot.imageUrl)) {
       applyLittleFoxReferenceImages(false);
     }
@@ -2733,7 +2778,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                   <div class="font-black">分镜规则</div>
                   <p class="mt-1">不生成标题图，不生成结尾引导图。正文第 1 行就是视频第 1 个镜头。后续步骤只做确认和微调。</p>
                 </div>
-                <button class="flex w-full items-center justify-center gap-2 rounded-xl bg-cyan-600 px-4 py-3 text-sm font-black text-white hover:bg-cyan-700 disabled:cursor-not-allowed disabled:bg-slate-300" :disabled="storyPlanning" @click="rebuildShots">
+                <button class="flex w-full items-center justify-center gap-2 rounded-xl bg-cyan-600 px-4 py-3 text-sm font-black text-white hover:bg-cyan-700 disabled:cursor-not-allowed disabled:bg-slate-300" :disabled="storyPlanning" @click="rebuildShots('manual')">
                   <Loader2 v-if="storyPlanning" :size="17" class="animate-spin" />
                   <Wand2 v-else :size="17" />
                   {{ storyPlanning ? 'AI 正在拆解...' : '生成完整故事计划' }}
@@ -2791,7 +2836,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
               <button v-for="tab in assetTabs" :key="tab.key" class="rounded-xl px-4 py-2 text-sm font-black transition" :class="activeAssetTab === tab.key ? 'bg-slate-950 text-white' : 'bg-slate-100 text-slate-500'" @click="activeAssetTab = tab.key">
                 {{ tab.label }}
               </button>
-              <button class="rounded-xl border border-violet-200 bg-violet-50 px-4 py-2 text-sm font-black text-violet-700 transition hover:bg-violet-100" :disabled="storyPlanning" @click="rebuildShots">
+              <button class="rounded-xl border border-violet-200 bg-violet-50 px-4 py-2 text-sm font-black text-violet-700 transition hover:bg-violet-100" :disabled="storyPlanning" @click="rebuildShots('manual')">
                 AI 重建完整计划
               </button>
             </div>
@@ -3278,7 +3323,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
 
             <div class="mb-5 rounded-2xl border border-violet-100 bg-violet-50 p-4 text-sm leading-6 text-violet-800">
               <div class="font-black">生成规则</div>
-              <p class="mt-1">动画以角色表演为主：低头、眼神、肩膀、手部、呼吸和情绪停顿。镜头尽量锁定，不把推近、平移当作主要动作。生成后需要确认，才会进入最终组装。</p>
+              <p class="mt-1">动画只执行中低风险表演：低头、眼神、肩膀、手部、呼吸、短距离动作和情绪停顿。车辆进出、对象出现消失、复杂交接与遮挡变化会自动改为原地轻表演，剧情由首帧和旁白表达。</p>
             </div>
 
             <div class="mb-5 flex flex-wrap gap-2">
@@ -3317,6 +3362,9 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                     </span>
                     <span class="rounded-full bg-violet-50 px-2 py-1 text-[10px] font-black text-violet-700">
                       建议剪辑 {{ shot.duration }}s
+                    </span>
+                    <span v-if="animationRiskForShot(shot).level === 'high'" class="rounded-full bg-rose-50 px-2 py-1 text-[10px] font-black text-rose-700">
+                      高风险已降级
                     </span>
                   </div>
                 </div>

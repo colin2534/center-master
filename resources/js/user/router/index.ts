@@ -1,6 +1,7 @@
 import { createRouter, createWebHashHistory } from 'vue-router';
 import axios from 'axios';
 import { Account } from '@/user/account';
+import { isRecoverableRouteLoadError } from '../lib/route-load-recovery.mjs';
 
 const comingSoon = () => import('../views/ComingSoon.vue');
 
@@ -162,6 +163,31 @@ router.beforeEach(async (to) => {
   }
 
   return true;
+});
+
+const routeRecoveryKey = 'user-route-load-recovery';
+
+router.onError((error, to) => {
+  if (!isRecoverableRouteLoadError(error)) {
+    console.error('Route navigation failed', error);
+    return;
+  }
+
+  const targetHash = `#${to.fullPath}`;
+  const previousTarget = window.sessionStorage.getItem(routeRecoveryKey);
+  if (previousTarget === targetHash) {
+    window.sessionStorage.removeItem(routeRecoveryKey);
+    console.error('Route navigation failed after refreshing frontend files', error);
+    return;
+  }
+
+  window.sessionStorage.setItem(routeRecoveryKey, targetHash);
+  window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}${targetHash}`);
+  window.location.reload();
+});
+
+router.afterEach(() => {
+  window.sessionStorage.removeItem(routeRecoveryKey);
 });
 
 export default router;
