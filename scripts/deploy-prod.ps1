@@ -139,7 +139,14 @@ set -euo pipefail
 cd '$RemotePath'
 ts=`$(date +%Y%m%d-%H%M%S)
 mkdir -p /www/backup/ai.gemsbaby.com
-tar --exclude='.env' --exclude='storage' --exclude='vendor' --exclude='node_modules' \
+find /www/backup/ai.gemsbaby.com -maxdepth 1 -type f -name 'deploy-*.tgz' -printf '%T@ %p\n' \
+  | sort -nr | tail -n +3 | cut -d' ' -f2- \
+  | while IFS= read -r old; do
+      case "`$old" in
+        /www/backup/ai.gemsbaby.com/deploy-*.tgz) rm -f -- "`$old" ;;
+      esac
+    done
+tar --exclude='.env' --exclude='storage' --exclude='vendor' --exclude='node_modules' --exclude='public/uploads' \
   -czf /www/backup/ai.gemsbaby.com/deploy-`$ts.tgz \
   app bootstrap config database public resources routes composer.json composer.lock package.json package-lock.json vite.config.* 2>/dev/null || true
 echo "backup=/www/backup/ai.gemsbaby.com/deploy-`$ts.tgz"
