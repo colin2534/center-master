@@ -10,7 +10,6 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Http;
-use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ContentMaterialController extends Controller
 {
@@ -91,53 +90,48 @@ class ContentMaterialController extends Controller
         return $this->Success($this->ownedMaterial($request, $id)->load('folder:id,name,color')->toMaterialArray(true));
     }
 
-    public function preview(Request $request, int $id): StreamedResponse
+    public function preview(Request $request, int $id)
     {
         $material = $this->ownedMaterial($request, $id);
         abort_unless(filled($material->media_url), 404);
 
-        $headers = [
-            'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36',
-            'Referer' => 'https://www.douyin.com/',
-            'Accept-Encoding' => 'identity',
-        ];
-        if ($range = $request->header('Range')) {
-            $headers['Range'] = $range;
-        }
+        $directory = storage_path('app/content-material-preview');
+        $path = $directory.'/'.$material->id.'.mp4';
+        $isFresh = is_file($path) && filemtime($path) >= now()->subHours(12)->getTimestamp();
 
-        try {
-            $remote = Http::connectTimeout(20)
-                ->timeout(3600)
-                ->withHeaders($headers)
-                ->withOptions(['stream' => true])
-                ->get($material->media_url);
-        } catch (\Throwable $exception) {
-            report($exception);
-            abort(502, '视频暂时无法预览，请稍后再试。');
-        }
-
-        if (!$remote->successful()) {
-            $remote->close();
-            abort(502, '视频暂时无法预览，请稍后再试。');
-        }
-
-        $stream = $remote->toPsrResponse()->getBody();
-        $responseHeaders = array_filter([
-            'Content-Type' => $remote->header('Content-Type') ?: 'video/mp4',
-            'Content-Length' => $remote->header('Content-Length') ?: null,
-            'Content-Range' => $remote->header('Content-Range') ?: null,
-            'Accept-Ranges' => $remote->header('Accept-Ranges') ?: 'bytes',
-            'Cache-Control' => 'private, max-age=300',
-            'Content-Disposition' => 'inline',
-        ]);
-
-        return response()->stream(function () use ($stream): void {
-            while (!$stream->eof()) {
-                echo $stream->read(1024 * 256);
-                flush();
+        if (!$isFresh) {
+            if (!is_dir($directory) && !mkdir($directory, 0775, true) && !is_dir($directory)) {
+                abort(500, '视频预览暂时无法准备，请稍后再试。');
             }
-            $stream->close();
-        }, $remote->status(), $responseHeaders);
+
+            $temporaryPath = $path.'.'.uniqid('', true).'.part';
+            try {
+                $remote = Http::connectTimeout(20)
+                    ->timeout(300)
+                    ->withHeaders([
+                        'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36',
+                        'Referer' => 'https://www.douyin.com/',
+                    ])
+                    ->sink($temporaryPath)
+                    ->get($material->media_url);
+                if (!$remote->successful() || !is_file($temporaryPath) || filesize($temporaryPath) < 1024) {
+                    $remote->close();
+                    @unlink($temporaryPath);
+                    abort(502, '视频暂时无法预览，请稍后再试。');
+                }
+                $remote->close();
+                rename($temporaryPath, $path);
+            } catch (\Throwable $exception) {
+                @unlink($temporaryPath);
+                report($exception);
+                abort(502, '视频暂时无法预览，请稍后再试。');
+            }
+        }
+
+        return response()->file($path, [
+            'Content-Type' => 'video/mp4',
+            'Cache-Control' => 'private, max-age=300',
+        ]);
     }
 
     public function update(Request $request, int $id): JsonResponse
