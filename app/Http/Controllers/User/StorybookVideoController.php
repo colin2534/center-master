@@ -542,7 +542,10 @@ class StorybookVideoController extends Controller
         $integration = AiApiIntegration::defaultFor(AiApiIntegration::CATEGORY_CHAT);
         $baseUrl = trim((string) ($integration?->base_url ?? config('ai_gateway.yunwu_base_url', 'https://yunwu.ai/v1')));
         $apiKey = trim((string) ($integration?->api_key ?? config('ai_gateway.yunwu_api_key', '')));
-        $model = trim((string) ($integration?->model ?? config('ai_gateway.default_chat_model', 'gpt-5.5')));
+        $model = trim((string) config('ai_gateway.storybook_plan_model', 'gpt-5.6-luna'));
+        if ($model === '') {
+            $model = trim((string) ($integration?->model ?? config('ai_gateway.default_chat_model', 'gpt-5.5')));
+        }
         $path = trim((string) ($integration?->endpoint_path ?? '/chat/completions'));
 
         if ($baseUrl === '' || $apiKey === '' || $model === '') {

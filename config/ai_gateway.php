@@ -10,6 +10,7 @@ return [
     'apiz_storage_access_key' => env('APIZ_STORAGE_ACCESS_KEY', 'sutui_storage_2024'),
 
     'default_chat_model' => env('DEFAULT_CHAT_MODEL', env('YUNWU_CHAT_MODEL', env('YUNWU_DEFAULT_MODEL', 'gpt-5.5'))),
+    'storybook_plan_model' => env('STORYBOOK_PLAN_MODEL', 'gpt-5.6-luna'),
     'default_image_model' => env('DEFAULT_IMAGE_MODEL', env('YUNWU_IMAGE_MODEL', 'gpt-image-2')),
     'default_video_model' => env('DEFAULT_VIDEO_MODEL', env('YUNWU_VIDEO_MODEL', 'wan2.6-flash')),
     'default_vision_model' => env('DEFAULT_VISION_MODEL', ''),
