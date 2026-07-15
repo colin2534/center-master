@@ -79,7 +79,7 @@ class TikHubContentSourceService
         $response = $this->get('/api/v1/douyin/web/fetch_user_post_videos', [
             'sec_user_id' => $secUserId, 'max_cursor' => 0, 'count' => min(max($limit, 1), 20), 'filter_type' => 0,
         ]);
-        $items = $this->list($response, ['aweme_list', 'data.aweme_list', 'data.data.aweme_list', 'items']);
+        $items = array_slice($this->list($response, ['aweme_list', 'data.aweme_list', 'data.data.aweme_list', 'items']), 0, min(max($limit, 1), 20));
 
         return [
             'count' => $this->persist($source, 'douyin', $items, $profile),
@@ -188,17 +188,34 @@ class TikHubContentSourceService
 
     private function get(string $path, array $query): array
     {
-        try {
-            $response = Http::acceptJson()->withToken((string) config('services.tikhub.api_key'))->timeout(35)->retry(2, 400, throw: false)
-                ->get(rtrim((string) config('services.tikhub.base_url'), '/').$path, $query);
-        } catch (ConnectionException) {
+        $lastConnectionFailed = false;
+        for ($attempt = 0; $attempt < 3; $attempt++) {
+            try {
+                $response = Http::acceptJson()->withToken((string) config('services.tikhub.api_key'))->timeout(35)->retry(2, 400, throw: false)
+                    ->get(rtrim((string) config('services.tikhub.base_url'), '/').$path, $query);
+            } catch (ConnectionException) {
+                $lastConnectionFailed = true;
+                if ($attempt < 2) {
+                    usleep(400000 * ($attempt + 1));
+                    continue;
+                }
+                break;
+            }
+
+            $body = $response->json() ?: [];
+            if ($response->successful() && (int) ($body['code'] ?? 200) === 200) {
+                return $body;
+            }
+            if ($attempt < 2) {
+                usleep(400000 * ($attempt + 1));
+                continue;
+            }
+        }
+
+        if ($lastConnectionFailed) {
             throw new RuntimeException('素材同步暂时无法连接，请稍后再试。');
         }
-        $body = $response->json() ?: [];
-        if (!$response->successful() || (int) ($body['code'] ?? 200) !== 200) {
-            throw new RuntimeException('素材同步失败，请检查账号链接或账号标识后重试。');
-        }
-        return $body;
+        throw new RuntimeException('素材同步失败，请检查账号链接或账号标识后重试。');
     }
 
     private function payload(array $response): array { $data = $response['data'] ?? []; return is_array($data['data'] ?? null) ? $data['data'] : (is_array($data) ? $data : []); }

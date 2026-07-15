@@ -50,6 +50,9 @@ class ContentSourceController extends Controller
         }
 
         $userId = (int) $request->user('web')->id;
+        if (!config('services.tikhub.api_key')) {
+            return $this->Error('素材同步服务暂未配置，请联系开发者完成配置后再试。');
+        }
         try {
             app(ContentMaterialBillingService::class)->ensureBalance($userId, ContentMaterialBillingService::ACCOUNT_ADD_FEE);
         } catch (RunException $exception) {
