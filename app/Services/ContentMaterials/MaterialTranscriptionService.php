@@ -27,7 +27,7 @@ class MaterialTranscriptionService
 
         $material->forceFill(['transcription_status' => 'processing', 'transcription_error' => null])->save();
         try {
-            $this->http()->sink($video)->get($material->media_url)->throw();
+            $this->videoRequest()->sink($video)->get($material->media_url)->throw();
             $process = new Process(['ffmpeg', '-y', '-i', $video, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '64k', $audio]);
             $process->setTimeout(150)->run();
             if (!$process->isSuccessful() || !is_file($audio) || filesize($audio) < 256) throw new RuntimeException('视频音轨暂时无法提取，请稍后重试。');
@@ -80,6 +80,19 @@ class MaterialTranscriptionService
             ->timeout((int) config('voice_clone.timeout', 300))
             ->withToken((string) config('voice_clone.api_key'));
         $proxy = trim((string) config('voice_clone.proxy', ''));
+        return $proxy !== '' ? $request->withOptions(['proxy' => $proxy]) : $request;
+    }
+
+    private function videoRequest()
+    {
+        $request = Http::connectTimeout((int) config('voice_clone.connect_timeout', 60))
+            ->timeout((int) config('voice_clone.timeout', 300))
+            ->withHeaders([
+                'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36',
+                'Referer' => 'https://www.douyin.com/',
+            ]);
+        $proxy = trim((string) config('voice_clone.proxy', ''));
+
         return $proxy !== '' ? $request->withOptions(['proxy' => $proxy]) : $request;
     }
 

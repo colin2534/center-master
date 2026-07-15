@@ -9,6 +9,8 @@ use App\Models\ContentMaterialMetricSnapshot;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Http;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ContentMaterialController extends Controller
 {
@@ -87,6 +89,55 @@ class ContentMaterialController extends Controller
     public function show(Request $request, int $id): JsonResponse
     {
         return $this->Success($this->ownedMaterial($request, $id)->load('folder:id,name,color')->toMaterialArray(true));
+    }
+
+    public function preview(Request $request, int $id): StreamedResponse
+    {
+        $material = $this->ownedMaterial($request, $id);
+        abort_unless(filled($material->media_url), 404);
+
+        $headers = [
+            'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36',
+            'Referer' => 'https://www.douyin.com/',
+            'Accept-Encoding' => 'identity',
+        ];
+        if ($range = $request->header('Range')) {
+            $headers['Range'] = $range;
+        }
+
+        try {
+            $remote = Http::connectTimeout(20)
+                ->timeout(3600)
+                ->withHeaders($headers)
+                ->withOptions(['stream' => true])
+                ->get($material->media_url);
+        } catch (\Throwable $exception) {
+            report($exception);
+            abort(502, '视频暂时无法预览，请稍后再试。');
+        }
+
+        if (!$remote->successful()) {
+            $remote->close();
+            abort(502, '视频暂时无法预览，请稍后再试。');
+        }
+
+        $stream = $remote->toPsrResponse()->getBody();
+        $responseHeaders = array_filter([
+            'Content-Type' => $remote->header('Content-Type') ?: 'video/mp4',
+            'Content-Length' => $remote->header('Content-Length') ?: null,
+            'Content-Range' => $remote->header('Content-Range') ?: null,
+            'Accept-Ranges' => $remote->header('Accept-Ranges') ?: 'bytes',
+            'Cache-Control' => 'private, max-age=300',
+            'Content-Disposition' => 'inline',
+        ]);
+
+        return response()->stream(function () use ($stream): void {
+            while (!$stream->eof()) {
+                echo $stream->read(1024 * 256);
+                flush();
+            }
+            $stream->close();
+        }, $remote->status(), $responseHeaders);
     }
 
     public function update(Request $request, int $id): JsonResponse
