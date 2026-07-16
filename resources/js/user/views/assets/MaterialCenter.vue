@@ -64,6 +64,8 @@ const previewPreparing = ref(false);
 const formOpen = ref(false);
 const foldersOpen = ref(false);
 const folderName = ref('');
+const activePreviewSrc = computed(() => selected.value?.media_url ? (previewUrl.value || selected.value.media_url || '') : '');
+const isPreviewCaching = computed(() => ['idle', 'missing', 'processing'].includes(previewStatus.value) || previewPreparing.value);
 
 const blankForm = (): Form => ({ source_platform: 'manual', content_type: 'video', title: '', source_url: '', author_name: '', original_text: '', folder_id: null });
 const form = ref<Form>(blankForm());
@@ -139,6 +141,9 @@ async function openDetail(item: Material) {
   const response = await axios.get(`/user/content-materials/${item.id}`);
   selected.value = response.data?.data || item;
   if (selected.value?.media_url) preparePreview();
+  if (['pending', 'processing'].includes(selected.value?.transcription_status || '')) {
+    setTimeout(refreshTranscription, 1200);
+  }
 }
 
 function resetPreview() {
@@ -176,12 +181,27 @@ async function refreshPreviewStatus() {
     previewStatus.value = data.status || 'missing';
     previewUrl.value = data.preview_url || '';
     previewMessage.value = data.message || '';
+    if (previewStatus.value === 'ready' && previewUrl.value) previewFailed.value = false;
     if (previewStatus.value === 'processing') {
       setTimeout(refreshPreviewStatus, 2500);
     }
   } catch (error: any) {
     previewStatus.value = 'failed';
     previewMessage.value = error?.response?.data?.message || '视频缓存状态读取失败。';
+  }
+}
+
+async function refreshTranscription() {
+  const current = selected.value;
+  if (!current || !['pending', 'processing'].includes(current.transcription_status || '')) return;
+  try {
+    const response = await axios.get(`/user/content-materials/${current.id}/transcription`);
+    if (response.data?.data) selected.value = response.data.data;
+    if (['pending', 'processing'].includes(selected.value?.transcription_status || '')) {
+      setTimeout(refreshTranscription, 3500);
+    }
+  } catch (error: any) {
+    errorMessage.value = error?.response?.data?.message || '转录状态读取失败。';
   }
 }
 
@@ -397,8 +417,8 @@ onMounted(async () => {
               <h3 class="text-sm font-black">站内视频预览</h3>
               <div class="relative mt-3 aspect-video overflow-hidden rounded-xl bg-slate-950">
                 <video
-                  v-if="previewStatus === 'ready' && previewUrl && !previewFailed"
-                  :src="previewUrl"
+                  v-if="activePreviewSrc && !previewFailed"
+                  :src="activePreviewSrc"
                   :poster="selected.cover_url"
                   controls
                   controlsList="nodownload"
@@ -406,7 +426,11 @@ onMounted(async () => {
                   class="h-full w-full bg-slate-950 object-contain"
                   @error="previewFailed = true"
                 />
-                <div v-else class="absolute inset-0 grid place-items-center text-center text-sm font-bold text-white">
+                <div v-if="isPreviewCaching && !previewUrl && !previewFailed" class="pointer-events-none absolute left-3 top-3 inline-flex items-center gap-2 rounded-full bg-slate-950/75 px-3 py-1.5 text-xs font-bold text-white">
+                  <LoaderCircle class="animate-spin" :size="14" />
+                  后台缓存中，可先尝试播放原视频
+                </div>
+                <div v-if="previewStatus === 'failed' || previewFailed" class="absolute inset-0 grid place-items-center text-center text-sm font-bold text-white">
                   <img v-if="selected.cover_url" :src="selected.cover_url" class="absolute inset-0 h-full w-full object-contain opacity-45" />
                   <div class="relative z-10 rounded-lg bg-slate-950/70 px-4 py-3">
                     <LoaderCircle v-if="previewStatus === 'processing' || previewPreparing || previewStatus === 'missing' || previewStatus === 'idle'" class="mx-auto mb-2 animate-spin" :size="22" />

@@ -63,6 +63,7 @@ class TikHubContentSourceService
 
         return [
             'count' => $persisted['count'],
+            'auto_preview_material_ids' => $persisted['auto_preview_material_ids'],
             'auto_transcription_material_ids' => $persisted['auto_transcription_material_ids'],
             'profile' => $this->profile($profile, $externalId),
         ];
@@ -88,6 +89,7 @@ class TikHubContentSourceService
 
         return [
             'count' => $persisted['count'],
+            'auto_preview_material_ids' => $persisted['auto_preview_material_ids'],
             'auto_transcription_material_ids' => $persisted['auto_transcription_material_ids'],
             'profile' => $this->profile($profile, $secUserId),
         ];
@@ -96,6 +98,7 @@ class TikHubContentSourceService
     private function persist(ContentSource $source, string $platform, array $items, array $profile): array
     {
         $count = 0;
+        $autoPreviewMaterialIds = [];
         $autoTranscriptionMaterialIds = [];
         foreach ($items as $item) {
             if (!is_array($item)) continue;
@@ -131,6 +134,9 @@ class TikHubContentSourceService
                     'content_material_id' => $material->id, 'metrics' => $data['metrics'], 'captured_at' => now(),
                 ]);
             }
+            if ($material->content_type === 'video' && filled($material->media_url)) {
+                $autoPreviewMaterialIds[] = (int) $material->id;
+            }
             if (
                 $material->content_type === 'video'
                 && filled($material->media_url)
@@ -144,6 +150,7 @@ class TikHubContentSourceService
 
         return [
             'count' => $count,
+            'auto_preview_material_ids' => array_values(array_unique($autoPreviewMaterialIds)),
             'auto_transcription_material_ids' => array_values(array_unique($autoTranscriptionMaterialIds)),
         ];
     }
