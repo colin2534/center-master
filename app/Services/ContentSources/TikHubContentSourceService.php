@@ -73,7 +73,7 @@ class TikHubContentSourceService
             $secUserId = (string) ($this->value($this->payload($resolved), ['sec_user_id', 'data.sec_user_id', 'sec_uid']) ?: '');
         }
         if (!$secUserId) {
-            throw new RuntimeException('抖音账号需要填写 sec_user_id；请从账号主页链接中复制，或在添加时直接填写该账号标识。');
+            throw new RuntimeException('抖音账号需要填写 sec_user_id，或粘贴包含 /user/MS4w... 的主页链接。');
         }
         $profile = $this->payload($this->get('/api/v1/douyin/web/handler_user_profile', ['sec_user_id' => $secUserId]));
         $response = $this->get('/api/v1/douyin/web/fetch_user_post_videos', [
@@ -225,5 +225,12 @@ class TikHubContentSourceService
     private function seconds(mixed $value): ?int { return is_numeric($value) ? (int) ($value > 1000 ? round($value / 1000) : $value) : null; }
     private function date(mixed $value): mixed { return is_numeric($value) ? now()->setTimestamp((int) $value) : ($value ?: null); }
     private function strings(mixed $value): array { if (!is_array($value)) return []; return collect($value)->map(fn ($item) => is_array($item) ? ($item['name'] ?? $item['hashtag_name'] ?? null) : $item)->filter(fn ($item) => is_string($item) && $item !== '')->values()->all(); }
-    private function extractSecUserId(?string $value): ?string { if (!$value) return null; if (preg_match('/(?:sec_uid|sec_user_id)=([^&]+)/', urldecode($value), $matches)) return $matches[1]; return str_starts_with($value, 'MS4w') ? $value : null; }
+    private function extractSecUserId(?string $value): ?string
+    {
+        if (!$value) return null;
+        $text = urldecode(trim($value));
+        if (preg_match('/\/user\/([^\/?#]+)/', $text, $matches)) return $matches[1];
+        if (preg_match('/(?:sec_uid|sec_user_id)=([^&]+)/', $text, $matches)) return $matches[1];
+        return str_starts_with($text, 'MS4w') ? $text : null;
+    }
 }
