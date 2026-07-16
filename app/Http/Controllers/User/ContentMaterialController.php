@@ -6,10 +6,11 @@ use App\Http\Controllers\Controller;
 use App\Models\ContentMaterial;
 use App\Models\ContentMaterialFolder;
 use App\Models\ContentMaterialMetricSnapshot;
+use App\Services\ContentMaterials\ContentMaterialMediaCacheService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
-use Illuminate\Support\Facades\Http;
+use Symfony\Component\Process\Process;
 
 class ContentMaterialController extends Controller
 {
@@ -80,9 +81,8 @@ class ContentMaterialController extends Controller
 
         $material = ContentMaterial::query()->create($data);
         $this->captureMetrics($material, $data);
-        $material->refresh();
 
-        return $this->Success($material->toMaterialArray(true), '素材已收录，等待审核入库。');
+        return $this->Success($material->fresh()->toMaterialArray(true), '素材已收录，等待审核入库。');
     }
 
     public function show(Request $request, int $id): JsonResponse
@@ -93,46 +93,40 @@ class ContentMaterialController extends Controller
     public function preview(Request $request, int $id)
     {
         $material = $this->ownedMaterial($request, $id);
-        abort_unless(filled($material->media_url), 404);
+        $cache = app(ContentMaterialMediaCacheService::class);
+        abort_unless($cache->isCached($material), 404, '视频尚未缓存完成。');
 
-        $directory = storage_path('app/content-material-preview');
-        $path = $directory.'/'.$material->id.'.mp4';
-        $isFresh = is_file($path) && filesize($path) > 1024;
-
-        if (!$isFresh) {
-            if (!is_dir($directory) && !mkdir($directory, 0775, true) && !is_dir($directory)) {
-                abort(500, '视频预览暂时无法准备，请稍后再试。');
-            }
-
-            $temporaryPath = $path.'.'.uniqid('', true).'.part';
-            try {
-                $remote = Http::connectTimeout(20)
-                    ->timeout(300)
-                    ->withHeaders([
-                        'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36',
-                        'Referer' => 'https://www.douyin.com/',
-                    ])
-                    ->sink($temporaryPath)
-                    ->get($material->media_url);
-                if (!$remote->successful() || !is_file($temporaryPath) || filesize($temporaryPath) < 1024) {
-                    $remote->close();
-                    @unlink($temporaryPath);
-                    abort(502, '视频暂时无法预览，请稍后再试。');
-                }
-                $remote->close();
-                rename($temporaryPath, $path);
-            } catch (\Throwable $exception) {
-                @unlink($temporaryPath);
-                report($exception);
-                abort(502, '视频暂时无法预览，请稍后再试。');
-            }
-        }
-
-        return response()->file($path, [
+        return response()->file($cache->path($material), [
             'Content-Type' => 'video/mp4',
             'Cache-Control' => 'private, max-age=604800, immutable',
             'Content-Disposition' => 'inline; filename="material-'.$material->id.'.mp4"',
         ]);
+    }
+
+    public function previewStatus(Request $request, int $id): JsonResponse
+    {
+        $material = $this->ownedMaterial($request, $id);
+        $status = app(ContentMaterialMediaCacheService::class)->status($material);
+
+        return $this->Success($status + [
+            'preview_url' => $status['status'] === 'ready' ? "/user/content-materials/{$material->id}/preview" : null,
+        ]);
+    }
+
+    public function preparePreview(Request $request, int $id): JsonResponse
+    {
+        $material = $this->ownedMaterial($request, $id);
+        $cache = app(ContentMaterialMediaCacheService::class);
+        $status = $cache->status($material);
+
+        if (in_array($status['status'], ['ready', 'processing'], true)) {
+            return $this->Success($status);
+        }
+
+        @unlink($cache->errorPath($material));
+        $this->runArtisanInBackground('content-materials:cache-preview', [(string) $material->id]);
+
+        return $this->Success(['status' => 'processing', 'message' => '视频正在缓存，请稍后预览。']);
     }
 
     public function update(Request $request, int $id): JsonResponse
@@ -164,7 +158,10 @@ class ContentMaterialController extends Controller
             'reviewed_at' => $status === 'library' ? now() : $material->reviewed_at,
         ])->save();
 
-        return $this->Success($material->fresh()->load('folder:id,name,color')->toMaterialArray(true), $status === 'library' ? '素材已审核入库。' : '素材状态已更新。');
+        return $this->Success(
+            $material->fresh()->load('folder:id,name,color')->toMaterialArray(true),
+            $status === 'library' ? '素材已审核入库。' : '素材状态已更新。'
+        );
     }
 
     public function destroy(Request $request, int $id): JsonResponse
@@ -179,6 +176,18 @@ class ContentMaterialController extends Controller
         return ContentMaterial::query()
             ->where('user_id', (int) $request->user('web')->id)
             ->findOrFail($id);
+    }
+
+    private function runArtisanInBackground(string $command, array $arguments): void
+    {
+        $parts = array_map('escapeshellarg', array_merge([PHP_BINARY, base_path('artisan'), $command], $arguments));
+
+        if (DIRECTORY_SEPARATOR === '\\') {
+            pclose(popen('start /B "" '.implode(' ', $parts).' > NUL 2>&1', 'r'));
+            return;
+        }
+
+        Process::fromShellCommandline('nohup '.implode(' ', $parts).' > /dev/null 2>&1 &')->run();
     }
 
     private function validatedPayload(Request $request, bool $creating = false): array
@@ -216,7 +225,10 @@ class ContentMaterialController extends Controller
         $data['content_type'] = $data['content_type'] ?? 'video';
 
         if (array_key_exists('metrics', $data)) {
-            $data['metrics'] = array_filter(Arr::only($data['metrics'] ?? [], ['likes', 'collects', 'comments', 'shares', 'plays']), fn ($value) => $value !== null);
+            $data['metrics'] = array_filter(
+                Arr::only($data['metrics'] ?? [], ['likes', 'collects', 'comments', 'shares', 'plays']),
+                fn ($value) => $value !== null
+            );
         }
 
         return $data;
@@ -224,7 +236,9 @@ class ContentMaterialController extends Controller
 
     private function ensureOwnedFolder(int $userId, mixed $folderId): void
     {
-        if ($folderId === null || $folderId === '') return;
+        if ($folderId === null || $folderId === '') {
+            return;
+        }
 
         ContentMaterialFolder::query()->where('user_id', $userId)->findOrFail((int) $folderId);
     }

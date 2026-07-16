@@ -141,6 +141,8 @@ Route::group([
     // 素材中心：站内长期沉淀的对标、热点与手动收录素材。
     $router->get('/content-materials', 'ContentMaterialController@index');
     $router->post('/content-materials', 'ContentMaterialController@store');
+    $router->post('/content-materials/{id}/preview-cache', 'ContentMaterialController@preparePreview')->where('id', '[0-9]+');
+    $router->get('/content-materials/{id}/preview-status', 'ContentMaterialController@previewStatus')->where('id', '[0-9]+');
     $router->get('/content-materials/{id}/preview', 'ContentMaterialController@preview')->where('id', '[0-9]+');
     $router->get('/content-materials/{id}', 'ContentMaterialController@show')->where('id', '[0-9]+');
     $router->put('/content-materials/{id}', 'ContentMaterialController@update')->where('id', '[0-9]+');

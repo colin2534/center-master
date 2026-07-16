@@ -74,6 +74,10 @@ const addOpen = ref(false);
 const foldersOpen = ref(false);
 const selected = ref<Material | null>(null);
 const previewFailed = ref(false);
+const previewStatus = ref<'idle' | 'missing' | 'processing' | 'ready' | 'failed'>('idle');
+const previewUrl = ref('');
+const previewMessage = ref('');
+const previewPreparing = ref(false);
 const editingSource = ref<Source | null>(null);
 const folderName = ref('');
 
@@ -262,10 +266,11 @@ async function approve(item: Material) {
 }
 
 async function openDetail(item: Material) {
-  previewFailed.value = false;
+  resetPreview();
   try {
     const response = await axios.get(`/user/content-materials/${item.id}`);
     selected.value = response.data?.data || item;
+    if (selected.value?.media_url) preparePreview();
   } catch (error: any) {
     errorMessage.value = error?.response?.data?.message || '采集详情读取失败。';
   }
@@ -282,6 +287,50 @@ async function startTranscription() {
     errorMessage.value = error?.response?.data?.message || '口播转录暂时无法开始。';
   } finally {
     transcribing.value = false;
+  }
+}
+
+function resetPreview() {
+  previewFailed.value = false;
+  previewStatus.value = 'idle';
+  previewUrl.value = '';
+  previewMessage.value = '';
+  previewPreparing.value = false;
+}
+
+async function preparePreview() {
+  const current = selected.value;
+  if (!current?.media_url || previewPreparing.value) return;
+  previewPreparing.value = true;
+  try {
+    const response = await axios.post(`/user/content-materials/${current.id}/preview-cache`);
+    const data = response.data?.data || {};
+    previewStatus.value = data.status || 'processing';
+    previewMessage.value = data.message || '';
+    await refreshPreviewStatus();
+  } catch (error: any) {
+    previewStatus.value = 'failed';
+    previewMessage.value = error?.response?.data?.message || '视频缓存暂时无法开始。';
+  } finally {
+    previewPreparing.value = false;
+  }
+}
+
+async function refreshPreviewStatus() {
+  const current = selected.value;
+  if (!current?.media_url) return;
+  try {
+    const response = await axios.get(`/user/content-materials/${current.id}/preview-status`);
+    const data = response.data?.data || {};
+    previewStatus.value = data.status || 'missing';
+    previewUrl.value = data.preview_url || '';
+    previewMessage.value = data.message || '';
+    if (previewStatus.value === 'processing') {
+      setTimeout(refreshPreviewStatus, 2500);
+    }
+  } catch (error: any) {
+    previewStatus.value = 'failed';
+    previewMessage.value = error?.response?.data?.message || '视频缓存状态读取失败。';
   }
 }
 
@@ -538,17 +587,25 @@ onMounted(async () => {
             <button class="text-slate-400" @click="selected = null"><X :size="18" /></button>
           </header>
           <div class="flex-1 space-y-5 overflow-y-auto p-5">
-            <section v-if="selected.media_url && !previewFailed">
+            <section v-if="selected.media_url">
               <h3 class="text-sm font-black">站内视频预览</h3>
               <video
-                :src="`/user/content-materials/${selected.id}/preview`"
+                v-if="previewStatus === 'ready' && previewUrl && !previewFailed"
+                :src="previewUrl"
                 :poster="selected.cover_url"
                 controls
                 preload="metadata"
                 class="mt-3 max-h-96 w-full rounded-xl bg-slate-950"
                 @error="previewFailed = true"
               />
-              <p class="mt-2 text-xs text-slate-400">仅用于站内查看原作品，不会复制或下载原视频。</p>
+              <div v-else class="mt-3 rounded-xl bg-slate-950 p-6 text-center text-sm font-bold text-white">
+                <LoaderCircle v-if="previewStatus === 'processing' || previewPreparing" class="mx-auto mb-2 animate-spin" :size="22" />
+                {{ previewStatus === 'failed' || previewFailed ? (previewMessage || '当前视频地址暂时无法在站内预览。') : (previewMessage || '正在准备站内预览。') }}
+              </div>
+              <div class="mt-2 flex items-center justify-between gap-3">
+                <p class="text-xs text-slate-400">仅用于站内查看原作品；首次预览需要先缓存视频。</p>
+                <button v-if="previewStatus === 'failed' || previewFailed" class="text-xs font-bold text-cyan-700" @click="resetPreview(); preparePreview()">重新缓存</button>
+              </div>
             </section>
             <p v-else-if="selected.media_url" class="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">当前视频地址暂时无法在站内预览，可打开原作品查看。</p>
             <a v-if="selected.source_url" :href="selected.source_url" target="_blank" class="inline-flex items-center gap-1 text-sm font-bold text-cyan-700"><ExternalLink :size="15" />打开原作品</a>

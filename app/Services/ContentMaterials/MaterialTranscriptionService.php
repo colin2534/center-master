@@ -10,6 +10,10 @@ use Symfony\Component\Process\Process;
 
 class MaterialTranscriptionService
 {
+    public function __construct(private readonly ContentMaterialMediaCacheService $mediaCache)
+    {
+    }
+
     public function submit(ContentMaterial $material): ContentMaterial
     {
         if (function_exists('set_time_limit')) {
@@ -31,7 +35,14 @@ class MaterialTranscriptionService
 
         $material->forceFill(['transcription_status' => 'processing', 'transcription_error' => null])->save();
         try {
-            $this->videoRequest()->sink($video)->get($material->media_url)->throw();
+            if ($this->mediaCache->isCached($material)) {
+                copy($this->mediaCache->path($material), $video);
+            } else {
+                $this->videoRequest()->sink($video)->get($material->media_url)->throw();
+                if (!is_file($video) || filesize($video) < 1024) {
+                    throw new RuntimeException('视频地址暂时无法下载，请稍后重试。');
+                }
+            }
             $process = new Process(['ffmpeg', '-y', '-i', $video, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '64k', $audio]);
             $process->setTimeout(150)->run();
             if (!$process->isSuccessful() || !is_file($audio) || filesize($audio) < 256) throw new RuntimeException('视频音轨暂时无法提取，请稍后重试。');
