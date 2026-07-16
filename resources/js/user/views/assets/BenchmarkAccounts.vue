@@ -594,18 +594,23 @@ onMounted(async () => {
           <div class="flex-1 space-y-5 overflow-y-auto p-5">
             <section v-if="selected.media_url">
               <h3 class="text-sm font-black">站内视频预览</h3>
-              <video
-                v-if="previewStatus === 'ready' && previewUrl && !previewFailed"
-                :src="previewUrl"
-                :poster="selected.cover_url"
-                controls
-                preload="metadata"
-                class="mt-3 max-h-96 w-full rounded-xl bg-slate-950"
-                @error="previewFailed = true"
-              />
-              <div v-else class="mt-3 rounded-xl bg-slate-950 p-6 text-center text-sm font-bold text-white">
-                <LoaderCircle v-if="previewStatus === 'processing' || previewPreparing" class="mx-auto mb-2 animate-spin" :size="22" />
-                {{ previewStatus === 'failed' || previewFailed ? (previewMessage || '当前视频地址暂时无法在站内预览。') : (previewMessage || '正在准备站内预览。') }}
+              <div class="relative mt-3 aspect-video overflow-hidden rounded-xl bg-slate-950">
+                <video
+                  v-if="previewStatus === 'ready' && previewUrl && !previewFailed"
+                  :src="previewUrl"
+                  :poster="selected.cover_url"
+                  controls
+                  preload="metadata"
+                  class="h-full w-full bg-slate-950 object-contain"
+                  @error="previewFailed = true"
+                />
+                <div v-else class="absolute inset-0 grid place-items-center text-center text-sm font-bold text-white">
+                  <img v-if="selected.cover_url" :src="selected.cover_url" class="absolute inset-0 h-full w-full object-contain opacity-45" />
+                  <div class="relative z-10 rounded-lg bg-slate-950/70 px-4 py-3">
+                    <LoaderCircle v-if="previewStatus === 'processing' || previewPreparing || previewStatus === 'missing' || previewStatus === 'idle'" class="mx-auto mb-2 animate-spin" :size="22" />
+                    {{ previewStatus === 'failed' || previewFailed ? (previewMessage || '当前视频地址暂时无法在站内预览。') : (previewMessage || '正在缓存视频，请稍等。') }}
+                  </div>
+                </div>
               </div>
               <div class="mt-2 flex items-center justify-between gap-3">
                 <p class="text-xs text-slate-400">仅用于站内查看原作品；首次预览需要先缓存视频。</p>
