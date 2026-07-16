@@ -196,6 +196,7 @@ chown -R apache:apache app bootstrap config database public resources routes 2>/
 mkdir -p storage/app/content-material-preview storage/app/transcription-tmp storage/app/storybook-videos
 chown -R apache:apache storage/app/content-material-preview storage/app/transcription-tmp storage/app/storybook-videos 2>/dev/null || true
 chmod -R ug+rwX storage/app/content-material-preview storage/app/transcription-tmp storage/app/storybook-videos 2>/dev/null || true
+chmod -R a+rwX storage/app/content-material-preview 2>/dev/null || true
 php artisan route:list --path=user/getCode >/dev/null
 php artisan route:list --path=user/image-studio/generate >/dev/null || true
 "@

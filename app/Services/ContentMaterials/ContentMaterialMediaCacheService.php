@@ -61,7 +61,12 @@ class ContentMaterialMediaCacheService
     public function markProcessing(ContentMaterial $material): void
     {
         $this->ensureDirectory();
-        file_put_contents($this->lockPath($material), (string) time());
+        $this->prepareWritableFile($this->lockPath($material));
+
+        if (@file_put_contents($this->lockPath($material), (string) time()) === false) {
+            throw new RuntimeException('视频缓存任务暂时无法启动，请稍后重试。');
+        }
+
         @unlink($this->errorPath($material));
     }
 
@@ -83,6 +88,8 @@ class ContentMaterialMediaCacheService
         }
 
         $lockPath = $this->lockPath($material);
+        $this->prepareWritableFile($lockPath);
+
         $lock = fopen($lockPath, 'c');
         if (!$lock) {
             throw new RuntimeException('视频缓存任务暂时无法启动，请稍后重试。');
@@ -146,6 +153,13 @@ class ContentMaterialMediaCacheService
 
         if (!is_writable($directory)) {
             throw new RuntimeException('视频缓存目录暂无写入权限，请联系管理员处理。');
+        }
+    }
+
+    private function prepareWritableFile(string $path): void
+    {
+        if (is_file($path) && !is_writable($path)) {
+            @unlink($path);
         }
     }
 }
