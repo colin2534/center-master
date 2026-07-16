@@ -2,15 +2,17 @@
 
 namespace App\Http\Controllers\User;
 
-use App\Http\Controllers\Controller;
 use App\Exceptions\RunException;
-use App\Models\ContentSource;
+use App\Http\Controllers\Controller;
+use App\Models\ContentMaterial;
 use App\Models\ContentMaterialFolder;
+use App\Models\ContentSource;
 use App\Services\ContentMaterials\ContentMaterialBillingService;
 use App\Services\ContentSources\TikHubContentSourceService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use RuntimeException;
+use Symfony\Component\Process\Process;
 
 class ContentSourceController extends Controller
 {
@@ -20,7 +22,8 @@ class ContentSourceController extends Controller
             ->where('user_id', (int) $request->user('web')->id)
             ->where('source_type', 'account')
             ->when($request->string('platform')->trim()->value(), fn ($query, $platform) => $query->where('platform', $platform))
-            ->with(['folder:id,name,color'])->withCount('materials')
+            ->with(['folder:id,name,color'])
+            ->withCount('materials')
             ->latest()
             ->get()
             ->map(fn (ContentSource $source) => $this->sourceArray($source));
@@ -45,14 +48,15 @@ class ContentSourceController extends Controller
             return $this->Error('请填写账号主页链接或账号标识。');
         }
 
+        $userId = (int) $request->user('web')->id;
         if (!empty($data['folder_id'])) {
-            ContentMaterialFolder::query()->where('user_id', (int) $request->user('web')->id)->findOrFail((int) $data['folder_id']);
+            ContentMaterialFolder::query()->where('user_id', $userId)->findOrFail((int) $data['folder_id']);
         }
 
-        $userId = (int) $request->user('web')->id;
         if (!config('services.tikhub.api_key')) {
             return $this->Error('素材同步服务暂未配置，请联系开发者完成配置后再试。');
         }
+
         try {
             app(ContentMaterialBillingService::class)->ensureBalance($userId, ContentMaterialBillingService::ACCOUNT_ADD_FEE);
         } catch (RunException $exception) {
@@ -75,9 +79,10 @@ class ContentSourceController extends Controller
 
         try {
             $limit = (int) ($data['initial_limit'] ?? 12);
-            app(ContentMaterialBillingService::class)->ensureBalance($userId, $limit * ContentMaterialBillingService::MATERIAL_SYNC_FEE);
+            $this->ensureSyncAndTranscriptionBalance($userId, $limit);
             $result = app(TikHubContentSourceService::class)->sync($source, $limit);
             $syncFee = app(ContentMaterialBillingService::class)->chargeMaterialSync($userId, (int) $result['count'], (int) $source->id);
+            $autoTranscriptionCount = $this->scheduleAutoTranscriptions($userId, $result['auto_transcription_material_ids'] ?? []);
         } catch (RunException|RuntimeException $exception) {
             return $this->Success([
                 'item' => $this->sourceArray($source->fresh()),
@@ -87,7 +92,12 @@ class ContentSourceController extends Controller
 
         return $this->Success([
             'item' => $this->sourceArray($result['source']),
-            'sync' => ['success' => true, 'count' => $result['count'], 'fee' => $syncFee],
+            'sync' => [
+                'success' => true,
+                'count' => $result['count'],
+                'fee' => $syncFee,
+                'auto_transcription_count' => $autoTranscriptionCount,
+            ],
         ], '账号已添加并完成首次同步。');
     }
 
@@ -103,11 +113,17 @@ class ContentSourceController extends Controller
             'sync_frequency' => 'sometimes|in:manual,daily,weekly',
             'folder_id' => 'nullable|integer',
         ]);
+
         $config = $source->config ?: [];
-        if (array_key_exists('category', $data)) $config['category'] = $data['category'];
-        if (array_key_exists('folder_id', $data) && $data['folder_id']) {
-            ContentMaterialFolder::query()->where('user_id', (int) $request->user('web')->id)->findOrFail((int) $data['folder_id']);
+        if (array_key_exists('category', $data)) {
+            $config['category'] = $data['category'];
         }
+        if (array_key_exists('folder_id', $data) && $data['folder_id']) {
+            ContentMaterialFolder::query()
+                ->where('user_id', (int) $request->user('web')->id)
+                ->findOrFail((int) $data['folder_id']);
+        }
+
         $source->fill([
             'name' => $data['name'] ?? $source->name,
             'source_url' => array_key_exists('source_url', $data) ? $data['source_url'] : $source->source_url,
@@ -127,24 +143,82 @@ class ContentSourceController extends Controller
         $data = $request->validate(['limit' => 'nullable|integer|min:1|max:20']);
         $userId = (int) $request->user('web')->id;
         $limit = (int) ($data['limit'] ?? 12);
+
         try {
-            app(ContentMaterialBillingService::class)->ensureBalance($userId, $limit * ContentMaterialBillingService::MATERIAL_SYNC_FEE);
+            $this->ensureSyncAndTranscriptionBalance($userId, $limit);
             $result = app(TikHubContentSourceService::class)->sync($source, $limit);
             $syncFee = app(ContentMaterialBillingService::class)->chargeMaterialSync($userId, (int) $result['count'], (int) $source->id);
+            $autoTranscriptionCount = $this->scheduleAutoTranscriptions($userId, $result['auto_transcription_material_ids'] ?? []);
         } catch (RunException|RuntimeException $exception) {
             return $this->Error($exception->getMessage());
         }
-        return $this->Success(['item' => $this->sourceArray($result['source']), 'count' => $result['count'], 'fee' => $syncFee], "已同步 {$result['count']} 条作品。");
+
+        return $this->Success([
+            'item' => $this->sourceArray($result['source']),
+            'count' => $result['count'],
+            'fee' => $syncFee,
+            'auto_transcription_count' => $autoTranscriptionCount,
+        ], "已同步 {$result['count']} 条作品。");
     }
 
     public function destroy(Request $request, int $id): JsonResponse
     {
         $source = $this->ownedSource($request, $id);
-        // A removed tracking source should clear its unreviewed imports, while approved library material remains intact.
         $source->materials()->where('status', 'inbox')->delete();
         $source->delete();
 
         return $this->Success(['id' => $id], '对标账号已删除，已入库素材已保留。');
+    }
+
+    private function ensureSyncAndTranscriptionBalance(int $userId, int $limit): void
+    {
+        app(ContentMaterialBillingService::class)->ensureBalance(
+            $userId,
+            $limit * (ContentMaterialBillingService::MATERIAL_SYNC_FEE + ContentMaterialBillingService::TRANSCRIPTION_FEE)
+        );
+    }
+
+    private function scheduleAutoTranscriptions(int $userId, array $materialIds): int
+    {
+        $ids = array_values(array_unique(array_filter(array_map('intval', $materialIds))));
+        if (!$ids) {
+            return 0;
+        }
+
+        $materials = ContentMaterial::query()
+            ->where('user_id', $userId)
+            ->whereIn('id', $ids)
+            ->where('content_type', 'video')
+            ->whereNotNull('media_url')
+            ->get();
+
+        $count = 0;
+        foreach ($materials as $material) {
+            if (
+                filled($material->transcript)
+                || in_array($material->transcription_status, ['pending', 'processing', 'completed'], true)
+            ) {
+                continue;
+            }
+
+            $material->forceFill(['transcription_status' => 'pending', 'transcription_error' => null])->save();
+            $this->runArtisanInBackground('content-materials:transcribe', [(string) $material->id, (string) $userId]);
+            $count++;
+        }
+
+        return $count;
+    }
+
+    private function runArtisanInBackground(string $command, array $arguments): void
+    {
+        $parts = array_map('escapeshellarg', array_merge([PHP_BINARY, base_path('artisan'), $command], $arguments));
+
+        if (DIRECTORY_SEPARATOR === '\\') {
+            pclose(popen('start /B "" '.implode(' ', $parts).' > NUL 2>&1', 'r'));
+            return;
+        }
+
+        Process::fromShellCommandline('nohup '.implode(' ', $parts).' > /dev/null 2>&1 &')->run();
     }
 
     private function ownedSource(Request $request, int $id): ContentSource

@@ -198,10 +198,13 @@ async function saveSource() {
       sources.value = editingSource.value ? sources.value.map((source) => (source.id === item.id ? item : source)) : [item, ...sources.value];
     }
     const sync = response.data?.data?.sync;
+    const autoTranscriptionHint = Number(sync?.auto_transcription_count || 0) > 0
+      ? `，已自动提交 ${sync.auto_transcription_count} 条口播转录`
+      : '';
     successMessage.value = editingSource.value
       ? '对标账号已更新。'
       : sync?.success
-        ? `账号已添加，首次同步 ${sync.count} 条作品，扣费 ¥${Number(sync.fee || 0).toFixed(2)}，请在下方审核入库。`
+        ? `账号已添加，首次同步 ${sync.count} 条作品，扣费 ¥${Number(sync.fee || 0).toFixed(2)}${autoTranscriptionHint}，请在下方审核入库。`
         : `账号已保存，首次同步未完成：${sync?.message || '请稍后手动同步。'}`;
     addOpen.value = false;
     editingSource.value = null;
@@ -221,7 +224,9 @@ async function syncSource(source: Source) {
     const response = await axios.post(`/user/content-sources/${source.id}/sync`, { limit: 12 });
     const item = response.data?.data?.item;
     if (item) sources.value = sources.value.map((current) => (current.id === item.id ? item : current));
-    successMessage.value = `已同步 ${response.data?.data?.count || 0} 条作品，扣费 ¥${Number(response.data?.data?.fee || 0).toFixed(2)}，请在下方审核入库。`;
+    const autoTranscriptionCount = Number(response.data?.data?.auto_transcription_count || 0);
+    const autoTranscriptionHint = autoTranscriptionCount > 0 ? `，已自动提交 ${autoTranscriptionCount} 条口播转录` : '';
+    successMessage.value = `已同步 ${response.data?.data?.count || 0} 条作品，扣费 ¥${Number(response.data?.data?.fee || 0).toFixed(2)}${autoTranscriptionHint}，请在下方审核入库。`;
     await loadPending();
   } catch (error: any) {
     errorMessage.value = error?.response?.data?.message || '同步失败。';

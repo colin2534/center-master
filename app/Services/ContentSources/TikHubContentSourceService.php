@@ -59,8 +59,11 @@ class TikHubContentSourceService
         $response = $this->get('/api/v1/xiaohongshu/app_v2/get_user_posted_notes', ['user_id' => $externalId]);
         $items = array_slice($this->list($response, ['data.notes', 'notes', 'data.data.notes', 'items']), 0, min(max($limit, 1), 20));
 
+        $persisted = $this->persist($source, 'xiaohongshu', $items, $profile);
+
         return [
-            'count' => $this->persist($source, 'xiaohongshu', $items, $profile),
+            'count' => $persisted['count'],
+            'auto_transcription_material_ids' => $persisted['auto_transcription_material_ids'],
             'profile' => $this->profile($profile, $externalId),
         ];
     }
@@ -81,15 +84,19 @@ class TikHubContentSourceService
         ]);
         $items = array_slice($this->list($response, ['aweme_list', 'data.aweme_list', 'data.data.aweme_list', 'items']), 0, min(max($limit, 1), 20));
 
+        $persisted = $this->persist($source, 'douyin', $items, $profile);
+
         return [
-            'count' => $this->persist($source, 'douyin', $items, $profile),
+            'count' => $persisted['count'],
+            'auto_transcription_material_ids' => $persisted['auto_transcription_material_ids'],
             'profile' => $this->profile($profile, $secUserId),
         ];
     }
 
-    private function persist(ContentSource $source, string $platform, array $items, array $profile): int
+    private function persist(ContentSource $source, string $platform, array $items, array $profile): array
     {
         $count = 0;
+        $autoTranscriptionMaterialIds = [];
         foreach ($items as $item) {
             if (!is_array($item)) continue;
             $data = $platform === 'xiaohongshu' ? $this->xiaohongshuItem($item, $profile) : $this->douyinItem($item, $profile);
@@ -124,9 +131,21 @@ class TikHubContentSourceService
                     'content_material_id' => $material->id, 'metrics' => $data['metrics'], 'captured_at' => now(),
                 ]);
             }
+            if (
+                $material->content_type === 'video'
+                && filled($material->media_url)
+                && blank($material->transcript)
+                && !in_array($material->transcription_status, ['pending', 'processing', 'completed'], true)
+            ) {
+                $autoTranscriptionMaterialIds[] = (int) $material->id;
+            }
             $count++;
         }
-        return $count;
+
+        return [
+            'count' => $count,
+            'auto_transcription_material_ids' => array_values(array_unique($autoTranscriptionMaterialIds)),
+        ];
     }
 
     private function xiaohongshuItem(array $item, array $profile): array
