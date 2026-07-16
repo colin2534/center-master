@@ -52,7 +52,17 @@ class ContentMaterialMediaCacheService
             return ['status' => 'failed', 'message' => $message ?: '视频缓存失败，请稍后重试。'];
         }
 
-        return ['status' => 'missing', 'message' => filled($material->media_url) ? '视频尚未缓存。' : '当前素材没有可用视频地址。'];
+        return [
+            'status' => 'missing',
+            'message' => filled($material->media_url) ? '视频尚未缓存。' : '当前素材没有可用视频地址。',
+        ];
+    }
+
+    public function markProcessing(ContentMaterial $material): void
+    {
+        $this->ensureDirectory();
+        file_put_contents($this->lockPath($material), (string) time());
+        @unlink($this->errorPath($material));
     }
 
     public function cache(ContentMaterial $material): void
@@ -65,10 +75,7 @@ class ContentMaterialMediaCacheService
             throw new RuntimeException('当前素材没有可用视频地址。');
         }
 
-        $directory = $this->directory();
-        if (!is_dir($directory) && !mkdir($directory, 0775, true) && !is_dir($directory)) {
-            throw new RuntimeException('视频缓存目录暂时无法准备。');
-        }
+        $this->ensureDirectory();
 
         if ($this->isCached($material)) {
             @unlink($this->errorPath($material));
@@ -78,7 +85,7 @@ class ContentMaterialMediaCacheService
         $lockPath = $this->lockPath($material);
         $lock = fopen($lockPath, 'c');
         if (!$lock) {
-            throw new RuntimeException('视频缓存锁暂时无法创建。');
+            throw new RuntimeException('视频缓存任务暂时无法启动，请稍后重试。');
         }
 
         try {
@@ -118,7 +125,7 @@ class ContentMaterialMediaCacheService
                 throw $exception;
             }
         } catch (\Throwable $exception) {
-            file_put_contents($this->errorPath($material), $exception->getMessage());
+            @file_put_contents($this->errorPath($material), $exception->getMessage());
             throw $exception;
         } finally {
             if (isset($lock) && is_resource($lock)) {
@@ -126,6 +133,19 @@ class ContentMaterialMediaCacheService
                 fclose($lock);
             }
             @unlink($lockPath);
+        }
+    }
+
+    private function ensureDirectory(): void
+    {
+        $directory = $this->directory();
+
+        if (!is_dir($directory) && !mkdir($directory, 0775, true) && !is_dir($directory)) {
+            throw new RuntimeException('视频缓存目录暂时无法准备。');
+        }
+
+        if (!is_writable($directory)) {
+            throw new RuntimeException('视频缓存目录暂无写入权限，请联系管理员处理。');
         }
     }
 }

@@ -123,7 +123,12 @@ class ContentMaterialController extends Controller
             return $this->Success($status);
         }
 
-        @unlink($cache->errorPath($material));
+        try {
+            $cache->markProcessing($material);
+        } catch (\Throwable $exception) {
+            return $this->Success(['status' => 'failed', 'message' => $exception->getMessage()]);
+        }
+
         $this->runArtisanInBackground('content-materials:cache-preview', [(string) $material->id]);
 
         return $this->Success(['status' => 'processing', 'message' => '视频正在缓存，请稍后预览。']);
