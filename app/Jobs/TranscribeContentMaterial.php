@@ -34,6 +34,13 @@ class TranscribeContentMaterial
             $billing->ensureBalance($this->userId, ContentMaterialBillingService::TRANSCRIPTION_FEE);
             $billing->chargeTranscription($this->userId, (int) $completed->id);
         } catch (\Throwable $exception) {
+            $material->refresh();
+            if ($material->transcription_status !== 'failed' || blank($material->transcription_error)) {
+                $material->forceFill([
+                    'transcription_status' => 'failed',
+                    'transcription_error' => '转录任务执行失败，请稍后重试。',
+                ])->save();
+            }
             Log::warning('Material transcription failed.', [
                 'material_id' => $this->materialId,
                 'user_id' => $this->userId,

@@ -97,7 +97,7 @@ class ContentMaterialController extends Controller
 
         $directory = storage_path('app/content-material-preview');
         $path = $directory.'/'.$material->id.'.mp4';
-        $isFresh = is_file($path) && filemtime($path) >= now()->subHours(12)->getTimestamp();
+        $isFresh = is_file($path) && filesize($path) > 1024;
 
         if (!$isFresh) {
             if (!is_dir($directory) && !mkdir($directory, 0775, true) && !is_dir($directory)) {
@@ -130,7 +130,8 @@ class ContentMaterialController extends Controller
 
         return response()->file($path, [
             'Content-Type' => 'video/mp4',
-            'Cache-Control' => 'private, max-age=300',
+            'Cache-Control' => 'private, max-age=604800, immutable',
+            'Content-Disposition' => 'inline; filename="material-'.$material->id.'.mp4"',
         ]);
     }
 

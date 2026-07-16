@@ -12,6 +12,10 @@ class MaterialTranscriptionService
 {
     public function submit(ContentMaterial $material): ContentMaterial
     {
+        if (function_exists('set_time_limit')) {
+            @set_time_limit(0);
+        }
+
         if (!$material->media_url) {
             throw new RuntimeException('这条素材暂时没有可用于转录的视频地址，请先补全作品详情后再试。');
         }
@@ -71,7 +75,18 @@ class MaterialTranscriptionService
 
     public function refresh(ContentMaterial $material): ContentMaterial
     {
-        return $material;
+        if (
+            in_array($material->transcription_status, ['pending', 'processing'], true)
+            && $material->updated_at
+            && $material->updated_at->lt(now()->subMinutes(5))
+        ) {
+            $material->forceFill([
+                'transcription_status' => 'failed',
+                'transcription_error' => '转录任务超时，请重新发起。常见原因是原视频地址下载过慢或已过期。',
+            ])->save();
+        }
+
+        return $material->fresh();
     }
 
     private function http()

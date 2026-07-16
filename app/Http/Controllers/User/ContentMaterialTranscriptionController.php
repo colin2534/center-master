@@ -7,6 +7,7 @@ use App\Exceptions\RunException;
 use App\Jobs\TranscribeContentMaterial;
 use App\Models\ContentMaterial;
 use App\Services\ContentMaterials\ContentMaterialBillingService;
+use App\Services\ContentMaterials\MaterialTranscriptionService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use RuntimeException;
@@ -16,6 +17,7 @@ class ContentMaterialTranscriptionController extends Controller
     public function submit(Request $request, int $id): JsonResponse
     {
         $material = $this->owned($request, $id);
+        $material = app(MaterialTranscriptionService::class)->refresh($material);
         if ($material->transcription_status === 'completed' && filled($material->transcript)) {
             return $this->Success($material->load('folder:id,name,color')->toMaterialArray(true), '该素材已完成口播转录。');
         }
