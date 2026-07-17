@@ -49,6 +49,11 @@ class ContentMaterial extends Model
         return $this->hasMany(ContentMaterialMetricSnapshot::class);
     }
 
+    private function localDateTime(mixed $value): ?string
+    {
+        return $value ? $value->timezone(config('app.local_timezone', 'Asia/Shanghai'))->toDateTimeString() : null;
+    }
+
     public function toMaterialArray(bool $detail = false): array
     {
         $metrics = $this->metrics ?: [];
@@ -73,12 +78,12 @@ class ContentMaterial extends Model
             'hashtags' => $this->hashtags ?: [],
             'tags' => $this->tags ?: [],
             'metrics' => $metrics,
-            'published_at' => $this->published_at?->toDateTimeString(),
-            'first_collected_at' => $this->first_collected_at?->toDateTimeString(),
-            'last_synced_at' => $this->last_synced_at?->toDateTimeString(),
-            'reviewed_at' => $this->reviewed_at?->toDateTimeString(),
-            'created_at' => $this->created_at?->toDateTimeString(),
-            'updated_at' => $this->updated_at?->toDateTimeString(),
+            'published_at' => $this->localDateTime($this->published_at),
+            'first_collected_at' => $this->localDateTime($this->first_collected_at),
+            'last_synced_at' => $this->localDateTime($this->last_synced_at),
+            'reviewed_at' => $this->localDateTime($this->reviewed_at),
+            'created_at' => $this->localDateTime($this->created_at),
+            'updated_at' => $this->localDateTime($this->updated_at),
             'has_transcript' => filled($this->transcript),
             'has_analysis' => !empty($this->ai_analysis),
             'transcription_status' => $this->transcription_status,
@@ -94,7 +99,7 @@ class ContentMaterial extends Model
                 'media_url' => $this->media_url,
                 'author_external_id' => $this->author_external_id,
                 'transcript_segments' => $this->transcript_segments ?: [],
-                'transcribed_at' => $this->transcribed_at?->toDateTimeString(),
+                'transcribed_at' => $this->localDateTime($this->transcribed_at),
             ];
         }
 

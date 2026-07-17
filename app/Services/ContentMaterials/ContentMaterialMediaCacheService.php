@@ -8,6 +8,10 @@ use RuntimeException;
 
 class ContentMaterialMediaCacheService
 {
+    public function __construct(private readonly ContentMaterialMediaResolverService $resolver)
+    {
+    }
+
     public function directory(): string
     {
         return storage_path('app/content-material-preview');
@@ -76,6 +80,8 @@ class ContentMaterialMediaCacheService
             @set_time_limit(0);
         }
 
+        $material = $this->resolver->resolve($material);
+
         if (!$material->media_url) {
             throw new RuntimeException('当前素材没有可用视频地址。');
         }
@@ -105,7 +111,10 @@ class ContentMaterialMediaCacheService
                 return;
             }
 
-            file_put_contents($lockPath, (string) time());
+            ftruncate($lock, 0);
+            rewind($lock);
+            fwrite($lock, (string) time());
+            fflush($lock);
             @unlink($this->errorPath($material));
 
             $path = $this->path($material);

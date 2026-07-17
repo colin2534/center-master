@@ -129,7 +129,7 @@ class ContentMaterialController extends Controller
             return $this->Success(['status' => 'failed', 'message' => $exception->getMessage()]);
         }
 
-        $this->runArtisanInBackground('content-materials:cache-preview', [(string) $material->id]);
+        $this->runArtisanInBackground('content-materials:prepare-media', [(string) $material->id, (string) $material->user_id]);
 
         return $this->Success(['status' => 'processing', 'message' => '视频正在缓存，请稍后预览。']);
     }

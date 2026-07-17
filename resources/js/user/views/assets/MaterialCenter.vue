@@ -64,7 +64,7 @@ const previewPreparing = ref(false);
 const formOpen = ref(false);
 const foldersOpen = ref(false);
 const folderName = ref('');
-const activePreviewSrc = computed(() => selected.value?.media_url ? (previewUrl.value || selected.value.media_url || '') : '');
+const activePreviewSrc = computed(() => previewUrl.value || selected.value?.media_url || '');
 const isPreviewCaching = computed(() => ['idle', 'missing', 'processing'].includes(previewStatus.value) || previewPreparing.value);
 
 const blankForm = (): Form => ({ source_platform: 'manual', content_type: 'video', title: '', source_url: '', author_name: '', original_text: '', folder_id: null });
@@ -156,7 +156,7 @@ function resetPreview() {
 
 async function preparePreview() {
   const current = selected.value;
-  if (!current?.media_url || previewPreparing.value) return;
+  if (!current || previewPreparing.value) return;
   previewPreparing.value = true;
   try {
     const response = await axios.post(`/user/content-materials/${current.id}/preview-cache`);
@@ -174,7 +174,7 @@ async function preparePreview() {
 
 async function refreshPreviewStatus() {
   const current = selected.value;
-  if (!current?.media_url) return;
+  if (!current) return;
   try {
     const response = await axios.get(`/user/content-materials/${current.id}/preview-status`);
     const data = response.data?.data || {};
@@ -413,7 +413,7 @@ onMounted(async () => {
             <button class="p-1 text-slate-400" @click="selected = null"><X :size="18" /></button>
           </header>
           <div class="flex-1 space-y-5 overflow-y-auto p-5">
-            <section v-if="selected.media_url">
+            <section v-if="selected.content_type === 'video'">
               <h3 class="text-sm font-black">站内视频预览</h3>
               <div class="relative mt-3 aspect-video overflow-hidden rounded-xl bg-slate-950">
                 <video

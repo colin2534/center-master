@@ -134,12 +134,11 @@ class TikHubContentSourceService
                     'content_material_id' => $material->id, 'metrics' => $data['metrics'], 'captured_at' => now(),
                 ]);
             }
-            if ($material->content_type === 'video' && filled($material->media_url)) {
+            if ($material->content_type === 'video') {
                 $autoPreviewMaterialIds[] = (int) $material->id;
             }
             if (
                 $material->content_type === 'video'
-                && filled($material->media_url)
                 && blank($material->transcript)
                 && !in_array($material->transcription_status, ['pending', 'processing', 'completed'], true)
             ) {

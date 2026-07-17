@@ -31,7 +31,7 @@ class ContentMaterialTranscriptionController extends Controller
             $userId = (int) $request->user('web')->id;
             app(ContentMaterialBillingService::class)->ensureBalance($userId, ContentMaterialBillingService::TRANSCRIPTION_FEE);
             $material->forceFill(['transcription_status' => 'pending', 'transcription_error' => null])->save();
-            $this->runArtisanInBackground('content-materials:transcribe', [(string) $material->id, (string) $userId]);
+            $this->runArtisanInBackground('content-materials:prepare-media', [(string) $material->id, (string) $userId, '--transcribe']);
         } catch (RunException|RuntimeException $e) {
             return $this->Error($e->getMessage());
         }

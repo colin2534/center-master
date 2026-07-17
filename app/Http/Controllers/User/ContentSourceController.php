@@ -83,8 +83,7 @@ class ContentSourceController extends Controller
             $this->ensureSyncAndTranscriptionBalance($userId, $limit);
             $result = app(TikHubContentSourceService::class)->sync($source, $limit);
             $syncFee = app(ContentMaterialBillingService::class)->chargeMaterialSync($userId, (int) $result['count'], (int) $source->id);
-            $autoPreviewCacheCount = $this->scheduleAutoPreviewCaches($result['auto_preview_material_ids'] ?? []);
-            $autoTranscriptionCount = $this->scheduleAutoTranscriptions($userId, $result['auto_transcription_material_ids'] ?? []);
+            $autoMediaPrepareCount = $this->scheduleAutoMediaPreparations($userId, $result['auto_preview_material_ids'] ?? [], $result['auto_transcription_material_ids'] ?? []);
         } catch (RunException|RuntimeException $exception) {
             return $this->Success([
                 'item' => $this->sourceArray($source->fresh()),
@@ -98,8 +97,8 @@ class ContentSourceController extends Controller
                 'success' => true,
                 'count' => $result['count'],
                 'fee' => $syncFee,
-                'auto_preview_cache_count' => $autoPreviewCacheCount,
-                'auto_transcription_count' => $autoTranscriptionCount,
+                'auto_preview_cache_count' => $autoMediaPrepareCount,
+                'auto_transcription_count' => $autoMediaPrepareCount,
             ],
         ], '账号已添加并完成首次同步。');
     }
@@ -151,8 +150,7 @@ class ContentSourceController extends Controller
             $this->ensureSyncAndTranscriptionBalance($userId, $limit);
             $result = app(TikHubContentSourceService::class)->sync($source, $limit);
             $syncFee = app(ContentMaterialBillingService::class)->chargeMaterialSync($userId, (int) $result['count'], (int) $source->id);
-            $autoPreviewCacheCount = $this->scheduleAutoPreviewCaches($result['auto_preview_material_ids'] ?? []);
-            $autoTranscriptionCount = $this->scheduleAutoTranscriptions($userId, $result['auto_transcription_material_ids'] ?? []);
+            $autoMediaPrepareCount = $this->scheduleAutoMediaPreparations($userId, $result['auto_preview_material_ids'] ?? [], $result['auto_transcription_material_ids'] ?? []);
         } catch (RunException|RuntimeException $exception) {
             return $this->Error($exception->getMessage());
         }
@@ -161,8 +159,8 @@ class ContentSourceController extends Controller
             'item' => $this->sourceArray($result['source']),
             'count' => $result['count'],
             'fee' => $syncFee,
-            'auto_preview_cache_count' => $autoPreviewCacheCount,
-            'auto_transcription_count' => $autoTranscriptionCount,
+            'auto_preview_cache_count' => $autoMediaPrepareCount,
+            'auto_transcription_count' => $autoMediaPrepareCount,
         ], "已同步 {$result['count']} 条作品。");
     }
 
@@ -183,64 +181,53 @@ class ContentSourceController extends Controller
         );
     }
 
-    private function scheduleAutoTranscriptions(int $userId, array $materialIds): int
+    private function scheduleAutoMediaPreparations(int $userId, array $previewMaterialIds, array $transcriptionMaterialIds): int
     {
-        $ids = array_values(array_unique(array_filter(array_map('intval', $materialIds))));
-        if (!$ids) {
-            return 0;
-        }
-
-        $materials = ContentMaterial::query()
-            ->where('user_id', $userId)
-            ->whereIn('id', $ids)
-            ->where('content_type', 'video')
-            ->whereNotNull('media_url')
-            ->get();
-
-        $count = 0;
-        foreach ($materials as $material) {
-            if (
-                filled($material->transcript)
-                || in_array($material->transcription_status, ['pending', 'processing', 'completed'], true)
-            ) {
-                continue;
-            }
-
-            $material->forceFill(['transcription_status' => 'pending', 'transcription_error' => null])->save();
-            $this->runArtisanInBackground('content-materials:transcribe', [(string) $material->id, (string) $userId]);
-            $count++;
-        }
-
-        return $count;
-    }
-
-    private function scheduleAutoPreviewCaches(array $materialIds): int
-    {
-        $ids = array_values(array_unique(array_filter(array_map('intval', $materialIds))));
+        $ids = array_values(array_unique(array_filter(array_map('intval', array_merge($previewMaterialIds, $transcriptionMaterialIds)))));
         if (!$ids) {
             return 0;
         }
 
         $cache = app(ContentMaterialMediaCacheService::class);
         $materials = ContentMaterial::query()
+            ->where('user_id', $userId)
             ->whereIn('id', $ids)
             ->where('content_type', 'video')
-            ->whereNotNull('media_url')
             ->get();
+        $transcriptionIds = array_flip(array_map('intval', $transcriptionMaterialIds));
 
         $count = 0;
         foreach ($materials as $material) {
             $status = $cache->status($material);
-            if (in_array($status['status'], ['ready', 'processing'], true)) {
+            $shouldTranscribe = isset($transcriptionIds[(int) $material->id])
+                && blank($material->transcript)
+                && !in_array($material->transcription_status, ['pending', 'processing', 'completed'], true);
+
+            if (in_array($status['status'], ['processing'], true)) {
+                continue;
+            }
+
+            if ($status['status'] === 'ready' && !$shouldTranscribe) {
                 continue;
             }
 
             try {
-                $cache->markProcessing($material);
-                $this->runArtisanInBackground('content-materials:cache-preview', [(string) $material->id]);
+                if ($status['status'] !== 'ready') {
+                    $cache->markProcessing($material);
+                }
+                if ($shouldTranscribe) {
+                    $material->forceFill(['transcription_status' => 'pending', 'transcription_error' => null])->save();
+                }
+
+                $arguments = [(string) $material->id, (string) $userId];
+                if ($shouldTranscribe) {
+                    $arguments[] = '--transcribe';
+                }
+
+                $this->runArtisanInBackground('content-materials:prepare-media', $arguments);
                 $count++;
             } catch (\Throwable) {
-                // Caching is only a preview acceleration task; do not block account sync.
+                // Media preparation is a background acceleration task; do not block account sync.
             }
         }
 
@@ -278,7 +265,7 @@ class ContentSourceController extends Controller
             'folder' => $source->folder ? ['id' => $source->folder->id, 'name' => $source->folder->name, 'color' => $source->folder->color] : null,
             'enabled' => $source->enabled,
             'sync_frequency' => $source->sync_frequency,
-            'last_synced_at' => $source->last_synced_at?->toDateTimeString(),
+            'last_synced_at' => $source->last_synced_at?->timezone(config('app.local_timezone', 'Asia/Shanghai'))->toDateTimeString(),
             'last_sync_status' => $source->last_sync_status,
             'last_sync_count' => $source->last_sync_count,
             'last_error' => $source->last_error,
