@@ -208,7 +208,7 @@ class ContentSourceController extends Controller
         if (!$previewIds && $transcriptionIds) {
             $transcribeMaterials = $materials
                 ->filter(fn (ContentMaterial $material) => blank($material->transcript)
-                    && !in_array($material->transcription_status, ['pending', 'processing', 'completed'], true))
+                    && !in_array($material->transcription_status, ['processing', 'completed'], true))
                 ->values();
 
             if ($transcribeMaterials->isEmpty()) {
@@ -233,7 +233,7 @@ class ContentSourceController extends Controller
             $shouldCachePreview = isset($previewIds[(int) $material->id]);
             $shouldTranscribe = isset($transcriptionIds[(int) $material->id])
                 && blank($material->transcript)
-                && !in_array($material->transcription_status, ['pending', 'processing', 'completed'], true);
+                && !in_array($material->transcription_status, ['processing', 'completed'], true);
 
             if (!$shouldCachePreview && !$shouldTranscribe) {
                 continue;

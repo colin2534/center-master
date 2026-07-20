@@ -158,7 +158,7 @@ class TikHubContentSourceService
                 &&
                 $material->content_type === 'video'
                 && blank($material->transcript)
-                && !in_array($material->transcription_status, ['pending', 'processing', 'completed'], true)
+                && $material->transcription_status !== 'completed'
             ) {
                 $autoTranscriptionMaterialIds[] = (int) $material->id;
             }
