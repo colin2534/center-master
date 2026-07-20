@@ -21,6 +21,15 @@ import {
 } from 'lucide-vue-next';
 import { classifyAnimationRisk, createSafeAnimationPlan } from '../../lib/animation-risk.mjs';
 import { shouldStartStoryPlan } from '../../lib/story-plan-trigger.mjs';
+import {
+  animationModelLabel,
+  animationModelCost,
+  animationModelOptions,
+  buildShotVideoModelConfig,
+  defaultAnimationModel,
+  isRefinementRecommended,
+  recommendedAnimationModel,
+} from '../../lib/video-model-routing.mjs';
 
 const workbenchProps = withDefaults(defineProps<{
   staticMode?: boolean;
@@ -77,6 +86,8 @@ type Shot = {
   videoRawTaskId?: string;
   videoStatus?: string;
   videoProgress?: number;
+  animationModel?: string;
+  animationModelManual?: boolean;
   duration: number;
   storyFact: string;
   storyFactEdited?: boolean;
@@ -248,9 +259,9 @@ const openingTitlePosition = ref('center');
 const openingTitleBgOpacity = ref(28);
 const openingTitleDuration = ref(3);
 
-const imageModel = ref('gpt-image-2');
+const imageModel = ref('gpt-image-2-official');
 const imageSize = ref(workbenchProps.staticMode ? '1024x1536' : '1536x1024');
-const imageQuality = ref('auto');
+const imageQuality = ref('medium');
 const batchGenerating = ref(false);
 const batchProgress = ref('');
 const storyPlanning = ref(false);
@@ -291,7 +302,8 @@ const videoModel = ref(defaultVideoModel);
 const videoResolution = ref('720p');
 const videoDuration = ref(5);
 const videoAudio = ref(false);
-const animatedShotUnitCost = computed(() => (videoResolution.value.toLowerCase() === '1080p' ? 1.4 : 0.8));
+const animatedWanShotUnitCost = computed(() => animationModelCost(defaultAnimationModel(), videoResolution.value));
+const animatedGeminiShotUnitCost = computed(() => animationModelCost('gemini_omni_flash', videoResolution.value));
 const batchAnimating = ref(false);
 const batchAnimationProgress = ref('');
 const videoConfigExpanded = ref(true);
@@ -672,6 +684,32 @@ function videoModelPayload() {
     api_key: '',
     model: defaultVideoModel,
   };
+}
+
+function shotVideoRoute(shot: Shot) {
+  return buildShotVideoModelConfig(shot.animationModel || defaultAnimationModel(), {
+    resolution: videoResolution.value,
+  });
+}
+
+function shotAnimationModelLabel(shot: Shot) {
+  return animationModelLabel(shot.animationModel || defaultAnimationModel());
+}
+
+function shotRefinementRecommended(shot: Shot) {
+  return isRefinementRecommended(shot);
+}
+
+function ensureShotAnimationModel(shot: Shot, force = false) {
+  if (!shot.animationModel || force) {
+    shot.animationModel = defaultAnimationModel();
+  }
+}
+
+function onShotAnimationModelChange(shot: Shot, value: string) {
+  shot.animationModel = value;
+  shot.animationModelManual = true;
+  saveDraft(false);
 }
 
 function removeAudioFromExtraPayload(json: string) {
@@ -1442,7 +1480,7 @@ function createShot(id: number, kind: Shot['kind'], english: string, chinese: st
   const linkedAssets = inferLinkedAssets(english, kind);
   const duration = normalizeRecommendedEditDuration(estimateDuration(english, kind), 4);
 
-  return {
+  const shot: Shot = {
     id,
     kind,
     english,
@@ -1471,8 +1509,13 @@ function createShot(id: number, kind: Shot['kind'], english: string, chinese: st
     videoRawTaskId: '',
     videoStatus: '',
     videoProgress: 0,
+    animationModel: '',
+    animationModelManual: false,
     duration,
   };
+  ensureShotAnimationModel(shot);
+
+  return shot;
 }
 
 function createShotFromAiPlan(item: AiStoryPlanShot, index: number): Shot {
@@ -1509,6 +1552,8 @@ function createShotFromAiPlan(item: AiStoryPlanShot, index: number): Shot {
     videoRawTaskId: '',
     videoStatus: '',
     videoProgress: 0,
+    animationModel: '',
+    animationModelManual: false,
     duration: normalizeRecommendedEditDuration(item.recommended_edit_duration ?? item.recommendedEditDuration, 4),
   };
   shot.prompt = enforceImagePromptConsistency(shot);
@@ -1519,6 +1564,7 @@ function createShotFromAiPlan(item: AiStoryPlanShot, index: number): Shot {
     });
   }
   shot.animationPrompt = buildAnimationPrompt(shot);
+  ensureShotAnimationModel(shot);
   return shot;
 }
 
@@ -1589,6 +1635,7 @@ function applyWholeStoryPlan(targetShots: Shot[], preserveManualAnimation = true
       shot.animationPromptEdited = false;
       shot.animationPromptApproved = false;
     }
+    ensureShotAnimationModel(shot);
   });
 }
 
@@ -1622,6 +1669,8 @@ function mergePreviousShotState(nextShot: Shot, previous?: Shot): Shot {
     videoRawTaskId: sameLine ? previous.videoRawTaskId : '',
     videoStatus: sameLine ? previous.videoStatus : '',
     videoProgress: sameLine ? previous.videoProgress : 0,
+    animationModel: sameLine ? (previous.animationModel || nextShot.animationModel) : nextShot.animationModel,
+    animationModelManual: sameLine ? Boolean(previous.animationModelManual) : false,
     storyFactEdited: sameLine ? Boolean(previous.storyFactEdited) : false,
     animationBeatsEdited: sameLine ? Boolean(previous.animationBeatsEdited) : false,
     duration: sameLine ? (previous.duration || nextShot.duration) : nextShot.duration,
@@ -1906,6 +1955,9 @@ async function generateShotImage(shot: Shot) {
   shot.imageError = '';
   shot.imageApproved = false;
 
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 260000);
+
   try {
     const response = await fetch('/user/image-studio/generate', {
       method: 'POST',
@@ -1913,11 +1965,12 @@ async function generateShotImage(shot: Shot) {
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
+      signal: controller.signal,
       body: JSON.stringify({
         prompt: promptWithCurrentAssetConstraints(shot),
         model: imageModel.value,
         size: imageSize.value,
-        quality: imageQuality.value === 'auto' ? '' : imageQuality.value,
+        quality: imageQuality.value,
         response_format: 'url',
       }),
     });
@@ -1936,8 +1989,11 @@ async function generateShotImage(shot: Shot) {
     saveDraft(false);
     showNotice(`镜头 ${shot.id} 图片已生成`);
   } catch (error: any) {
-    shot.imageError = error?.message || '图片生成失败，请稍后重试';
+    shot.imageError = error?.name === 'AbortError'
+      ? '图片生成等待超时，请稍后重试；本次如果上游已生成成功，不会自动回填。'
+      : (error?.message || '图片生成失败，请稍后重试');
   } finally {
+    window.clearTimeout(timeout);
     shot.imageLoading = false;
   }
 }
@@ -1963,6 +2019,7 @@ async function generatePreparedImages() {
 }
 
 function refreshAnimationPrompt(shot: Shot) {
+  ensureShotAnimationModel(shot);
   shot.animationPrompt = buildAnimationPrompt(shot);
   shot.animationPromptEdited = false;
   shot.animationPromptApproved = false;
@@ -1972,6 +2029,7 @@ function refreshAnimationPrompt(shot: Shot) {
 }
 
 function syncAnimationPromptFromCurrentShot(shot: Shot) {
+  ensureShotAnimationModel(shot);
   if (shot.animationPromptEdited || shot.animationPromptApproved) return;
   const nextPrompt = buildAnimationPrompt(shot);
   if (shot.animationPrompt === nextPrompt) return;
@@ -2065,6 +2123,7 @@ function approveAllVideos() {
 }
 
 async function pollShotVideo(shot: Shot, taskId: string) {
+  const route = shotVideoRoute(shot);
   for (let attempt = 0; attempt < 90; attempt += 1) {
     await new Promise((resolve) => window.setTimeout(resolve, attempt === 0 ? 1500 : 5000));
     const response = await fetch('/user/animated-storybook-video/shot-video/status', {
@@ -2075,8 +2134,8 @@ async function pollShotVideo(shot: Shot, taskId: string) {
       },
       body: JSON.stringify({
         task_id: shot.videoRawTaskId || taskId,
-        model: defaultVideoModel,
-        model_config: videoModelPayload(),
+        model: route.model,
+        model_config: route.config,
       }),
     });
     const data = await response.json().catch(() => ({}));
@@ -2111,6 +2170,8 @@ async function generateShotVideo(shot: Shot) {
     showNotice('请先确认本镜头图片');
     return;
   }
+  ensureShotAnimationModel(shot);
+  const route = shotVideoRoute(shot);
   if (animationRiskForShot(shot).level === 'high') {
     shot.animationPrompt = buildAnimationPrompt(shot);
     shot.animationPromptEdited = false;
@@ -2135,13 +2196,13 @@ async function generateShotVideo(shot: Shot) {
         Accept: 'application/json',
       },
       body: JSON.stringify({
-        model: defaultVideoModel,
-        model_config: videoModelPayload(),
+        model: route.model,
+        model_config: route.config,
         image_url: shot.imageUrl,
         prompt: animationPromptWithCurrentAssetConstraints(shot),
         aspect_ratio: videoAspectRatioValue(),
-        duration: videoDuration.value,
-        resolution: videoResolution.value,
+        duration: route.duration,
+        resolution: route.resolution,
         audio: false,
       }),
     });
@@ -2152,7 +2213,7 @@ async function generateShotVideo(shot: Shot) {
 
     const billing = data.data?.billing;
     if (billing?.cost) {
-      showNotice(`镜头 ${shot.id} 动画任务已提交，已扣费 ${billing.cost} 元，当前余额 ${billing.balance ?? '-'} 元`);
+      showNotice(`镜头 ${shot.id} 动画任务已提交，模型：${shotAnimationModelLabel(shot)}，已扣费 ${billing.cost} 元，当前余额 ${billing.balance ?? '-'} 元`);
     }
 
     const directVideoUrl = data.data?.video_url || data.data?.url || '';
@@ -2346,6 +2407,7 @@ function animatedOutputPayload() {
       image_url: shot.imageUrl,
       video_url: shot.videoUrl,
       animation_prompt: shot.animationPrompt,
+      animation_model: shot.animationModel || recommendedAnimationModel(shot),
       story_fact: shot.storyFact,
       animation_beats: shot.animationBeats,
     })),
@@ -2420,15 +2482,16 @@ function productionPackage() {
     '## 分镜',
     ...shots.value.map(
       (shot) =>
-        `${shot.id}. [${shot.kind}] ${shot.english} / ${shot.chinese}\n   提示词确认：${shot.prepared ? 'ready' : 'pending'}；图片确认：${shot.imageApproved ? 'approved' : 'pending'}；动画确认：${shot.videoApproved ? 'approved' : 'pending'}\n   剧情事实：${shot.storyFact || '待生成'}\n   画面：${shot.scene}\n   动画动作：${shot.animationBeats || '待生成'}\n   图片：${shot.imageUrl || '待生成'}\n   动画：${shot.videoUrl || shot.videoTaskId || '待生成'}`,
+        `${shot.id}. [${shot.kind}] ${shot.english} / ${shot.chinese}\n   提示词确认：${shot.prepared ? 'ready' : 'pending'}；图片确认：${shot.imageApproved ? 'approved' : 'pending'}；动画确认：${shot.videoApproved ? 'approved' : 'pending'}\n   视频模型：${shotAnimationModelLabel(shot)}\n   剧情事实：${shot.storyFact || '待生成'}\n   画面：${shot.scene}\n   动画动作：${shot.animationBeats || '待生成'}\n   图片：${shot.imageUrl || '待生成'}\n   动画：${shot.videoUrl || shot.videoTaskId || '待生成'}`,
     ),
   ].join('\n');
 }
 
 function saveDraft(withNotice = true) {
-  localStorage.setItem(
-    storageKey,
-    JSON.stringify({
+  try {
+    localStorage.setItem(
+      storageKey,
+      JSON.stringify({
       columnName: columnName.value,
       animationPromptVersion,
       aspectRatio: aspectRatio.value,
@@ -2477,11 +2540,15 @@ function saveDraft(withNotice = true) {
       scenes: scenes.value,
       props: props.value,
       costumes: costumes.value,
-      shots: shots.value,
-    }),
-  );
+        shots: shots.value,
+      }),
+    );
 
-  if (withNotice) showNotice('草稿已保存');
+    if (withNotice) showNotice('草稿已保存');
+  } catch (error) {
+    console.warn('Failed to save animated storybook draft', error);
+    if (withNotice) showNotice('草稿过大，当前页面结果已保留，但未写入本地草稿');
+  }
 }
 
 function hydrateShot(item: any): Shot {
@@ -2516,11 +2583,14 @@ function hydrateShot(item: any): Shot {
     videoRawTaskId: String(item.videoRawTaskId || ''),
     videoStatus: String(item.videoStatus || ''),
     videoProgress: Number(item.videoProgress || 0),
+    animationModel: String(item.animationModel || ''),
+    animationModelManual: Boolean(item.animationModelManual),
     duration: normalizeRecommendedEditDuration(item.duration, 4),
   } as Shot;
   if (!shot.animationPrompt.trim()) {
     shot.animationPrompt = buildAnimationPrompt(shot);
   }
+  ensureShotAnimationModel(shot);
   return shot;
 }
 
@@ -2567,9 +2637,12 @@ function loadDraft() {
     openingTitlePosition.value = data.openingTitlePosition ?? openingTitlePosition.value;
     openingTitleBgOpacity.value = data.openingTitleBgOpacity ?? openingTitleBgOpacity.value;
     openingTitleDuration.value = data.openingTitleDuration ?? openingTitleDuration.value;
-    imageModel.value = data.imageModel ?? imageModel.value;
+    imageModel.value = data.imageModel === 'gpt-image-2' ? 'gpt-image-2-official' : (data.imageModel ?? imageModel.value);
     imageSize.value = data.imageSize ?? imageSize.value;
     imageQuality.value = data.imageQuality ?? imageQuality.value;
+    if (imageModel.value === 'gpt-image-2-official' && imageQuality.value === 'auto') {
+      imageQuality.value = 'medium';
+    }
     videoModel.value = defaultVideoModel;
     videoPreset.value = 'toapis-wan';
     videoConfigExpanded.value = false;
@@ -3031,6 +3104,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
               <label>
                 <span class="text-xs font-black text-slate-400">图片模型</span>
                 <select v-model="imageModel" class="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm font-bold outline-none">
+                  <option value="gpt-image-2-official">gpt-image-2-official（ToAPIs）</option>
                   <option value="gpt-image-2">gpt-image-2</option>
                   <option value="gpt-image-1">gpt-image-1</option>
                 </select>
@@ -3171,7 +3245,10 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
               <div class="rounded-2xl border border-violet-100 bg-violet-50 p-4 md:col-span-2">
                 <div class="text-sm font-black text-violet-900">第三方视频生成服务</div>
                 <p class="mt-2 text-xs leading-5 text-violet-700">
-                  目前使用人数不多，限时八折开放：720P 0.8 元 / 5S 分镜，1080P 1.4 元 / 5S 分镜。当前选择预计 {{ animatedShotUnitCost }} 元 / 分镜。使用前请先联系开发者确认余额充足，微信 colin2534。
+                  目前使用人数不多，限时开放：Wan 2.6 Flash 为 720P 0.8 元 / 5S 分镜、1080P 1.4 元 / 5S 分镜；Gemini Omni Flash（6S）为 720P 1 元 / 分镜、1080P 1.6 元 / 分镜。当前普通模型预计 {{ animatedWanShotUnitCost }} 元 / 分镜，精修模型预计 {{ animatedGeminiShotUnitCost }} 元 / 分镜。使用前请先联系开发者确认余额充足，微信 colin2534。
+                </p>
+                <p class="mt-2 text-xs leading-5 text-violet-700">
+                  所有镜头默认使用 Wan 2.6 Flash；开头第一镜、强情绪镜头和角色表演镜头只标记为“推荐精修”，不会自动切换模型。需要更强表演时，可在单镜头右侧人工切换为 Gemini Omni Flash（6S）。
                 </p>
               </div>
               <label>
@@ -3351,6 +3428,9 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                     <div class="mt-1 text-xs leading-5 text-slate-500">{{ shot.chinese || '中文待补充' }}</div>
                   </button>
                   <div class="flex shrink-0 flex-wrap gap-2">
+                    <span class="rounded-full px-2 py-1 text-[10px] font-black" :class="shotRefinementRecommended(shot) ? 'bg-fuchsia-100 text-fuchsia-700' : 'bg-slate-100 text-slate-400'">
+                      {{ shotRefinementRecommended(shot) ? '推荐精修' : '普通镜头' }}
+                    </span>
                     <span class="rounded-full px-2 py-1 text-[10px] font-black" :class="shot.imageApproved ? 'bg-cyan-600 text-white' : 'bg-slate-100 text-slate-400'">
                       {{ shot.imageApproved ? '图片已确认' : '图片未确认' }}
                     </span>
@@ -3371,6 +3451,20 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
 
                 <div class="mt-4 grid gap-4 xl:grid-cols-[1fr_320px]">
                   <div class="space-y-3">
+                    <div class="grid gap-3 rounded-xl border border-slate-100 bg-slate-50 p-3 md:grid-cols-[1fr_220px] md:items-end">
+                      <div class="text-xs leading-5 text-slate-500">
+                        <div class="font-black text-slate-700">本镜头视频模型</div>
+                        <p class="mt-1">
+                          当前：{{ shotAnimationModelLabel(shot) }}。{{ shotRefinementRecommended(shot) ? '本镜头属于重点镜头，建议需要时切精修。' : '本镜头默认普通模型即可。' }}
+                        </p>
+                      </div>
+                      <label>
+                        <span class="text-xs font-black text-slate-400">人工切换</span>
+                        <select :value="shot.animationModel || defaultAnimationModel()" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-black outline-none focus:border-violet-300" @change="onShotAnimationModelChange(shot, ($event.target as HTMLSelectElement).value)">
+                          <option v-for="option in animationModelOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+                        </select>
+                      </label>
+                    </div>
                     <div class="rounded-xl border border-amber-100 bg-amber-50 p-3 text-xs leading-5 text-amber-900">
                       <div class="font-black">当前剧情事实</div>
                       <p class="mt-1">{{ shot.storyFact || '未生成' }}</p>

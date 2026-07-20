@@ -171,6 +171,8 @@ rsync -az $RsyncDryRun \
   --exclude='database/*.sqlite-*' \
   --exclude='public/hot' \
   --exclude='public/storage/' \
+  --exclude='get())' \
+  --exclude="get(['id" \
   ./ '${RemoteHost}:${RemotePath}/'
 rsync -az --delete $RsyncDryRun ./public/build/ '${RemoteHost}:${RemotePath}/public/build/'
 "@

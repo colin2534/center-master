@@ -49,6 +49,52 @@ class ContentSourceTest extends TestCase
         $this->assertDatabaseHas('user_transactions', ['user_id' => $user->id, 'transaction_type' => UserTransaction::TransactionType_ContentMaterial, 'price' => '0.0200']);
     }
 
+    public function test_duplicate_account_sync_refreshes_without_charging_material_fee_again(): void
+    {
+        config()->set('services.tikhub.api_key', 'test-key');
+        config()->set('services.tikhub.base_url', 'https://example.test');
+        Http::fake([
+            'example.test/api/v1/xiaohongshu/app_v2/get_user_info*' => Http::response([
+                'code' => 200,
+                'data' => ['data' => ['user_id' => 'xhs-user-duplicate', 'nickname' => 'Benchmark']],
+            ]),
+            'example.test/api/v1/xiaohongshu/app_v2/get_user_posted_notes*' => Http::response([
+                'code' => 200,
+                'data' => ['data' => ['notes' => [[
+                    'note_id' => 'note-duplicate',
+                    'display_title' => 'Duplicate note',
+                    'desc' => 'Original text',
+                    'type' => 'normal',
+                    'liked_count' => 21,
+                ]]]],
+            ]),
+        ]);
+        $user = $this->makeUser('13800990206');
+
+        $create = $this->actingAs($user, 'web')->postJson('/user/content-sources', [
+            'platform' => 'xiaohongshu',
+            'source_url' => 'https://www.xiaohongshu.com/user/profile/example',
+            'sync_frequency' => 'manual',
+            'initial_limit' => 12,
+        ]);
+
+        $sourceId = (int) $create->json('data.item.id');
+
+        $this->actingAs($user, 'web')->postJson("/user/content-sources/{$sourceId}/sync", ['limit' => 12])
+            ->assertOk()
+            ->assertJsonPath('data.count', 0)
+            ->assertJsonPath('data.new_count', 0)
+            ->assertJsonPath('data.updated_count', 1)
+            ->assertJsonPath('data.fee', 0);
+
+        $this->assertSame(1, ContentMaterial::query()->where('user_id', $user->id)->where('external_id', 'note-duplicate')->count());
+        $this->assertSame(1, UserTransaction::query()
+            ->where('user_id', $user->id)
+            ->where('transaction_type', UserTransaction::TransactionType_ContentMaterial)
+            ->where('price', '0.0200')
+            ->count());
+    }
+
     public function test_user_can_pause_only_own_benchmark_account(): void
     {
         $owner = $this->makeUser('13800990202');

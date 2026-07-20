@@ -25,9 +25,9 @@ const route = useRoute();
 const router = useRouter();
 
 const prompt = ref('');
-const model = ref('gpt-image-2');
+const model = ref('gpt-image-2-official');
 const size = ref('1024x1024');
-const quality = ref('auto');
+const quality = ref('medium');
 const purpose = ref('general');
 const loading = ref(false);
 const error = ref('');
@@ -112,7 +112,7 @@ async function generateImage() {
         prompt: finalPrompt.value,
         model: model.value,
         size: size.value,
-        quality: quality.value === 'auto' ? '' : quality.value,
+        quality: quality.value,
         response_format: 'url',
       }),
     });
@@ -230,6 +230,7 @@ watch(() => route.query.prompt, applyQueryPrompt);
             <label class="block">
               <span class="text-xs font-black text-slate-400">模型</span>
               <select v-model="model" class="mt-2 w-full rounded-2xl border border-slate-200 bg-white px-3 py-3 text-sm font-bold outline-none">
+                <option value="gpt-image-2-official">gpt-image-2-official（ToAPIs）</option>
                 <option value="gpt-image-2">gpt-image-2</option>
                 <option value="gpt-image-1">gpt-image-1</option>
               </select>

@@ -17,6 +17,7 @@ use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use GuzzleHttp\Psr7\Response as PsrResponse;
 use RuntimeException;
 
 class AiGatewayService
@@ -102,17 +103,69 @@ class AiGatewayService
             'background',
             'response_format',
         ]);
-        $payload['model'] = $policy->upstream_model;
+        $primaryModel = $policy->upstream_model;
+        $payload['model'] = $primaryModel;
         $payload['n'] = 1;
+        if ($primaryModel === 'gpt-image-2' && blank($payload['quality'] ?? null)) {
+            $payload['quality'] = 'auto';
+        }
         $integration = $this->defaultIntegration(AiApiIntegration::CATEGORY_IMAGE);
 
-        return Http::timeout(300)
-            ->withToken($this->integrationApiKey($integration, (string) config('ai_gateway.yunwu_api_key')))
-            ->withHeaders(['Content-Type' => 'application/json'])
-            ->post($this->integrationUrl($integration, '/images/generations'), array_filter(
-                $payload,
-                static fn ($value) => $value !== null && $value !== ''
-            ));
+        $url = $this->integrationUrl($integration, '/images/generations');
+        $fallbackModels = $primaryModel === 'gpt-image-2'
+            ? ['gpt-image-2-c', 'gpt-image-2-official']
+            : [];
+        $models = array_merge([$primaryModel], $fallbackModels);
+        $token = $this->integrationApiKey($integration, (string) config('ai_gateway.yunwu_api_key'));
+        $deadline = microtime(true) + 240;
+
+        $response = null;
+        $lastException = null;
+        foreach ($models as $model) {
+            $body = $this->imageGenerationBodyForModel($payload, $model);
+            $maxAttempts = 1;
+            for ($attempt = 0; $attempt < $maxAttempts; $attempt++) {
+                $remainingSeconds = (int) floor($deadline - microtime(true));
+                if ($remainingSeconds < 20) {
+                    break 2;
+                }
+
+                $timeoutSeconds = min(210, $remainingSeconds);
+                $client = Http::timeout(min(210, $remainingSeconds))
+                    ->connectTimeout(15)
+                    ->withOptions([
+                        'connect_timeout' => 15,
+                        'timeout' => $timeoutSeconds,
+                        'curl' => [
+                            CURLOPT_CONNECTTIMEOUT => 15,
+                            CURLOPT_TIMEOUT => $timeoutSeconds,
+                            CURLOPT_LOW_SPEED_LIMIT => 1,
+                            CURLOPT_LOW_SPEED_TIME => 30,
+                        ],
+                    ])
+                    ->withToken($token)
+                    ->withHeaders(['Content-Type' => 'application/json']);
+
+                try {
+                    $response = $client->post($url, $body);
+                } catch (\Throwable $exception) {
+                    $lastException = $exception;
+                    usleep(800000);
+                    continue;
+                }
+
+                if (!$this->shouldRetryImageGeneration($response)) {
+                    return $this->completeAsyncImageGenerationIfNeeded($response, $integration, $token);
+                }
+                usleep(800000);
+            }
+        }
+
+        if (!$response && $lastException) {
+            throw $lastException;
+        }
+
+        return $response;
     }
 
     public function recordResult(
@@ -204,7 +257,7 @@ class AiGatewayService
         $transaction->type = false;
         $transaction->price = round($amount, 4);
         $transaction->order_id = null;
-        $transaction->detail = "AI中转调用扣费：{$policy->model}";
+        $transaction->detail = "AI涓浆璋冪敤鎵ｈ垂锛歿$policy->model}";
         $transaction->transaction_data = [
             'source' => 'ai_gateway',
             'request_type' => $requestType,
@@ -457,6 +510,159 @@ class AiGatewayService
         }
 
         return rtrim($baseUrl, '/').'/'.ltrim($path, '/');
+    }
+
+    private function shouldRetryImageGeneration(Response $response): bool
+    {
+        if ($response->status() === 429) {
+            return true;
+        }
+
+        if ($response->status() !== 400) {
+            return false;
+        }
+
+        $body = strtolower($response->body());
+
+        return str_contains($body, 'unknown model')
+            || str_contains($body, 'upstream')
+            || str_contains($body, 'model_not_found')
+            || str_contains($body, '璐熻浇');
+    }
+
+    private function imageGenerationBodyForModel(array $payload, string $model): array
+    {
+        $body = $payload;
+        $body['model'] = $model;
+
+        if (in_array($model, ['gpt-image-2', 'gpt-image-2-c'], true) && blank($body['quality'] ?? null)) {
+            $body['quality'] = 'auto';
+        }
+
+        if ($model === 'gpt-image-2-official' && (blank($body['quality'] ?? null) || $body['quality'] === 'auto')) {
+            $body['quality'] = 'medium';
+        }
+
+        if ($model === 'gpt-image-2-official') {
+            $body['model'] = 'gpt-image-2';
+            $body['size'] = $this->toapisImageAspectRatio((string) ($body['size'] ?? '1:1'));
+            $body['resolution'] = '1k';
+            unset($body['style'], $body['background']);
+        }
+
+        return array_filter(
+            $body,
+            static fn ($value) => $value !== null && $value !== ''
+        );
+    }
+
+    private function toapisImageAspectRatio(string $size): string
+    {
+        return match (strtolower(trim($size))) {
+            '1024x1536', '864x1536', '9:16' => '9:16',
+            '1536x1024', '1536x864', '16:9' => '16:9',
+            '1024x1024', '1:1', 'auto', '' => '1:1',
+            default => $size,
+        };
+    }
+
+    private function completeAsyncImageGenerationIfNeeded(Response $response, ?AiApiIntegration $integration, string $token): Response
+    {
+        if (!$response->successful()) {
+            return $response;
+        }
+
+        $data = $response->json();
+        $taskId = is_array($data) ? (string) ($data['id'] ?? '') : '';
+        $object = is_array($data) ? (string) ($data['object'] ?? '') : '';
+        $status = is_array($data) ? (string) ($data['status'] ?? '') : '';
+
+        if ($taskId !== '' && $object === 'generation.task' && $status === 'completed') {
+            return $this->normalizeCompletedImageTaskResponse($data, $taskId);
+        }
+
+        if ($taskId === '' || $object !== 'generation.task' || !in_array($status, ['pending', 'queued', 'submitted', 'in_progress'], true)) {
+            return $response;
+        }
+
+        $baseUrl = trim((string) ($integration?->base_url ?? ''));
+        if ($baseUrl === '') {
+            $baseUrl = (string) config('ai_gateway.toapis_base_url', 'https://toapis.com/v1');
+        }
+        $statusUrl = rtrim($baseUrl, '/').'/images/generations/'.rawurlencode($taskId);
+
+        $deadline = microtime(true) + 180;
+        $this->sleepBeforeImageTaskPoll();
+        while (microtime(true) < $deadline) {
+            try {
+                $poll = Http::timeout(45)
+                    ->connectTimeout(15)
+                    ->withToken($token)
+                    ->get($statusUrl);
+            } catch (\Throwable) {
+                $this->sleepBeforeImageTaskPoll();
+                continue;
+            }
+
+            if (!$poll->successful()) {
+                return $poll;
+            }
+
+            $task = $poll->json();
+            $taskStatus = is_array($task) ? (string) ($task['status'] ?? '') : '';
+            if ($taskStatus === 'completed') {
+                return $this->normalizeCompletedImageTaskResponse(is_array($task) ? $task : [], $taskId);
+            }
+
+            if ($taskStatus === 'failed') {
+                return new Response(new PsrResponse(502, ['Content-Type' => 'application/json'], json_encode([
+                    'error' => [
+                        'code' => data_get($task, 'error.code', 'image_generation_failed'),
+                        'message' => data_get($task, 'error.message', 'Image generation task failed.'),
+                    ],
+                ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)));
+            }
+
+            $this->sleepBeforeImageTaskPoll();
+        }
+
+        return new Response(new PsrResponse(504, ['Content-Type' => 'application/json'], json_encode([
+            'error' => [
+                'code' => 'image_generation_timeout',
+                'message' => 'Image generation task timed out.',
+            ],
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)));
+    }
+
+    private function sleepBeforeImageTaskPoll(): void
+    {
+        if (app()->runningUnitTests()) {
+            return;
+        }
+
+        usleep(5000000);
+    }
+
+    private function normalizeCompletedImageTaskResponse(array $task, string $taskId): Response
+    {
+        $images = [];
+        $resultItems = (array) data_get($task, 'result.data', []);
+        foreach ($resultItems as $item) {
+            $url = is_array($item) ? (string) ($item['url'] ?? '') : '';
+            if ($url !== '') {
+                $images[] = ['url' => $url];
+            }
+        }
+
+        $directUrl = (string) ($task['url'] ?? '');
+        if ($directUrl !== '' && count($images) === 0) {
+            $images[] = ['url' => $directUrl];
+        }
+
+        return new Response(new PsrResponse(200, ['Content-Type' => 'application/json'], json_encode([
+            'data' => $images,
+            'task_id' => $taskId,
+        ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)));
     }
 
     private function cachedTokens(array $usage): int

@@ -83,7 +83,7 @@ it('allows animated story chat planning to start with any positive balance', fun
         'ai_gateway.default_chat_model' => 'gpt-test',
     ]);
     Http::fake([
-        'chat.example.test/*' => Http::response([
+        '*' => Http::response([
             'choices' => [[
                 'message' => [
                     'content' => json_encode([

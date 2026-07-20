@@ -20,8 +20,7 @@ class MaterialTranscriptionService
             @set_time_limit(0);
         }
 
-        $key = trim((string) config('voice_clone.api_key', ''));
-        if ($key === '') {
+        if (trim((string) config('voice_clone.api_key', '')) === '') {
             throw new RuntimeException('转录服务当前不可用，请联系开发者完成配置。');
         }
 
@@ -34,24 +33,29 @@ class MaterialTranscriptionService
         $video = $workDir.'/'.$token.'.mp4';
         $audio = $workDir.'/'.$token.'.mp3';
 
-        $material->forceFill(['transcription_status' => 'processing', 'transcription_error' => null])->save();
+        $material->forceFill([
+            'transcription_status' => 'processing',
+            'transcription_error' => null,
+        ])->save();
 
         try {
-            if (!$this->mediaCache->isCached($material)) {
-                $this->mediaCache->cache($material);
-                $material = $material->fresh();
-            }
+            if (!$this->downloadSourceAudio($material, $audio)) {
+                if (!$this->mediaCache->isCached($material)) {
+                    $this->mediaCache->cache($material);
+                    $material = $material->fresh();
+                }
 
-            if (!$this->mediaCache->isCached($material)) {
-                throw new RuntimeException('视频缓存暂时未完成，请稍后重试。');
-            }
+                if (!$this->mediaCache->isCached($material)) {
+                    throw new RuntimeException('视频缓存暂时未完成，请稍后重试。');
+                }
 
-            copy($this->mediaCache->path($material), $video);
+                copy($this->mediaCache->path($material), $video);
+                $process = new Process(['ffmpeg', '-y', '-i', $video, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '64k', $audio]);
+                $process->setTimeout(150)->run();
 
-            $process = new Process(['ffmpeg', '-y', '-i', $video, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '64k', $audio]);
-            $process->setTimeout(150)->run();
-            if (!$process->isSuccessful() || !is_file($audio) || filesize($audio) < 256) {
-                throw new RuntimeException('视频音轨暂时无法提取，请稍后重试。');
+                if (!$process->isSuccessful() || !is_file($audio) || filesize($audio) < 256) {
+                    throw new RuntimeException('视频音轨暂时无法提取，请稍后重试。');
+                }
             }
 
             $response = $this->http()
@@ -114,7 +118,7 @@ class MaterialTranscriptionService
         ) {
             $material->forceFill([
                 'transcription_status' => 'failed',
-                'transcription_error' => '转录任务超时，请重新发起。常见原因是原视频缓存过慢或视频地址已过期。',
+                'transcription_error' => '转录任务超时，请重新发起。常见原因是原视频音频地址过期或转录服务响应过慢。',
             ])->save();
         }
 
@@ -135,5 +139,53 @@ class MaterialTranscriptionService
     private function url(string $path): string
     {
         return rtrim((string) config('voice_clone.base_url', 'https://api.fish.audio'), '/').'/'.ltrim($path, '/');
+    }
+
+    private function downloadSourceAudio(ContentMaterial $material, string $audioPath): bool
+    {
+        foreach ($this->sourceAudioUrls($material) as $url) {
+            @unlink($audioPath);
+
+            try {
+                $response = Http::connectTimeout(8)
+                    ->timeout(60)
+                    ->withHeaders([
+                        'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36',
+                        'Referer' => $material->source_platform === 'douyin' ? 'https://www.douyin.com/' : (string) $material->source_url,
+                    ])
+                    ->sink($audioPath)
+                    ->get($url);
+
+                if ($response->successful() && is_file($audioPath) && filesize($audioPath) > 256) {
+                    return true;
+                }
+            } catch (\Throwable) {
+                @unlink($audioPath);
+            }
+        }
+
+        return false;
+    }
+
+    private function sourceAudioUrls(ContentMaterial $material): array
+    {
+        $payload = $material->source_payload;
+        if (!is_array($payload)) {
+            return [];
+        }
+
+        $urls = [];
+        foreach ((array) data_get($payload, 'music.play_url.url_list', []) as $url) {
+            if (is_string($url) && $url !== '') {
+                $urls[] = $url;
+            }
+        }
+
+        $uri = data_get($payload, 'music.play_url.uri');
+        if (is_string($uri) && str_starts_with($uri, 'http')) {
+            $urls[] = $uri;
+        }
+
+        return array_values(array_unique($urls));
     }
 }

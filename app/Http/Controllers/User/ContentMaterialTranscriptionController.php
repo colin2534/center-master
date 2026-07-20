@@ -7,10 +7,10 @@ use App\Http\Controllers\Controller;
 use App\Models\ContentMaterial;
 use App\Services\ContentMaterials\ContentMaterialBillingService;
 use App\Services\ContentMaterials\MaterialTranscriptionService;
+use App\Support\BackgroundArtisan;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use RuntimeException;
-use Symfony\Component\Process\Process;
 
 class ContentMaterialTranscriptionController extends Controller
 {
@@ -31,7 +31,7 @@ class ContentMaterialTranscriptionController extends Controller
             $userId = (int) $request->user('web')->id;
             app(ContentMaterialBillingService::class)->ensureBalance($userId, ContentMaterialBillingService::TRANSCRIPTION_FEE);
             $material->forceFill(['transcription_status' => 'pending', 'transcription_error' => null])->save();
-            $this->runArtisanInBackground('content-materials:prepare-media', [(string) $material->id, (string) $userId, '--transcribe']);
+            app(BackgroundArtisan::class)->run('content-materials:prepare-media', [(string) $material->id, (string) $userId, '--transcribe']);
         } catch (RunException|RuntimeException $e) {
             return $this->Error($e->getMessage());
         }
@@ -58,15 +58,4 @@ class ContentMaterialTranscriptionController extends Controller
             ->findOrFail($id);
     }
 
-    private function runArtisanInBackground(string $command, array $arguments): void
-    {
-        $parts = array_map('escapeshellarg', array_merge([PHP_BINARY, base_path('artisan'), $command], $arguments));
-
-        if (DIRECTORY_SEPARATOR === '\\') {
-            pclose(popen('start /B "" '.implode(' ', $parts).' > NUL 2>&1', 'r'));
-            return;
-        }
-
-        Process::fromShellCommandline('nohup '.implode(' ', $parts).' > /dev/null 2>&1 &')->run();
-    }
 }

@@ -7,10 +7,10 @@ use App\Models\ContentMaterial;
 use App\Models\ContentMaterialFolder;
 use App\Models\ContentMaterialMetricSnapshot;
 use App\Services\ContentMaterials\ContentMaterialMediaCacheService;
+use App\Support\BackgroundArtisan;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
-use Symfony\Component\Process\Process;
 
 class ContentMaterialController extends Controller
 {
@@ -129,7 +129,7 @@ class ContentMaterialController extends Controller
             return $this->Success(['status' => 'failed', 'message' => $exception->getMessage()]);
         }
 
-        $this->runArtisanInBackground('content-materials:prepare-media', [(string) $material->id, (string) $material->user_id]);
+        app(BackgroundArtisan::class)->run('content-materials:prepare-media', [(string) $material->id, (string) $material->user_id]);
 
         return $this->Success(['status' => 'processing', 'message' => '视频正在缓存，请稍后预览。']);
     }
@@ -181,18 +181,6 @@ class ContentMaterialController extends Controller
         return ContentMaterial::query()
             ->where('user_id', (int) $request->user('web')->id)
             ->findOrFail($id);
-    }
-
-    private function runArtisanInBackground(string $command, array $arguments): void
-    {
-        $parts = array_map('escapeshellarg', array_merge([PHP_BINARY, base_path('artisan'), $command], $arguments));
-
-        if (DIRECTORY_SEPARATOR === '\\') {
-            pclose(popen('start /B "" '.implode(' ', $parts).' > NUL 2>&1', 'r'));
-            return;
-        }
-
-        Process::fromShellCommandline('nohup '.implode(' ', $parts).' > /dev/null 2>&1 &')->run();
     }
 
     private function validatedPayload(Request $request, bool $creating = false): array

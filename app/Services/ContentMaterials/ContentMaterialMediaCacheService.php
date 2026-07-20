@@ -3,13 +3,16 @@
 namespace App\Services\ContentMaterials;
 
 use App\Models\ContentMaterial;
+use App\Services\ContentSources\DouyinMediaUrlSelector;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
 class ContentMaterialMediaCacheService
 {
-    public function __construct(private readonly ContentMaterialMediaResolverService $resolver)
-    {
+    public function __construct(
+        private readonly ContentMaterialMediaResolverService $resolver,
+        private readonly DouyinMediaUrlSelector $douyinMediaUrlSelector,
+    ) {
     }
 
     public function directory(): string
@@ -48,6 +51,11 @@ class ContentMaterialMediaCacheService
         $lockPath = $this->lockPath($material);
         if (is_file($lockPath) && filemtime($lockPath) > time() - 300) {
             return ['status' => 'processing', 'message' => '视频正在缓存，请稍后预览。'];
+        }
+
+        if (is_file($lockPath)) {
+            @unlink($lockPath);
+            return ['status' => 'missing', 'message' => '上次缓存任务未完成，请重新缓存。'];
         }
 
         $errorPath = $this->errorPath($material);
@@ -120,26 +128,7 @@ class ContentMaterialMediaCacheService
             $path = $this->path($material);
             $temporaryPath = $path.'.'.uniqid('', true).'.part';
 
-            try {
-                $response = Http::connectTimeout(12)
-                    ->timeout(180)
-                    ->withHeaders([
-                        'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36',
-                        'Referer' => $material->source_platform === 'douyin' ? 'https://www.douyin.com/' : (string) $material->source_url,
-                    ])
-                    ->sink($temporaryPath)
-                    ->get($material->media_url);
-
-                if (!$response->successful() || !is_file($temporaryPath) || filesize($temporaryPath) < 1024) {
-                    @unlink($temporaryPath);
-                    throw new RuntimeException('视频地址暂时无法缓存，可能是平台临时地址已过期。');
-                }
-
-                rename($temporaryPath, $path);
-            } catch (\Throwable $exception) {
-                @unlink($temporaryPath ?? '');
-                throw $exception;
-            }
+            $this->downloadFromCandidates($material, $temporaryPath, $path);
         } catch (\Throwable $exception) {
             @file_put_contents($this->errorPath($material), $exception->getMessage());
             throw $exception;
@@ -150,6 +139,63 @@ class ContentMaterialMediaCacheService
             }
             @unlink($lockPath);
         }
+    }
+
+    private function downloadFromCandidates(ContentMaterial $material, string $temporaryPath, string $path): void
+    {
+        $lastException = null;
+
+        foreach ($this->candidateUrls($material) as $url) {
+            @unlink($temporaryPath);
+
+            try {
+                $response = Http::connectTimeout(8)
+                    ->timeout(45)
+                    ->withHeaders([
+                        'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36',
+                        'Referer' => $material->source_platform === 'douyin' ? 'https://www.douyin.com/' : (string) $material->source_url,
+                    ])
+                    ->sink($temporaryPath)
+                    ->get($url);
+
+                if (!$response->successful() || !is_file($temporaryPath) || filesize($temporaryPath) < 1024) {
+                    throw new RuntimeException('视频地址暂时无法缓存，可能是平台临时地址已过期。');
+                }
+
+                rename($temporaryPath, $path);
+                if ($url !== $material->media_url) {
+                    $material->forceFill(['media_url' => $url])->save();
+                }
+                return;
+            } catch (\Throwable $exception) {
+                $lastException = $exception;
+                @unlink($temporaryPath);
+            }
+        }
+
+        throw $lastException ?: new RuntimeException('视频地址暂时无法缓存，可能是平台临时地址已过期。');
+    }
+
+    private function candidateUrls(ContentMaterial $material): array
+    {
+        $urls = [];
+        if (filled($material->media_url)) {
+            $urls[] = (string) $material->media_url;
+        }
+
+        if ($material->source_platform === 'douyin' && is_array($material->source_payload)) {
+            foreach ($this->douyinMediaUrlSelector->preferredPreviewUrls($material->source_payload) as $url) {
+                $urls[] = $url;
+            }
+
+            foreach ($this->douyinMediaUrlSelector->candidates($material->source_payload) as $candidate) {
+                if (is_string($candidate['url'] ?? null) && $candidate['url'] !== '') {
+                    $urls[] = $candidate['url'];
+                }
+            }
+        }
+
+        return array_slice(array_values(array_unique($urls)), 0, 8);
     }
 
     private function ensureDirectory(): void

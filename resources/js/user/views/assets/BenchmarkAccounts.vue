@@ -81,7 +81,7 @@ const previewPreparing = ref(false);
 const editingSource = ref<Source | null>(null);
 const folderName = ref('');
 const activePreviewSrc = computed(() => previewUrl.value || selected.value?.media_url || '');
-const isPreviewCaching = computed(() => ['idle', 'missing', 'processing'].includes(previewStatus.value) || previewPreparing.value);
+const isPreviewCaching = computed(() => previewStatus.value === 'processing' || previewPreparing.value);
 
 const form = ref({
   platform: 'douyin' as Platform,
@@ -102,6 +102,12 @@ const visibleSources = computed(() => sources.value.filter((source) => source.pl
 const compact = (value?: number) => (!value ? '0' : value >= 10000 ? `${(value / 10000).toFixed(1)}w` : String(value));
 const timeText = (value?: string) =>
   value ? new Date(value.replace(' ', 'T')).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '尚未同步';
+const syncSummary = (sync: any) => {
+  const added = Number(sync?.new_count ?? sync?.count ?? 0);
+  const fetched = Number(sync?.fetched_count ?? sync?.count ?? added);
+  const updated = Number(sync?.updated_count ?? Math.max(0, fetched - added));
+  return `本次新增 ${added} 条${updated > 0 ? `，重复更新 ${updated} 条` : ''}`;
+};
 
 function extractDouyinSecUid(value: string) {
   const text = decodeURIComponent(value || '').trim();
@@ -206,7 +212,7 @@ async function saveSource() {
     successMessage.value = editingSource.value
       ? '对标账号已更新。'
       : sync?.success
-        ? `账号已添加，首次同步 ${sync.count} 条作品，扣费 ¥${Number(sync.fee || 0).toFixed(2)}${autoTranscriptionHint}，请在下方审核入库。`
+        ? `账号已添加，${syncSummary(sync)}，扣费 ¥${Number(sync.fee || 0).toFixed(2)}${autoTranscriptionHint}，请在下方审核入库。`
         : `账号已保存，首次同步未完成：${sync?.message || '请稍后手动同步。'}`;
     addOpen.value = false;
     editingSource.value = null;
@@ -228,7 +234,7 @@ async function syncSource(source: Source) {
     if (item) sources.value = sources.value.map((current) => (current.id === item.id ? item : current));
     const autoTranscriptionCount = Number(response.data?.data?.auto_transcription_count || 0);
     const autoTranscriptionHint = autoTranscriptionCount > 0 ? `，已自动提交 ${autoTranscriptionCount} 条口播转录` : '';
-    successMessage.value = `已同步 ${response.data?.data?.count || 0} 条作品，扣费 ¥${Number(response.data?.data?.fee || 0).toFixed(2)}${autoTranscriptionHint}，请在下方审核入库。`;
+    successMessage.value = `${syncSummary(response.data?.data)}，扣费 ¥${Number(response.data?.data?.fee || 0).toFixed(2)}${autoTranscriptionHint}，请在下方审核入库。`;
     await loadPending();
   } catch (error: any) {
     errorMessage.value = error?.response?.data?.message || '同步失败。';
@@ -259,6 +265,19 @@ async function deleteSource(source: Source) {
   }
 }
 
+async function deleteMaterial(item: Material) {
+  if (!window.confirm(`删除素材 #${item.id}「${item.title || '未命名作品'}」？`)) return;
+  try {
+    await axios.delete(`/user/content-materials/${item.id}`);
+    pending.value = pending.value.filter((current) => current.id !== item.id);
+    delete reviewFolders.value[item.id];
+    if (selected.value?.id === item.id) selected.value = null;
+    await loadSources();
+  } catch (error: any) {
+    errorMessage.value = error?.response?.data?.message || '素材删除失败。';
+  }
+}
+
 async function approve(item: Material) {
   reviewingId.value = item.id;
   try {
@@ -277,7 +296,7 @@ async function openDetail(item: Material) {
   try {
     const response = await axios.get(`/user/content-materials/${item.id}`);
     selected.value = response.data?.data || item;
-    if (selected.value?.media_url) preparePreview();
+    if (selected.value?.media_url) refreshPreviewStatus();
     if (['pending', 'processing'].includes(selected.value?.transcription_status || '')) {
       setTimeout(refreshTranscription, 1200);
     }
@@ -482,6 +501,7 @@ onMounted(async () => {
             <Play v-else :size="17" />
           </div>
           <button class="min-w-0 text-left" @click="openDetail(item)">
+            <p class="mb-1 text-[11px] font-bold text-slate-400">ID #{{ item.id }}</p>
             <h3 class="line-clamp-2 text-sm font-black leading-5">{{ item.title || '未命名作品' }}</h3>
             <p class="mt-1 truncate text-xs text-slate-400">{{ item.author_name || '未记录作者' }} · 赞 {{ compact(item.metrics?.likes) }} · 藏 {{ compact(item.metrics?.collects) }}</p>
           </button>
@@ -494,6 +514,7 @@ onMounted(async () => {
             <button class="bg-emerald-600 px-3 py-2 text-sm font-bold text-white disabled:opacity-50" :disabled="reviewingId === item.id" @click="approve(item)">
               <LoaderCircle v-if="reviewingId === item.id" class="inline animate-spin" :size="15" />审核入库
             </button>
+            <button class="border border-rose-100 p-2 text-rose-600" title="删除素材" @click="deleteMaterial(item)"><Trash2 :size="16" /></button>
           </div>
         </article>
       </div>
@@ -623,7 +644,7 @@ onMounted(async () => {
                 </div>
               </div>
               <div class="mt-2 flex items-center justify-between gap-3">
-                <p class="text-xs text-slate-400">仅用于站内查看原作品；首次预览需要先缓存视频。</p>
+                <p class="text-xs text-slate-400">优先直接播放原视频地址；站内缓存完成后会自动切换为稳定预览。</p>
                 <button v-if="previewStatus === 'failed' || previewFailed" class="text-xs font-bold text-cyan-700" @click="resetPreview(); preparePreview()">重新缓存</button>
               </div>
             </section>

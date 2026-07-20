@@ -37,8 +37,8 @@ class AiGatewayUserLimit extends Model
                 'balance' => config('ai_gateway.default_balance', 1000),
                 'daily_limit' => config('ai_gateway.default_daily_limit', 500),
                 'monthly_limit' => config('ai_gateway.default_monthly_limit', 10000),
-                'daily_image_limit' => config('ai_gateway.default_daily_image_limit', 20),
-                'monthly_image_limit' => config('ai_gateway.default_monthly_image_limit', 200),
+                'daily_image_limit' => config('ai_gateway.default_daily_image_limit', 0),
+                'monthly_image_limit' => config('ai_gateway.default_monthly_image_limit', 0),
             ]
         );
     }

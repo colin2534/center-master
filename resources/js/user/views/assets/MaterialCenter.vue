@@ -65,7 +65,7 @@ const formOpen = ref(false);
 const foldersOpen = ref(false);
 const folderName = ref('');
 const activePreviewSrc = computed(() => previewUrl.value || selected.value?.media_url || '');
-const isPreviewCaching = computed(() => ['idle', 'missing', 'processing'].includes(previewStatus.value) || previewPreparing.value);
+const isPreviewCaching = computed(() => previewStatus.value === 'processing' || previewPreparing.value);
 
 const blankForm = (): Form => ({ source_platform: 'manual', content_type: 'video', title: '', source_url: '', author_name: '', original_text: '', folder_id: null });
 const form = ref<Form>(blankForm());
@@ -140,7 +140,7 @@ async function openDetail(item: Material) {
   resetPreview();
   const response = await axios.get(`/user/content-materials/${item.id}`);
   selected.value = response.data?.data || item;
-  if (selected.value?.media_url) preparePreview();
+  if (selected.value?.media_url) refreshPreviewStatus();
   if (['pending', 'processing'].includes(selected.value?.transcription_status || '')) {
     setTimeout(refreshTranscription, 1200);
   }
@@ -439,7 +439,7 @@ onMounted(async () => {
                 </div>
               </div>
               <div class="mt-2 flex items-center justify-between gap-3">
-                <p class="text-xs text-slate-400">首次预览会缓存到本站；后续只要缓存文件存在，就不依赖原平台临时链接。</p>
+                <p class="text-xs text-slate-400">优先直接播放原视频地址；站内缓存完成后会自动切换为稳定预览。</p>
                 <button v-if="previewStatus === 'failed' || previewFailed" class="text-xs font-bold text-cyan-700" @click="resetPreview(); preparePreview()">重新缓存</button>
               </div>
             </section>

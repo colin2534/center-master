@@ -211,7 +211,7 @@ class StorybookVideoController extends Controller
             $adapter = app(WorkbenchVideoModelAdapter::class);
             $modelConfig = $this->resolveWorkbenchVideoConfig($validated['model_config'] ?? [], $model);
             $resolution = strtolower((string) ($validated['resolution'] ?? '720p'));
-            $shotCost = $this->animatedShotVideoCost($resolution);
+            $shotCost = $this->animatedShotVideoCost($modelConfig['model'], $resolution);
             $this->assertEnoughAnimatedVideoBalance((int) $request->user()->id, $shotCost);
             $clientBusinessId = 'animated_storybook_'.(int) $request->user()->id.'_'.Str::uuid()->toString();
             $submitRequest = $adapter->buildSubmitRequest($modelConfig, [
@@ -621,6 +621,8 @@ class StorybookVideoController extends Controller
                     '4. scene 必须根据当前句子和全故事上下文具体描述画面，不允许使用“亲切互动”“自然互动”等空泛模板。',
                     '4a. 必须先输出 assets 全局资产包：只提取当前脚本实际出现或持续需要的角色、场景、道具、服装。新脚本中没有出现的小狐狸、森林、小鸟等旧资产绝不能输出。角色为小猫、小女孩等新角色时，必须按照脚本事实建立其专属资产卡。',
                     '4b. current_assets 为空时，表示没有任何可沿用资产。严禁根据旧示例、默认故事或常见模板臆造“小狐狸、小鸟、小兔”等角色；只能从 script_lines 中识别角色和物件。',
+                    '4c. 一致性资产规则：同一角色、同一地点、同一道具、同一服装只要在 2 个及以上分镜出现，就必须进入 assets 对应分类，并给出稳定 id、清晰视觉描述和出现镜头范围。例如“校车站”多次出现时必须是同一个场景资产；“书包”“校车”“奶酪”等多次出现时必须是同一个道具资产。',
+                    '4d. 每个分镜的 linked_assets 必须引用本镜头出现的资产名称，尤其是重复场景和重复道具。后续分镜不得重新发明一个外观不同的同名场景或道具。',
                     '5. image_prompt 必须可直接用于生图，明确角色、动作、位置、道具、背景、画风；不得在图片里生成文字、字幕、logo、水印或乱码。',
                     '5a. image_prompt、scene、emotion、linked_assets、story_fact、animation_beats 必须全部使用自然中文撰写，便于用户直接审阅和编辑；英文只允许保留在 english 字段。',
                     '6. story_fact 必须明确当前镜头只发生什么、前后剧情边界是什么，不能提前演后续剧情。',
@@ -642,8 +644,8 @@ class StorybookVideoController extends Controller
             ],
         ];
 
-        $response = Http::connectTimeout(15)
-            ->timeout(90)
+        $response = Http::connectTimeout((int) config('ai_gateway.storybook_plan_connect_timeout', 20))
+            ->timeout((int) config('ai_gateway.storybook_plan_timeout', 240))
             ->retry(2, 1200, static fn (Throwable $exception): bool => $exception instanceof ConnectionException)
             ->withToken($apiKey)
             ->withHeaders(['Content-Type' => 'application/json'])
@@ -686,7 +688,7 @@ class StorybookVideoController extends Controller
         $message = $exception->getMessage();
         $normalized = Str::lower($message);
 
-        if ($exception instanceof ConnectionException || Str::contains($normalized, ['curl error 28', 'timed out', 'timeout'])) {
+        if ($exception instanceof ConnectionException || Str::contains($normalized, ['curl error 28', 'curl error 56', 'timed out', 'timeout', 'unexpected eof'])) {
             return 'AI 服务暂时没有响应，系统已自动重试一次仍未成功。请稍后再试；本次不会扣除拆解费用。';
         }
 
@@ -822,7 +824,7 @@ class StorybookVideoController extends Controller
             throw new RuntimeException('AI 返回的发布预览不是中文，请重新拆解脚本');
         }
 
-        return [
+        $plan = [
             'assets' => $this->normalizeAnimatedStoryAssets($decoded['assets'] ?? null),
             'shots' => $normalizedShots,
             'publish' => [
@@ -831,6 +833,144 @@ class StorybookVideoController extends Controller
                 'tags' => array_values(array_filter(array_map('strval', is_array($tags) ? $tags : []))),
             ],
         ];
+
+        return $this->ensureRepeatedStoryAssets($plan);
+    }
+
+    private function ensureRepeatedStoryAssets(array $plan): array
+    {
+        $plan = $this->ensureRepeatedAssetsOfType(
+            $plan,
+            'scenes',
+            $this->reusableSceneCandidatePatterns(),
+            'scene'
+        );
+
+        return $this->ensureRepeatedAssetsOfType(
+            $plan,
+            'props',
+            $this->reusablePropCandidatePatterns(),
+            'prop'
+        );
+    }
+
+    private function ensureRepeatedAssetsOfType(array $plan, string $assetType, array $patterns, string $idPrefix): array
+    {
+        $candidates = [];
+
+        foreach ($plan['shots'] as $shotIndex => $shot) {
+            $text = implode('，', array_filter([
+                (string) ($shot['linked_assets'] ?? ''),
+                (string) ($shot['scene'] ?? ''),
+                (string) ($shot['image_prompt'] ?? ''),
+                (string) ($shot['story_fact'] ?? ''),
+            ]));
+
+            foreach ($patterns as $pattern) {
+                if (preg_match_all($pattern, $text, $matches)) {
+                    foreach ($matches[0] as $name) {
+                        $name = $this->normalizeReusableAssetName($name);
+                        if ($name === '') {
+                            continue;
+                        }
+
+                        $candidates[$name] ??= ['shots' => [], 'contexts' => []];
+                        $candidates[$name]['shots'][$shotIndex] = $shotIndex + 1;
+                        $candidates[$name]['contexts'][] = trim((string) ($shot['scene'] ?? $shot['image_prompt'] ?? ''));
+                    }
+                }
+            }
+        }
+
+        foreach ($candidates as $name => $candidate) {
+            $shotNumbers = array_values($candidate['shots']);
+            if (count($shotNumbers) < 2 || $this->assetListContainsName($plan['assets'][$assetType] ?? [], $name)) {
+                continue;
+            }
+
+            $plan['assets'][$assetType][] = [
+                'id' => $idPrefix.'-'.(count($plan['assets'][$assetType] ?? []) + 1),
+                'name' => $name,
+                'visual' => $this->buildReusableAssetVisual($name, $candidate['contexts'] ?? []),
+                'usage' => '第'.implode('、', $shotNumbers).'镜头；作为重复出现的固定'.($assetType === 'scenes' ? '场景' : '道具').'保持一致。',
+            ];
+
+            foreach ($shotNumbers as $shotNumber) {
+                $index = $shotNumber - 1;
+                $plan['shots'][$index]['linked_assets'] = $this->appendLinkedAssetName(
+                    (string) ($plan['shots'][$index]['linked_assets'] ?? ''),
+                    $name
+                );
+            }
+        }
+
+        return $plan;
+    }
+
+    private function reusableSceneCandidatePatterns(): array
+    {
+        return [
+            '/[\p{Han}A-Za-z0-9]{0,8}(?:校车站|公交站台|公交站|车站|站台|卧室|教室|学校|操场|森林|小路|草地|花园|树林|树下|树上|农场|田地|果园|瓜田|玉米地|桃树|山坡|河边|湖边|海边|街道|路口|厨房|客厅|餐厅|书店|公园|广场|院子|巴扎)/u',
+        ];
+    }
+
+    private function reusablePropCandidatePatterns(): array
+    {
+        return [
+            '/(?:蓝色)?(?:书包|校车(?!站)|公交车(?!站)|奶酪|文具|铅笔盒|书本|练习册|玩具箱|小车|篮子|信|玉米|桃子|西瓜|鱼竿|渔网|雨伞|帽子|钥匙|手机|课本|木简)/u',
+        ];
+    }
+
+    private function normalizeReusableAssetName(string $name): string
+    {
+        $name = trim($name);
+        $name = preg_replace('/^(同一个|清晨的|明亮的|温暖的|远处的|路边的|森林里的|儿童绘本|蓝色)/u', '', $name) ?? $name;
+        $name = preg_replace('/^(一个|一辆|一只|一本|几本|几支|一些)/u', '', $name) ?? $name;
+
+        return trim($name, " \t\n\r\0\x0B，。、；：:,. ");
+    }
+
+    private function assetListContainsName(array $assets, string $name): bool
+    {
+        $name = Str::lower($name);
+
+        foreach ($assets as $asset) {
+            $assetName = Str::lower((string) ($asset['name'] ?? ''));
+            $assetId = Str::lower((string) ($asset['id'] ?? ''));
+            if ($assetName === $name || Str::contains($assetName, $name) || Str::contains($assetId, $name)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function buildReusableAssetVisual(string $name, array $contexts): string
+    {
+        $context = collect($contexts)
+            ->map(fn ($item) => trim((string) $item))
+            ->filter()
+            ->first();
+
+        if ($context === null || $context === '') {
+            return $name.'作为重复出现的固定资产，保持外观、位置关系、色彩和光线一致。';
+        }
+
+        return Str::limit($context, 80, '').'。后续镜头保持'.$name.'的外观、空间结构、色彩和光线一致。';
+    }
+
+    private function appendLinkedAssetName(string $linkedAssets, string $name): string
+    {
+        $items = collect(preg_split('/[、,，;；\s]+/u', $linkedAssets) ?: [])
+            ->map(fn ($item) => trim((string) $item))
+            ->filter()
+            ->values();
+
+        if (!$items->contains($name)) {
+            $items->push($name);
+        }
+
+        return $items->implode('、');
     }
 
     private function normalizeAnimatedStoryAssets(mixed $rawAssets): array
@@ -1037,8 +1177,16 @@ class StorybookVideoController extends Controller
         ];
     }
 
-    private function animatedShotVideoCost(string $resolution = '720p'): float
+    private function animatedShotVideoCost(string $model = 'wan2.6-flash', string $resolution = '720p'): float
     {
+        if ($model === 'gemini_omni_flash') {
+            if (strtolower($resolution) === '1080p') {
+                return round((float) config('ai_gateway.storybook_video_gemini_shot_cost_1080p', 1.60), 2);
+            }
+
+            return round((float) config('ai_gateway.storybook_video_gemini_shot_cost', 1.00), 2);
+        }
+
         if (strtolower($resolution) === '1080p') {
             return round((float) config('ai_gateway.storybook_video_shot_cost_1080p', 1.40), 2);
         }
@@ -1136,9 +1284,6 @@ class StorybookVideoController extends Controller
 
         return DB::transaction(function () use ($userId, $billing, $amount) {
             $wallet = UserWallet::query()->where('id', $userId)->lockForUpdate()->firstOrFail();
-            if (bccomp((string) $wallet->balance, (string) $amount, 4) < 0) {
-                throw new RuntimeException('余额不足，请先充值后再生成绘本。');
-            }
 
             $wallet->balance = bcsub((string) $wallet->balance, (string) $amount, 4);
             $wallet->total_consumption = bcadd((string) ($wallet->total_consumption ?? 0), (string) $amount, 4);

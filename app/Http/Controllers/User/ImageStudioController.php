@@ -7,6 +7,8 @@ use App\Services\AiGateway\AiGatewayService;
 use App\Services\ApiKeyProvisioner;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\File;
+use Illuminate\Support\Str;
 use RuntimeException;
 
 class ImageStudioController extends Controller
@@ -51,7 +53,7 @@ class ImageStudioController extends Controller
         $policy = null;
 
         try {
-            @set_time_limit(360);
+            @set_time_limit(300);
             [$limit, $policy] = $gateway->prepareAccess($apiKey, 'image_generation', $request->input('model'), $request);
             $response = $gateway->forwardImageGeneration($request, $policy);
             $log = $gateway->recordResult($request, $apiKey, $limit, $policy, 'image_generation', '/user/image-studio/generate', $startedAt, $response);
@@ -75,8 +77,13 @@ class ImageStudioController extends Controller
                 }
 
                 if (!empty($item['b64_json'])) {
+                    $storedUrl = $this->storeBase64Image((string) $item['b64_json']);
+                    if ($storedUrl === null) {
+                        continue;
+                    }
+
                     $images[] = [
-                        'url' => 'data:image/png;base64,'.(string) $item['b64_json'],
+                        'url' => $storedUrl,
                         'revised_prompt' => (string) ($item['revised_prompt'] ?? ''),
                     ];
                 }
@@ -106,7 +113,7 @@ class ImageStudioController extends Controller
                 $gateway->recordResult($request, $apiKey, $limit, $policy, 'image_generation', '/user/image-studio/generate', $startedAt, null, $e->getMessage());
             }
 
-            $status = str_contains($e->getMessage(), 'balance') || str_contains($e->getMessage(), 'limit') ? 402 : 500;
+            $status = $e->getMessage() === 'Insufficient account balance.' ? 402 : 500;
 
             return response()->json([
                 'code' => $status,
@@ -115,5 +122,21 @@ class ImageStudioController extends Controller
                     : '图片生成服务暂时不可用，请稍后重试。',
             ], $status);
         }
+    }
+
+    private function storeBase64Image(string $base64): ?string
+    {
+        $binary = base64_decode($base64, true);
+        if ($binary === false || $binary === '') {
+            return null;
+        }
+
+        $directory = public_path('uploads/generated-images/'.now()->format('Ymd'));
+        File::ensureDirectoryExists($directory);
+
+        $filename = Str::uuid()->toString().'.png';
+        file_put_contents($directory.DIRECTORY_SEPARATOR.$filename, $binary);
+
+        return '/uploads/generated-images/'.now()->format('Ymd').'/'.$filename;
     }
 }

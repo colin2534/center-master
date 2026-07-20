@@ -3,12 +3,17 @@
 namespace App\Services\ContentMaterials;
 
 use App\Models\ContentMaterial;
+use App\Services\ContentSources\DouyinMediaUrlSelector;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
 class ContentMaterialMediaResolverService
 {
+    public function __construct(private readonly DouyinMediaUrlSelector $douyinMediaUrlSelector)
+    {
+    }
+
     public function resolve(ContentMaterial $material): ContentMaterial
     {
         if ($material->source_platform === 'douyin') {
@@ -24,6 +29,19 @@ class ContentMaterialMediaResolverService
 
     private function resolveDouyin(ContentMaterial $material): ContentMaterial
     {
+        $sourcePayload = $material->source_payload ?: [];
+        if (is_array($sourcePayload)) {
+            $embeddedUrl = $this->douyinMediaUrlSelector->select($sourcePayload);
+            if (is_string($embeddedUrl) && $embeddedUrl !== '' && $embeddedUrl !== $material->media_url) {
+                $material->forceFill(['media_url' => $embeddedUrl])->save();
+                return $material->fresh();
+            }
+
+            if (filled($material->media_url)) {
+                return $material;
+            }
+        }
+
         if (!config('services.tikhub.api_key') || !filled($material->external_id)) {
             return $material;
         }

@@ -10,10 +10,10 @@ use App\Models\ContentSource;
 use App\Services\ContentMaterials\ContentMaterialBillingService;
 use App\Services\ContentMaterials\ContentMaterialMediaCacheService;
 use App\Services\ContentSources\TikHubContentSourceService;
+use App\Support\BackgroundArtisan;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use RuntimeException;
-use Symfony\Component\Process\Process;
 
 class ContentSourceController extends Controller
 {
@@ -82,8 +82,9 @@ class ContentSourceController extends Controller
             $limit = (int) ($data['initial_limit'] ?? 12);
             $this->ensureSyncAndTranscriptionBalance($userId, $limit);
             $result = app(TikHubContentSourceService::class)->sync($source, $limit);
-            $syncFee = app(ContentMaterialBillingService::class)->chargeMaterialSync($userId, (int) $result['count'], (int) $source->id);
-            $autoMediaPrepareCount = $this->scheduleAutoMediaPreparations($userId, $result['auto_preview_material_ids'] ?? [], $result['auto_transcription_material_ids'] ?? []);
+            $newCount = (int) ($result['new_count'] ?? $result['count']);
+            $syncFee = app(ContentMaterialBillingService::class)->chargeMaterialSync($userId, $newCount, (int) $source->id);
+            $autoMediaPrepareCount = $this->scheduleAutoMediaPreparations($userId, [], $result['auto_transcription_material_ids'] ?? []);
         } catch (RunException|RuntimeException $exception) {
             return $this->Success([
                 'item' => $this->sourceArray($source->fresh()),
@@ -95,7 +96,10 @@ class ContentSourceController extends Controller
             'item' => $this->sourceArray($result['source']),
             'sync' => [
                 'success' => true,
-                'count' => $result['count'],
+                'count' => $newCount,
+                'new_count' => $newCount,
+                'updated_count' => (int) ($result['updated_count'] ?? 0),
+                'fetched_count' => (int) ($result['fetched_count'] ?? $newCount),
                 'fee' => $syncFee,
                 'auto_preview_cache_count' => $autoMediaPrepareCount,
                 'auto_transcription_count' => $autoMediaPrepareCount,
@@ -149,19 +153,23 @@ class ContentSourceController extends Controller
         try {
             $this->ensureSyncAndTranscriptionBalance($userId, $limit);
             $result = app(TikHubContentSourceService::class)->sync($source, $limit);
-            $syncFee = app(ContentMaterialBillingService::class)->chargeMaterialSync($userId, (int) $result['count'], (int) $source->id);
-            $autoMediaPrepareCount = $this->scheduleAutoMediaPreparations($userId, $result['auto_preview_material_ids'] ?? [], $result['auto_transcription_material_ids'] ?? []);
+            $newCount = (int) ($result['new_count'] ?? $result['count']);
+            $syncFee = app(ContentMaterialBillingService::class)->chargeMaterialSync($userId, $newCount, (int) $source->id);
+            $autoMediaPrepareCount = $this->scheduleAutoMediaPreparations($userId, [], $result['auto_transcription_material_ids'] ?? []);
         } catch (RunException|RuntimeException $exception) {
             return $this->Error($exception->getMessage());
         }
 
         return $this->Success([
             'item' => $this->sourceArray($result['source']),
-            'count' => $result['count'],
+            'count' => $newCount,
+            'new_count' => $newCount,
+            'updated_count' => (int) ($result['updated_count'] ?? 0),
+            'fetched_count' => (int) ($result['fetched_count'] ?? $newCount),
             'fee' => $syncFee,
             'auto_preview_cache_count' => $autoMediaPrepareCount,
             'auto_transcription_count' => $autoMediaPrepareCount,
-        ], "已同步 {$result['count']} 条作品。");
+        ], "已新增 {$newCount} 条作品。");
     }
 
     public function destroy(Request $request, int $id): JsonResponse
@@ -224,7 +232,7 @@ class ContentSourceController extends Controller
                     $arguments[] = '--transcribe';
                 }
 
-                $this->runArtisanInBackground('content-materials:prepare-media', $arguments);
+                app(BackgroundArtisan::class)->run('content-materials:prepare-media', $arguments);
                 $count++;
             } catch (\Throwable) {
                 // Media preparation is a background acceleration task; do not block account sync.
@@ -232,18 +240,6 @@ class ContentSourceController extends Controller
         }
 
         return $count;
-    }
-
-    private function runArtisanInBackground(string $command, array $arguments): void
-    {
-        $parts = array_map('escapeshellarg', array_merge([PHP_BINARY, base_path('artisan'), $command], $arguments));
-
-        if (DIRECTORY_SEPARATOR === '\\') {
-            pclose(popen('start /B "" '.implode(' ', $parts).' > NUL 2>&1', 'r'));
-            return;
-        }
-
-        Process::fromShellCommandline('nohup '.implode(' ', $parts).' > /dev/null 2>&1 &')->run();
     }
 
     private function ownedSource(Request $request, int $id): ContentSource

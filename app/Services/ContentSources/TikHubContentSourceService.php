@@ -12,6 +12,10 @@ use RuntimeException;
 
 class TikHubContentSourceService
 {
+    public function __construct(private readonly DouyinMediaUrlSelector $douyinMediaUrlSelector)
+    {
+    }
+
     public function sync(ContentSource $source, int $limit = 12): array
     {
         if (!config('services.tikhub.api_key')) {
@@ -32,7 +36,7 @@ class TikHubContentSourceService
                 'profile_data' => $result['profile']['profile_data'],
                 'last_synced_at' => now(),
                 'last_sync_status' => 'success',
-                'last_sync_count' => $result['count'],
+                'last_sync_count' => $result['new_count'] ?? $result['count'],
                 'last_error' => null,
             ])->save();
 
@@ -63,6 +67,9 @@ class TikHubContentSourceService
 
         return [
             'count' => $persisted['count'],
+            'new_count' => $persisted['new_count'],
+            'updated_count' => $persisted['updated_count'],
+            'fetched_count' => $persisted['fetched_count'],
             'auto_preview_material_ids' => $persisted['auto_preview_material_ids'],
             'auto_transcription_material_ids' => $persisted['auto_transcription_material_ids'],
             'profile' => $this->profile($profile, $externalId),
@@ -89,6 +96,9 @@ class TikHubContentSourceService
 
         return [
             'count' => $persisted['count'],
+            'new_count' => $persisted['new_count'],
+            'updated_count' => $persisted['updated_count'],
+            'fetched_count' => $persisted['fetched_count'],
             'auto_preview_material_ids' => $persisted['auto_preview_material_ids'],
             'auto_transcription_material_ids' => $persisted['auto_transcription_material_ids'],
             'profile' => $this->profile($profile, $secUserId),
@@ -97,19 +107,23 @@ class TikHubContentSourceService
 
     private function persist(ContentSource $source, string $platform, array $items, array $profile): array
     {
-        $count = 0;
+        $fetchedCount = 0;
+        $newCount = 0;
+        $updatedCount = 0;
         $autoPreviewMaterialIds = [];
         $autoTranscriptionMaterialIds = [];
         foreach ($items as $item) {
             if (!is_array($item)) continue;
             $data = $platform === 'xiaohongshu' ? $this->xiaohongshuItem($item, $profile) : $this->douyinItem($item, $profile);
             if (!$data['external_id']) continue;
+            $fetchedCount++;
 
             $material = ContentMaterial::query()
                 ->where('user_id', $source->user_id)
                 ->where('source_platform', $platform)
                 ->where('external_id', $data['external_id'])
                 ->first();
+            $isNew = !$material;
 
             $incoming = $data + [
                 'user_id' => $source->user_id,
@@ -122,33 +136,39 @@ class TikHubContentSourceService
             if ($material) {
                 // Sync refreshes public data only; it must not undo a manual review or folder selection.
                 $material->fill($incoming + ['folder_id' => $material->folder_id ?: $source->folder_id])->save();
+                $updatedCount++;
             } else {
                 $material = ContentMaterial::query()->create($incoming + [
                     'status' => 'inbox',
                     'folder_id' => $source->folder_id,
                     'first_collected_at' => now(),
                 ]);
+                $newCount++;
             }
             if ($data['metrics']) {
                 ContentMaterialMetricSnapshot::query()->create([
                     'content_material_id' => $material->id, 'metrics' => $data['metrics'], 'captured_at' => now(),
                 ]);
             }
-            if ($material->content_type === 'video') {
+            if ($isNew && $material->content_type === 'video') {
                 $autoPreviewMaterialIds[] = (int) $material->id;
             }
             if (
+                $isNew
+                &&
                 $material->content_type === 'video'
                 && blank($material->transcript)
                 && !in_array($material->transcription_status, ['pending', 'processing', 'completed'], true)
             ) {
                 $autoTranscriptionMaterialIds[] = (int) $material->id;
             }
-            $count++;
         }
 
         return [
-            'count' => $count,
+            'count' => $newCount,
+            'new_count' => $newCount,
+            'updated_count' => $updatedCount,
+            'fetched_count' => $fetchedCount,
             'auto_preview_material_ids' => array_values(array_unique($autoPreviewMaterialIds)),
             'auto_transcription_material_ids' => array_values(array_unique($autoTranscriptionMaterialIds)),
         ];
@@ -188,7 +208,7 @@ class TikHubContentSourceService
             'author_external_id' => $this->value($item, ['author.sec_uid', 'author.uid']),
             'author_avatar_url' => $this->value($item, ['author.avatar_thumb.url_list.0', 'author.avatar_medium.url_list.0']),
             'cover_url' => $this->value($item, ['video.cover.url_list.0', 'video.origin_cover.url_list.0']),
-            'media_url' => $this->value($item, ['video.play_addr.url_list.0', 'video.play_addr_h264.url_list.0']),
+            'media_url' => $this->douyinMediaUrlSelector->select($item),
             'duration_seconds' => $this->seconds($this->value($item, ['video.duration'])),
             'hashtags' => $this->strings($this->value($item, ['text_extra'])),
             'metrics' => $this->metricMap($item, ['likes' => ['statistics.digg_count'], 'comments' => ['statistics.comment_count'], 'shares' => ['statistics.share_count'], 'plays' => ['statistics.play_count']]),
