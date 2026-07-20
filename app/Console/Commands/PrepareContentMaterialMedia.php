@@ -28,12 +28,11 @@ class PrepareContentMaterialMedia extends Command
         }
 
         try {
-            $cache->cache($material);
-            $material = $material->fresh();
-
             if ($this->option('transcribe')) {
                 $userId = (int) ($this->argument('user_id') ?: $material->user_id);
                 (new TranscribeContentMaterial((int) $material->id, $userId))->handle($transcription, $billing);
+            } else {
+                $cache->cache($material);
             }
 
             $this->info('Media prepared.');

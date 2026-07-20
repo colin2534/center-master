@@ -202,25 +202,55 @@ class ContentSourceController extends Controller
             ->whereIn('id', $ids)
             ->where('content_type', 'video')
             ->get();
+        $previewIds = array_flip(array_map('intval', $previewMaterialIds));
         $transcriptionIds = array_flip(array_map('intval', $transcriptionMaterialIds));
+
+        if (!$previewIds && $transcriptionIds) {
+            $transcribeMaterials = $materials
+                ->filter(fn (ContentMaterial $material) => blank($material->transcript)
+                    && !in_array($material->transcription_status, ['pending', 'processing', 'completed'], true))
+                ->values();
+
+            if ($transcribeMaterials->isEmpty()) {
+                return 0;
+            }
+
+            foreach ($transcribeMaterials as $material) {
+                $material->forceFill(['transcription_status' => 'pending', 'transcription_error' => null])->save();
+            }
+
+            app(BackgroundArtisan::class)->run('content-materials:prepare-media-batch', array_merge(
+                [(string) $userId],
+                $transcribeMaterials->pluck('id')->map(fn ($id) => (string) $id)->all(),
+                ['--transcribe'],
+            ));
+
+            return $transcribeMaterials->count();
+        }
 
         $count = 0;
         foreach ($materials as $material) {
-            $status = $cache->status($material);
+            $shouldCachePreview = isset($previewIds[(int) $material->id]);
             $shouldTranscribe = isset($transcriptionIds[(int) $material->id])
                 && blank($material->transcript)
                 && !in_array($material->transcription_status, ['pending', 'processing', 'completed'], true);
 
-            if (in_array($status['status'], ['processing'], true)) {
+            if (!$shouldCachePreview && !$shouldTranscribe) {
                 continue;
             }
 
-            if ($status['status'] === 'ready' && !$shouldTranscribe) {
-                continue;
+            if ($shouldCachePreview) {
+                $status = $cache->status($material);
+                if (in_array($status['status'], ['processing'], true)) {
+                    continue;
+                }
+                if ($status['status'] === 'ready' && !$shouldTranscribe) {
+                    continue;
+                }
             }
 
             try {
-                if ($status['status'] !== 'ready') {
+                if ($shouldCachePreview && ($status['status'] ?? 'missing') !== 'ready') {
                     $cache->markProcessing($material);
                 }
                 if ($shouldTranscribe) {
