@@ -40,4 +40,14 @@ return [
         'api_key' => env('TIKHUB_API_KEY'),
     ],
 
+    'moore_wechat' => [
+        'skill_dir' => env('MOORE_WECHAT_SKILL_DIR'),
+        'python' => env('MOORE_WECHAT_PYTHON'),
+    ],
+
+    'heygen' => [
+        'base_url' => env('HEYGEN_BASE_URL', 'https://api.heygen.com'),
+        'api_key' => env('HEYGEN_API_KEY'),
+    ],
+
 ];

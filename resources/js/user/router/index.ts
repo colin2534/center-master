@@ -21,14 +21,24 @@ const router = createRouter({
         { path: 'assets/product', name: 'ProductAssets', component: () => import('../views/ai/workflow/personal-info/Index.vue'), meta: { title: '产品资产' } },
         { path: 'assets/materials', redirect: '/materials/library' },
         { path: 'materials/library', name: 'ContentMaterialCenter', component: () => import('../views/assets/MaterialCenter.vue'), meta: { title: '素材库' } },
+        { path: 'materials/benchmarks', redirect: '/materials/douyin-benchmarks' },
         {
-          path: 'materials/benchmarks',
-          name: 'BenchmarkAccounts',
+          path: 'materials/douyin-benchmarks',
+          name: 'DouyinBenchmarkAccounts',
           component: () => import('../views/assets/BenchmarkAccounts.vue'),
-          meta: {
-            title: '对标账号',
-            description: '对标账号将通过 TikHub 持续同步账号资料、最新作品与数据变化；TikHub 服务端凭证已验证，下一步接入账号追踪和首次同步。',
-          },
+          meta: { title: '对标抖音', platform: 'douyin' },
+        },
+        {
+          path: 'materials/xiaohongshu-benchmarks',
+          name: 'XiaohongshuBenchmarkAccounts',
+          component: () => import('../views/assets/BenchmarkAccounts.vue'),
+          meta: { title: '对标小红书', platform: 'xiaohongshu' },
+        },
+        {
+          path: 'materials/wechat-benchmarks',
+          name: 'WechatBenchmarkAccounts',
+          component: () => import('../views/assets/BenchmarkAccounts.vue'),
+          meta: { title: '对标公众号', platform: 'wechat' },
         },
         { path: 'materials/trends', name: 'TrendDiscovery', component: () => import('../views/assets/TrendDiscovery.vue'), meta: { title: '热点发现' } },
         {
@@ -78,12 +88,19 @@ const router = createRouter({
 
         {
           path: 'tools/digital-human',
+          redirect: '/tools/digital-human/synthesis',
+        },
+        {
+          path: 'tools/digital-human/avatar',
+          name: 'DigitalHumanAvatar',
+          component: () => import('../views/tools/DigitalHumanAvatar.vue'),
+          meta: { title: '数字人形象' },
+        },
+        {
+          path: 'tools/digital-human/synthesis',
           name: 'DigitalHumanTool',
-          component: comingSoon,
-          meta: {
-            title: '数字人',
-            description: '数字人能力保留为附加小工具，后续确认供应商和生成流程后接入。',
-          },
+          component: () => import('../views/tools/DigitalHumanVideo.vue'),
+          meta: { title: '数字人合成' },
         },
         {
           path: 'tools/wechat-service',
@@ -101,7 +118,7 @@ const router = createRouter({
         { path: 'tools/animated-storybook-video', name: 'AnimatedStorybookVideoTool', component: () => import('../views/tools/AnimatedStorybookVideo.vue'), meta: { title: '动画绘本' } },
         { path: 'tools/promotion-video', name: 'PromotionVideoTool', component: () => import('../views/tools/PromotionVideo.vue'), meta: { title: '宣传片生成' } },
         { path: 'tools/short-drama-video', name: 'ShortDramaVideoTool', component: () => import('../views/tools/ShortDramaVideo.vue'), meta: { title: '短剧生成' } },
-        { path: 'ai/digital-human', redirect: '/tools/digital-human' },
+        { path: 'ai/digital-human', redirect: '/tools/digital-human/synthesis' },
         { path: 'ai/wechat', redirect: '/tools/wechat-service' },
 
         { path: 'settings', name: 'Settings', component: () => import('../views/settings/Index.vue'), meta: { title: '设置' } },

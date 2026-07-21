@@ -103,6 +103,44 @@ class StorybookVideoController extends Controller
         ]);
     }
 
+    public function uploadAnimatedShotVideo(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'video' => 'required|file|max:204800',
+        ]);
+
+        $file = $request->file('video');
+        if (!$file || !$file->isValid()) {
+            return response()->json(['code' => 422, 'msg' => '视频上传失败，请重新选择文件。'], 422);
+        }
+
+        $extension = strtolower($file->getClientOriginalExtension() ?: 'mp4');
+        if (!in_array($extension, ['mp4', 'webm', 'mov', 'm4v'], true)) {
+            return response()->json(['code' => 422, 'msg' => '动画视频仅支持 mp4、webm、mov、m4v。'], 422);
+        }
+
+        $mime = strtolower((string) $file->getClientMimeType());
+        if ($mime !== '' && !str_starts_with($mime, 'video/') && !in_array($mime, ['application/octet-stream'], true)) {
+            return response()->json(['code' => 422, 'msg' => '请选择有效的视频文件。'], 422);
+        }
+
+        $dir = public_path('uploads/videos/storybook/shot-videos/'.(int) $request->user()->id);
+        File::ensureDirectoryExists($dir);
+
+        $fileName = Carbon::now()->format('Ymd_His').'_'.Str::lower(Str::random(8)).'.'.$extension;
+        $file->move($dir, $fileName);
+
+        return response()->json([
+            'code' => 200,
+            'msg' => 'success',
+            'data' => [
+                'url' => $request->getSchemeAndHttpHost().'/uploads/videos/storybook/shot-videos/'.(int) $request->user()->id.'/'.$fileName,
+                'name' => $file->getClientOriginalName(),
+                'size' => File::size($dir.DIRECTORY_SEPARATOR.$fileName),
+            ],
+        ]);
+    }
+
     public function assemble(Request $request): JsonResponse
     {
         @set_time_limit(900);
@@ -295,7 +333,18 @@ class StorybookVideoController extends Controller
                 ],
             ]);
         } catch (Throwable $e) {
-            Log::warning('Animated storybook video submission failed', ['message' => $e->getMessage()]);
+            Log::warning('Animated storybook video submission failed', [
+                'user_id' => (int) optional($request->user())->id,
+                'model' => (string) ($modelConfig['model'] ?? $validated['model'] ?? $request->input('model', '')),
+                'provider' => (string) ($modelConfig['provider'] ?? ''),
+                'resolution' => (string) ($validated['resolution'] ?? $request->input('resolution', '')),
+                'duration' => (int) ($validated['duration'] ?? $request->input('duration', 0)),
+                'image_url_host' => (string) parse_url((string) ($validated['image_url'] ?? $request->input('image_url', '')), PHP_URL_HOST),
+                'image_url_prefix' => mb_substr((string) ($validated['image_url'] ?? $request->input('image_url', '')), 0, 80),
+                'prompt_length' => mb_strlen((string) ($validated['prompt'] ?? $request->input('prompt', ''))),
+                'exception' => $e::class,
+                'message' => $e->getMessage(),
+            ]);
 
             return response()->json(['code' => 500, 'msg' => $this->formatAnimatedShotError($e)], 500);
         }
@@ -705,7 +754,27 @@ class StorybookVideoController extends Controller
 
     private function formatAnimatedShotError(Throwable $exception): string
     {
-        $message = Str::lower($exception->getMessage());
+        $rawMessage = $exception->getMessage();
+        $message = Str::lower($rawMessage);
+
+        if (
+            Str::contains($message, ['animation task submit failed', 'animation task query failed'])
+            && Str::contains($message, ['quota', 'user quota is not enough', 'not enough', 'insufficient balance', 'balance', '余额不足'])
+        ) {
+            return 'API余额不足，请联系管理员充值。';
+        }
+
+        if (Str::contains($message, ['user quota is not enough', 'quota is not enough', 'api quota', 'upstream quota', 'provider balance', 'balance is not enough'])) {
+            return 'API余额不足，请联系管理员充值。';
+        }
+
+        if (Str::contains($message, ['insufficient balance', '余额不足'])) {
+            return '余额不足，请先充值后再生成动画。';
+        }
+
+        if (Str::contains($message, ['first-frame image upload failed', 'first-frame image uploaded', '首帧'])) {
+            return '首帧图上传失败，请重新生成或重新确认该分镜图片后再试。';
+        }
 
         if ($exception instanceof ConnectionException || Str::contains($message, ['curl error 28', 'timed out', 'timeout'])) {
             return '动画生成服务响应超时，请稍后重试。本次不会扣除生成费用。';
@@ -1198,7 +1267,7 @@ class StorybookVideoController extends Controller
     {
         $wallet = UserWallet::query()->firstOrCreate(['id' => $userId]);
         if (bccomp((string) $wallet->balance, (string) $cost, 4) < 0) {
-            throw new RuntimeException("Insufficient balance. This animated shot costs {$cost} CNY. Please recharge or contact developer WeChat colin2534.");
+            throw new RuntimeException("余额不足，请先充值后再生成动画。本镜头预计消耗 {$cost} 元。");
         }
     }
 

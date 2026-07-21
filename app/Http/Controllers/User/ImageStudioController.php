@@ -8,8 +8,10 @@ use App\Services\ApiKeyProvisioner;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Throwable;
 
 class ImageStudioController extends Controller
 {
@@ -59,10 +61,23 @@ class ImageStudioController extends Controller
             $log = $gateway->recordResult($request, $apiKey, $limit, $policy, 'image_generation', '/user/image-studio/generate', $startedAt, $response);
 
             if (!$response->successful()) {
+                $errorMessage = $this->extractImageErrorMessage($response->json(), $response->body());
+                $status = $this->imageFailureStatus($response->status(), $errorMessage);
+
+                Log::warning('image_studio_generation_failed', [
+                    'user_id' => (int) $user->id,
+                    'model' => $policy->model,
+                    'upstream_model' => $policy->upstream_model,
+                    'http_status' => $response->status(),
+                    'safe_status' => $status,
+                    'message' => $errorMessage,
+                    'latency_ms' => (int) ((microtime(true) - $startedAt) * 1000),
+                ]);
+
                 return response()->json([
-                    'code' => 502,
-                    'msg' => '图片生成服务暂时不可用，请稍后重试。',
-                ], 502);
+                    'code' => $status,
+                    'msg' => $this->imageFailureMessage($status),
+                ], $status);
             }
 
             $data = $response->json();
@@ -90,9 +105,17 @@ class ImageStudioController extends Controller
             }
 
             if (count($images) === 0) {
+                Log::warning('image_studio_empty_result', [
+                    'user_id' => (int) $user->id,
+                    'model' => $policy->model,
+                    'upstream_model' => $policy->upstream_model,
+                    'request_id' => $log->request_id,
+                    'response_keys' => is_array($data) ? array_keys($data) : [],
+                ]);
+
                 return response()->json([
                     'code' => 500,
-                    'msg' => '图片生成结果为空，请重新尝试。',
+                    'msg' => '图片生成完成但没有返回可用图片。请重试本图；如果再次出现，请把镜头编号反馈给开发者。',
                 ], 500);
             }
 
@@ -113,15 +136,102 @@ class ImageStudioController extends Controller
                 $gateway->recordResult($request, $apiKey, $limit, $policy, 'image_generation', '/user/image-studio/generate', $startedAt, null, $e->getMessage());
             }
 
-            $status = $e->getMessage() === 'Insufficient account balance.' ? 402 : 500;
+            $status = $this->runtimeImageFailureStatus($e->getMessage());
+
+            Log::warning('image_studio_runtime_exception', [
+                'user_id' => (int) $user->id,
+                'model' => $request->input('model'),
+                'exception' => $e::class,
+                'safe_status' => $status,
+                'message' => $e->getMessage(),
+            ]);
 
             return response()->json([
                 'code' => $status,
-                'msg' => $status === 402
-                    ? '余额不足，充值功能开通中，请联系微信 colin2534 进行人工充值。'
-                    : '图片生成服务暂时不可用，请稍后重试。',
+                'msg' => $this->runtimeImageFailureMessage($e->getMessage(), $status),
             ], $status);
+        } catch (Throwable $e) {
+            Log::error('image_studio_unexpected_exception', [
+                'user_id' => (int) $user->id,
+                'model' => $request->input('model'),
+                'exception' => $e::class,
+                'message' => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'code' => 503,
+                'msg' => '图片生成请求连接失败或等待超时。请稍后重试；如果后台已有扣费记录，请先不要连续重复点击，联系开发者核对任务。',
+            ], 503);
         }
+    }
+
+    private function extractImageErrorMessage(mixed $json, string $body): string
+    {
+        if (is_array($json)) {
+            $message = data_get($json, 'error.message')
+                ?: data_get($json, 'message')
+                ?: data_get($json, 'msg')
+                ?: data_get($json, 'error');
+
+            if (is_string($message) && trim($message) !== '') {
+                return trim($message);
+            }
+        }
+
+        return trim(Str::limit($body, 500, ''));
+    }
+
+    private function imageFailureStatus(int $httpStatus, string $message): int
+    {
+        $lower = mb_strtolower($message);
+
+        if ($httpStatus === 402 || str_contains($lower, 'balance') || str_contains($lower, 'quota') || str_contains($lower, '余额') || str_contains($lower, '额度')) {
+            return 402;
+        }
+
+        if ($httpStatus === 408 || $httpStatus === 504 || str_contains($lower, 'timeout') || str_contains($lower, 'timed out') || str_contains($lower, '超时')) {
+            return 504;
+        }
+
+        if ($httpStatus === 429 || str_contains($lower, 'rate limit') || str_contains($lower, 'too many')) {
+            return 429;
+        }
+
+        if ($httpStatus === 400 || str_contains($lower, 'model') || str_contains($lower, 'unsupported')) {
+            return 422;
+        }
+
+        if ($httpStatus === 401 || $httpStatus === 403 || str_contains($lower, 'auth') || str_contains($lower, 'key')) {
+            return 503;
+        }
+
+        return 502;
+    }
+
+    private function imageFailureMessage(int $status): string
+    {
+        return match ($status) {
+            402 => '图片生成额度不足或账户余额不足，请联系开发者处理后再生成。',
+            429 => '图片生成请求过于频繁，请等待一会儿再重试。',
+            504 => '图片生成等待超时。可能仍在后台生成，请先不要连续重复点击，稍后刷新或联系开发者核对任务。',
+            422 => '当前图片模型或参数不可用，请切换模型后重试，或联系开发者检查模型配置。',
+            503 => '图片生成接口配置或授权异常，请联系开发者检查后台配置。',
+            default => '图片生成服务返回失败，请稍后重试；如果多次出现，请把镜头编号反馈给开发者。',
+        };
+    }
+
+    private function runtimeImageFailureStatus(string $message): int
+    {
+        return $this->imageFailureStatus(500, $message);
+    }
+
+    private function runtimeImageFailureMessage(string $message, int $status): string
+    {
+        if ($message === 'Insufficient account balance.') {
+            return '余额不足，请充值后再生成图片。';
+        }
+
+        return $this->imageFailureMessage($status);
     }
 
     private function storeBase64Image(string $base64): ?string

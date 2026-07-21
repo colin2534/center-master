@@ -16,7 +16,7 @@ type MenuItem = {
 const router = useRouter();
 const route = useRoute();
 const mobileMenuOpen = ref(false);
-const expandedMenus = ref<string[]>(['IP资产库', '素材中心', '内容生产', '私域', '半公域', '公域', '附加小工具', '图片生成']);
+const expandedMenus = ref<string[]>(['IP资产库', '素材中心', '内容生产', '私域', '半公域', '公域', '附加小工具', '图片生成', '数字人', '声音克隆']);
 
 const menuItems: MenuItem[] = [
   { title: '工作台', icon: Home, route: '/' },
@@ -33,7 +33,9 @@ const menuItems: MenuItem[] = [
     title: '素材中心',
     icon: LibraryBig,
     children: [
-      { title: '对标账号', icon: Users, route: '/materials/benchmarks' },
+      { title: '对标抖音', icon: Users, route: '/materials/douyin-benchmarks' },
+      { title: '对标小红书', icon: Users, route: '/materials/xiaohongshu-benchmarks' },
+      { title: '对标公众号', icon: FileText, route: '/materials/wechat-benchmarks' },
       { title: '热点发现', icon: Radar, route: '/materials/trends' },
       { title: '素材库', icon: FolderOpen, route: '/materials/library' },
     ],
@@ -85,12 +87,19 @@ const menuItems: MenuItem[] = [
           { title: '提示词模板', route: '/ai/image/templates' },
         ],
       },
-      { title: '数字人', icon: Mic2, route: '/tools/digital-human' },
       {
-        title: '音色克隆',
+        title: '数字人',
         icon: Mic2,
         children: [
-          { title: '音色克隆', route: '/tools/voice-clone' },
+          { title: '数字人形象', route: '/tools/digital-human/avatar' },
+          { title: '数字人合成', route: '/tools/digital-human/synthesis' },
+        ],
+      },
+      {
+        title: '声音克隆',
+        icon: Mic2,
+        children: [
+          { title: '声音克隆', route: '/tools/voice-clone' },
           { title: '语音合成', route: '/tools/speech-synthesis' },
           { title: '声音广场', route: '/tools/voice-gallery' },
         ],

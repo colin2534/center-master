@@ -9,6 +9,7 @@ use App\Models\ContentMaterialFolder;
 use App\Models\ContentSource;
 use App\Services\ContentMaterials\ContentMaterialBillingService;
 use App\Services\ContentMaterials\ContentMaterialMediaCacheService;
+use App\Services\ContentSources\MooreWechatContentSourceService;
 use App\Services\ContentSources\TikHubContentSourceService;
 use App\Support\BackgroundArtisan;
 use Illuminate\Http\JsonResponse;
@@ -35,7 +36,7 @@ class ContentSourceController extends Controller
     public function store(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'platform' => 'required|in:xiaohongshu,douyin',
+            'platform' => 'required|in:xiaohongshu,douyin,wechat',
             'name' => 'nullable|string|max:160',
             'source_url' => 'nullable|string|max:1000',
             'external_id' => 'nullable|string|max:300',
@@ -54,7 +55,7 @@ class ContentSourceController extends Controller
             ContentMaterialFolder::query()->where('user_id', $userId)->findOrFail((int) $data['folder_id']);
         }
 
-        if (!config('services.tikhub.api_key')) {
+        if ($data['platform'] !== 'wechat' && !config('services.tikhub.api_key')) {
             return $this->Error('素材同步服务暂未配置，请联系开发者完成配置后再试。');
         }
 
@@ -80,8 +81,10 @@ class ContentSourceController extends Controller
 
         try {
             $limit = (int) ($data['initial_limit'] ?? 12);
-            $this->ensureSyncAndTranscriptionBalance($userId, $limit);
-            $result = app(TikHubContentSourceService::class)->sync($source, $limit);
+            $this->ensureSyncBalance($userId, $limit, $source->platform !== 'wechat');
+            $result = $source->platform === 'wechat'
+                ? app(MooreWechatContentSourceService::class)->sync($source, $limit)
+                : app(TikHubContentSourceService::class)->sync($source, $limit);
             $newCount = (int) ($result['new_count'] ?? $result['count']);
             $syncFee = app(ContentMaterialBillingService::class)->chargeMaterialSync($userId, $newCount, (int) $source->id);
             $autoMediaPrepareCount = $this->scheduleAutoMediaPreparations($userId, [], $result['auto_transcription_material_ids'] ?? []);
@@ -105,6 +108,21 @@ class ContentSourceController extends Controller
                 'auto_transcription_count' => $autoMediaPrepareCount,
             ],
         ], '账号已添加并完成首次同步。');
+    }
+
+    public function resolveWechat(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'keyword' => 'required|string|max:1000',
+        ]);
+
+        try {
+            $result = app(MooreWechatContentSourceService::class)->resolveWechatAccount((string) $data['keyword']);
+        } catch (RuntimeException $exception) {
+            return $this->Error($exception->getMessage());
+        }
+
+        return $this->Success($result, '公众号已识别。');
     }
 
     public function update(Request $request, int $id): JsonResponse
@@ -151,8 +169,10 @@ class ContentSourceController extends Controller
         $limit = (int) ($data['limit'] ?? 12);
 
         try {
-            $this->ensureSyncAndTranscriptionBalance($userId, $limit);
-            $result = app(TikHubContentSourceService::class)->sync($source, $limit);
+            $this->ensureSyncBalance($userId, $limit, $source->platform !== 'wechat');
+            $result = $source->platform === 'wechat'
+                ? app(MooreWechatContentSourceService::class)->sync($source, $limit)
+                : app(TikHubContentSourceService::class)->sync($source, $limit);
             $newCount = (int) ($result['new_count'] ?? $result['count']);
             $syncFee = app(ContentMaterialBillingService::class)->chargeMaterialSync($userId, $newCount, (int) $source->id);
             $autoMediaPrepareCount = $this->scheduleAutoMediaPreparations($userId, [], $result['auto_transcription_material_ids'] ?? []);
@@ -181,11 +201,14 @@ class ContentSourceController extends Controller
         return $this->Success(['id' => $id], '对标账号已删除，已入库素材已保留。');
     }
 
-    private function ensureSyncAndTranscriptionBalance(int $userId, int $limit): void
+    private function ensureSyncBalance(int $userId, int $limit, bool $withTranscription): void
     {
+        $unitFee = ContentMaterialBillingService::MATERIAL_SYNC_FEE
+            + ($withTranscription ? ContentMaterialBillingService::TRANSCRIPTION_FEE : 0);
+
         app(ContentMaterialBillingService::class)->ensureBalance(
             $userId,
-            $limit * (ContentMaterialBillingService::MATERIAL_SYNC_FEE + ContentMaterialBillingService::TRANSCRIPTION_FEE)
+            $limit * $unitFee
         );
     }
 

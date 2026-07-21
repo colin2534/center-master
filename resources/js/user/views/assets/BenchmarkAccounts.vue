@@ -17,9 +17,9 @@ import {
   X,
 } from 'lucide-vue-next';
 import { computed, onMounted, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 
-type Platform = 'xiaohongshu' | 'douyin';
+type Platform = 'xiaohongshu' | 'douyin' | 'wechat';
 type Folder = { id: number; name: string; color: string };
 type Source = {
   id: number;
@@ -56,10 +56,16 @@ type Material = {
 };
 
 const router = useRouter();
-const activePlatform = ref<Platform>('douyin');
+const route = useRoute();
+const fixedPlatform = computed<Platform | null>(() => {
+  const value = route.meta.platform;
+  return value === 'douyin' || value === 'xiaohongshu' || value === 'wechat' ? value : null;
+});
+const activePlatform = ref<Platform>(fixedPlatform.value || 'douyin');
 const loading = ref(false);
 const queueLoading = ref(false);
 const saving = ref(false);
+const resolvingWechat = ref(false);
 const syncingId = ref<number | null>(null);
 const reviewingId = ref<number | null>(null);
 const transcribing = ref(false);
@@ -80,6 +86,7 @@ const previewMessage = ref('');
 const previewPreparing = ref(false);
 const editingSource = ref<Source | null>(null);
 const folderName = ref('');
+const resolvedWechatKeyword = ref('');
 const activePreviewSrc = computed(() => previewUrl.value || selected.value?.media_url || '');
 const isPreviewCaching = computed(() => previewStatus.value === 'processing' || previewPreparing.value);
 
@@ -96,9 +103,17 @@ const form = ref({
 const meta = {
   xiaohongshu: { label: '小红书', accent: 'bg-rose-500' },
   douyin: { label: '抖音', accent: 'bg-slate-900' },
+  wechat: { label: '公众号', accent: 'bg-emerald-600' },
 };
 
 const visibleSources = computed(() => sources.value.filter((source) => source.platform === activePlatform.value));
+const pageTitle = computed(() => fixedPlatform.value ? `对标${meta[fixedPlatform.value].label}` : '对标账号');
+const emptyTitle = computed(() => `还没有${pageTitle.value}`);
+const addButtonText = computed(() => fixedPlatform.value === 'wechat' ? '添加公众号' : '添加账号');
+const syncActionText = computed(() => activePlatform.value === 'wechat' ? '同步文章' : '同步作品');
+const pendingHint = computed(() => activePlatform.value === 'wechat'
+  ? '保留公众号文章标题、摘要、正文、封面和原文链接，筛选后可审核入库。'
+  : '保留原始标题、描述、标签与视频，可再单独转录口播。');
 const compact = (value?: number) => (!value ? '0' : value >= 10000 ? `${(value / 10000).toFixed(1)}w` : String(value));
 const timeText = (value?: string) =>
   value ? new Date(value.replace(' ', 'T')).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '尚未同步';
@@ -118,6 +133,44 @@ function extractDouyinSecUid(value: string) {
   );
 }
 
+function extractWechatGhUsername(value: string) {
+  const text = decodeURIComponent(value || '').trim();
+  return (
+    text.match(/(gh_[A-Za-z0-9_-]+)/)?.[1] ||
+    text.match(/(?:gh_username|gh_id)=([^&]+)/)?.[1] ||
+    (text.startsWith('gh_') ? text : '')
+  );
+}
+
+async function resolveWechatAccount() {
+  errorMessage.value = '';
+  successMessage.value = '';
+  const keyword = (form.value.name || form.value.source_url || '').trim();
+  if (!keyword) {
+    errorMessage.value = '请输入公众号名称，或粘贴公众号任意一篇文章链接。';
+    return;
+  }
+
+  resolvingWechat.value = true;
+  try {
+    const response = await axios.post('/user/content-sources/resolve-wechat', { keyword });
+    const data = response.data?.data || {};
+    if (!data.external_id) {
+      throw new Error('empty_external_id');
+    }
+    form.value.external_id = data.external_id;
+    form.value.name = data.name && data.name !== data.external_id ? data.name : form.value.name;
+    resolvedWechatKeyword.value = keyword;
+    successMessage.value = `已识别公众号：${data.name || data.external_id}`;
+  } catch (error: any) {
+    form.value.external_id = '';
+    resolvedWechatKeyword.value = '';
+    errorMessage.value = error?.response?.data?.message || '没有识别到公众号标识，请换用公众号文章链接后重试。';
+  } finally {
+    resolvingWechat.value = false;
+  }
+}
+
 function resetForm() {
   editingSource.value = null;
   form.value = {
@@ -129,6 +182,7 @@ function resetForm() {
     sync_frequency: 'manual',
     initial_limit: 12,
   };
+  resolvedWechatKeyword.value = '';
 }
 
 async function loadFolders() {
@@ -155,6 +209,7 @@ async function loadPending() {
       params: {
         status: 'inbox',
         source_method: 'benchmark_account',
+        platform: activePlatform.value,
         content_source_id: sourceFilter.value === 'all' ? undefined : sourceFilter.value,
         per_page: 100,
       },
@@ -181,6 +236,9 @@ function openEdit(source: Source) {
     sync_frequency: source.sync_frequency,
     initial_limit: 12,
   };
+  resolvedWechatKeyword.value = source.platform === 'wechat'
+    ? (source.source_url || source.name || source.external_id || '')
+    : '';
   addOpen.value = true;
 }
 
@@ -196,6 +254,17 @@ async function saveSource() {
     if (payload.platform === 'douyin' && !payload.external_id) {
       errorMessage.value = '抖音账号需要填写 sec_user_id，或粘贴包含 /user/MS4w... 的主页链接。';
       return;
+    }
+    if (payload.platform === 'wechat' && !payload.external_id) {
+      errorMessage.value = '请先通过公众号名称或文章链接识别公众号，再添加对标公众号。';
+      return;
+    }
+    if (payload.platform === 'wechat') {
+      const currentKeyword = (payload.source_url || payload.name || '').trim();
+      if (currentKeyword && resolvedWechatKeyword.value && currentKeyword !== resolvedWechatKeyword.value) {
+        errorMessage.value = '公众号名称或文章链接已变更，请重新点击“识别公众号”后再添加。';
+        return;
+      }
     }
 
     const response = editingSource.value
@@ -390,7 +459,17 @@ async function deleteFolder(folder: Folder) {
 }
 
 watch(sourceFilter, loadPending);
+watch(activePlatform, () => {
+  if (!visibleSources.value.some((source) => source.id === sourceFilter.value)) {
+    sourceFilter.value = 'all';
+  }
+  loadPending();
+});
+watch(fixedPlatform, (platform) => {
+  if (platform) activePlatform.value = platform;
+});
 onMounted(async () => {
+  if (fixedPlatform.value) activePlatform.value = fixedPlatform.value;
   await Promise.all([loadFolders(), loadSources(), loadPending()]);
 });
 </script>
@@ -400,7 +479,7 @@ onMounted(async () => {
     <header class="flex flex-col gap-4 border-b pb-6 lg:flex-row lg:items-end lg:justify-between">
       <div>
         <p class="text-xs font-black text-cyan-700">素材中心</p>
-        <h1 class="mt-2 text-2xl font-black sm:text-3xl">对标账号</h1>
+        <h1 class="mt-2 text-2xl font-black sm:text-3xl">{{ pageTitle }}</h1>
         <p class="mt-2 text-sm text-slate-500">同步后直接在本页筛选、查看完整采集信息并审核入库。</p>
       </div>
       <div class="flex gap-2">
@@ -408,7 +487,7 @@ onMounted(async () => {
           <FolderPlus :size="16" />文件夹管理
         </button>
         <button class="inline-flex items-center gap-2 rounded-lg bg-slate-950 px-4 py-2.5 text-sm font-bold text-white" @click="resetForm(); addOpen = true">
-          <Plus :size="17" />添加账号
+          <Plus :size="17" />{{ addButtonText }}
         </button>
       </div>
     </header>
@@ -418,15 +497,17 @@ onMounted(async () => {
 
     <section>
       <div class="flex flex-wrap gap-2">
-        <button
-          v-for="platform in (['douyin', 'xiaohongshu'] as Platform[])"
-          :key="platform"
-          class="flex h-10 items-center gap-2 rounded-lg border px-4 text-sm font-bold"
-          :class="activePlatform === platform ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 bg-white text-slate-600'"
-          @click="activePlatform = platform"
-        >
-          <span class="h-2 w-2 rounded-full" :class="meta[platform].accent" />{{ meta[platform].label }}
-        </button>
+        <template v-if="!fixedPlatform">
+          <button
+            v-for="platform in (['douyin', 'xiaohongshu', 'wechat'] as Platform[])"
+            :key="platform"
+            class="flex h-10 items-center gap-2 rounded-lg border px-4 text-sm font-bold"
+            :class="activePlatform === platform ? 'border-slate-900 bg-slate-900 text-white' : 'border-slate-200 bg-white text-slate-600'"
+            @click="activePlatform = platform"
+          >
+            <span class="h-2 w-2 rounded-full" :class="meta[platform].accent" />{{ meta[platform].label }}
+          </button>
+        </template>
         <button class="ml-auto inline-flex h-10 items-center gap-2 rounded-lg border px-4 text-sm font-bold" @click="router.push('/materials/library')">
           <LibraryBig :size="16" />进入素材库
         </button>
@@ -436,7 +517,7 @@ onMounted(async () => {
       <div v-else-if="!visibleSources.length" class="mt-5 grid min-h-48 place-items-center border border-dashed text-center">
         <div>
           <Users class="mx-auto text-slate-300" :size="36" />
-          <h2 class="mt-3 font-black">还没有对标账号</h2>
+          <h2 class="mt-3 font-black">{{ emptyTitle }}</h2>
         </div>
       </div>
       <div v-else class="mt-5 grid gap-4 xl:grid-cols-2">
@@ -465,7 +546,7 @@ onMounted(async () => {
               <button class="border p-2" title="编辑" @click="openEdit(source)"><Pencil :size="15" /></button>
               <button class="border p-2" @click="toggleSource(source)"><Pause v-if="source.enabled" :size="15" /><Play v-else :size="15" /></button>
               <button class="inline-flex items-center gap-1 bg-slate-950 px-3 py-2 text-xs font-bold text-white" :disabled="syncingId === source.id" @click="syncSource(source)">
-                <RefreshCw :size="14" :class="{ 'animate-spin': syncingId === source.id }" />同步作品
+                <RefreshCw :size="14" :class="{ 'animate-spin': syncingId === source.id }" />{{ syncActionText }}
               </button>
               <button class="border border-rose-100 p-2 text-rose-600" @click="deleteSource(source)"><Trash2 :size="15" /></button>
             </div>
@@ -479,11 +560,11 @@ onMounted(async () => {
       <header class="flex flex-col gap-3 border-b p-5 md:flex-row md:items-center md:justify-between">
         <div>
           <h2 class="font-black">同步待审核</h2>
-          <p class="mt-1 text-sm text-slate-500">保留原始标题、描述、标签与视频，可再单独转录口播。</p>
+          <p class="mt-1 text-sm text-slate-500">{{ pendingHint }}</p>
         </div>
         <select v-model="sourceFilter" class="rounded-md border px-3 py-2 text-sm">
           <option value="all">全部账号</option>
-          <option v-for="source in sources" :key="source.id" :value="source.id">{{ source.name }}</option>
+          <option v-for="source in visibleSources" :key="source.id" :value="source.id">{{ source.name }}</option>
         </select>
       </header>
 
@@ -546,15 +627,15 @@ onMounted(async () => {
         <form class="w-full max-w-lg bg-white shadow-2xl" @submit.prevent="saveSource">
           <header class="flex items-center justify-between border-b p-5">
             <div>
-              <h2 class="font-black">{{ editingSource ? '编辑对标账号' : '添加对标账号' }}</h2>
+              <h2 class="font-black">{{ editingSource ? `编辑${pageTitle}` : addButtonText }}</h2>
               <p class="mt-1 text-xs text-slate-500">账号分类会作为新同步作品的默认入库文件夹。</p>
             </div>
             <button type="button" @click="addOpen = false"><X :size="18" /></button>
           </header>
           <div class="space-y-4 p-5">
-            <div class="grid grid-cols-2 gap-2">
+            <div v-if="!fixedPlatform" class="grid grid-cols-2 gap-2">
               <button
-                v-for="platform in (['douyin', 'xiaohongshu'] as Platform[])"
+                v-for="platform in (['douyin', 'xiaohongshu', 'wechat'] as Platform[])"
                 :key="platform"
                 type="button"
                 class="border py-2 text-sm font-bold"
@@ -565,12 +646,44 @@ onMounted(async () => {
                 {{ meta[platform].label }}
               </button>
             </div>
-            <label class="block text-sm font-bold">账号显示名称（可选）<input v-model.trim="form.name" class="mt-1.5 w-full border p-2 font-normal" /></label>
-            <label class="block text-sm font-bold">账号主页链接<input v-model.trim="form.source_url" class="mt-1.5 w-full border p-2 font-normal" required /></label>
-            <label class="block text-sm font-bold">
-              账号标识（抖音为 sec_user_id，可自动从 /user/MS4w... 链接识别）
-              <input v-model.trim="form.external_id" class="mt-1.5 w-full border p-2 font-normal" />
-            </label>
+            <template v-if="form.platform === 'wechat'">
+              <div class="rounded-xl border border-emerald-100 bg-emerald-50/70 p-4">
+                <p class="text-sm font-black text-emerald-950">01 输入公众号名称或文章链接</p>
+                <p class="mt-1 text-xs leading-5 text-emerald-800">先输入公众号名称识别；文章链接可辅助识别，但部分短链无法反推出公众号标识。识别成功后再添加同步。</p>
+                <label class="mt-3 block text-sm font-bold">
+                  公众号名称
+                  <input v-model.trim="form.name" class="mt-1.5 w-full border p-2 font-normal" placeholder="例如：侃英语" />
+                </label>
+                <label class="mt-3 block text-sm font-bold">
+                  公众号文章链接（推荐）
+                  <input v-model.trim="form.source_url" class="mt-1.5 w-full border p-2 font-normal" placeholder="https://mp.weixin.qq.com/s/..." />
+                </label>
+                <button
+                  type="button"
+                  class="mt-3 inline-flex h-10 items-center justify-center bg-emerald-700 px-4 text-sm font-black text-white disabled:opacity-60"
+                  :disabled="resolvingWechat"
+                  @click="resolveWechatAccount"
+                >
+                  {{ resolvingWechat ? '正在识别公众号' : '02 识别公众号' }}
+                </button>
+              </div>
+              <div class="rounded-xl border p-4" :class="form.external_id ? 'border-emerald-200 bg-white' : 'border-dashed border-slate-300 bg-slate-50'">
+                <p class="text-sm font-black">03 确认识别结果</p>
+                <div v-if="form.external_id" class="mt-3 space-y-1 text-sm">
+                  <p><span class="text-slate-500">公众号：</span><b>{{ form.name || form.external_id }}</b></p>
+                  <p class="break-all text-xs text-slate-500">系统标识：{{ form.external_id }}</p>
+                </div>
+                <p v-else class="mt-2 text-sm text-slate-500">尚未识别公众号。识别成功后，这里会显示公众号名称和系统标识。</p>
+              </div>
+            </template>
+            <template v-else>
+              <label class="block text-sm font-bold">账号显示名称（可选）<input v-model.trim="form.name" class="mt-1.5 w-full border p-2 font-normal" /></label>
+              <label class="block text-sm font-bold">账号主页链接<input v-model.trim="form.source_url" class="mt-1.5 w-full border p-2 font-normal" :required="!form.external_id" /></label>
+              <label class="block text-sm font-bold">
+                账号标识（抖音为 sec_user_id，可自动从 /user/MS4w... 链接识别）
+                <input v-model.trim="form.external_id" class="mt-1.5 w-full border p-2 font-normal" />
+              </label>
+            </template>
             <label class="block text-sm font-bold">
               默认入库文件夹
               <select v-model="form.folder_id" class="mt-1.5 w-full border p-2 font-normal">

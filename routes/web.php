@@ -155,6 +155,7 @@ Route::group([
     $router->put('/content-material-folders/{id}', 'ContentMaterialFolderController@update')->where('id', '[0-9]+');
     $router->delete('/content-material-folders/{id}', 'ContentMaterialFolderController@destroy')->where('id', '[0-9]+');
     $router->get('/content-sources', 'ContentSourceController@index');
+    $router->post('/content-sources/resolve-wechat', 'ContentSourceController@resolveWechat');
     $router->post('/content-sources', 'ContentSourceController@store');
     $router->put('/content-sources/{id}', 'ContentSourceController@update')->where('id', '[0-9]+');
     $router->delete('/content-sources/{id}', 'ContentSourceController@destroy')->where('id', '[0-9]+');
@@ -167,9 +168,15 @@ Route::group([
     $router->get('/voice-gallery', 'VoiceGalleryController@index');
     $router->post('/voice-gallery/{id}/favorite', 'VoiceGalleryController@favorite')->where('id', '[0-9]+');
     $router->delete('/voice-gallery/{id}/favorite', 'VoiceGalleryController@unfavorite')->where('id', '[0-9]+');
+    $router->get('/digital-human/config', 'DigitalHumanController@config');
+    $router->get('/digital-human/avatars', 'DigitalHumanController@avatars');
+    $router->get('/digital-human/voices', 'DigitalHumanController@voices');
+    $router->post('/digital-human/videos', 'DigitalHumanController@create');
+    $router->get('/digital-human/videos/{videoId}', 'DigitalHumanController@status')->where('videoId', '[A-Za-z0-9_\\-]+');
     $router->post('/storybook-video/bgm', 'StorybookVideoController@uploadBgm');
     $router->post('/storybook-video/assemble', 'StorybookVideoController@assemble');
     $router->post('/storybook-video/package-assets', 'StorybookVideoController@packageAnimatedAssets');
+    $router->post('/animated-storybook-video/shot-video/upload', 'StorybookVideoController@uploadAnimatedShotVideo');
     $router->post('/animated-storybook-video/shot-video', 'StorybookVideoController@submitAnimatedShot');
     $router->post('/animated-storybook-video/shot-video/status', 'StorybookVideoController@animatedShotStatusWithConfig');
     $router->get('/animated-storybook-video/shot-video/{taskId}', 'StorybookVideoController@animatedShotStatus')->where('taskId', '[A-Za-z0-9_\\-]+');

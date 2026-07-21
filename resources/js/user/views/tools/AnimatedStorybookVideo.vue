@@ -638,6 +638,7 @@ const seriesDefaultAssets = ref<SeriesDefaultAssets | null>(null);
 const shots = ref<Shot[]>([]);
 const selectedShotId = ref(1);
 const draftReady = ref(false);
+const draftFileInput = ref<HTMLInputElement | null>(null);
 let draftSaveTimer = 0;
 
 const selectedShot = computed(() => shots.value.find((item) => item.id === selectedShotId.value) || shots.value[0]);
@@ -2278,6 +2279,47 @@ function onImageFileChange(event: Event, shot: Shot) {
   reader.readAsDataURL(file);
 }
 
+async function onShotVideoFileChange(event: Event, shot: Shot) {
+  const target = event.target as HTMLInputElement;
+  const file = target.files?.[0];
+  if (!file) return;
+
+  shot.videoLoading = true;
+  shot.videoError = '';
+  shot.videoApproved = false;
+  shot.videoStatus = 'uploading';
+  shot.videoProgress = 0;
+
+  try {
+    const form = new FormData();
+    form.append('video', file);
+    const response = await fetch('/user/animated-storybook-video/shot-video/upload', {
+      method: 'POST',
+      headers: { Accept: 'application/json' },
+      body: form,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.code !== 200) {
+      throw new Error(data.msg || '本地动画视频上传失败');
+    }
+
+    shot.videoUrl = data.data?.url || '';
+    shot.videoTaskId = '';
+    shot.videoRawTaskId = '';
+    shot.videoStatus = 'completed';
+    shot.videoProgress = 100;
+    shot.videoApproved = false;
+    saveDraft(false);
+    showNotice(`镜头 ${shot.id} 本地动画视频已上传`);
+  } catch (error: any) {
+    shot.videoError = error?.message || '本地动画视频上传失败';
+    shot.videoStatus = 'failed';
+  } finally {
+    shot.videoLoading = false;
+    target.value = '';
+  }
+}
+
 async function onBgmChange(event: Event) {
   const target = event.target as HTMLInputElement;
   bgmFile.value = target.files?.[0] || null;
@@ -2487,11 +2529,8 @@ function productionPackage() {
   ].join('\n');
 }
 
-function saveDraft(withNotice = true) {
-  try {
-    localStorage.setItem(
-      storageKey,
-      JSON.stringify({
+function currentDraftPayload() {
+  return {
       columnName: columnName.value,
       animationPromptVersion,
       aspectRatio: aspectRatio.value,
@@ -2540,15 +2579,68 @@ function saveDraft(withNotice = true) {
       scenes: scenes.value,
       props: props.value,
       costumes: costumes.value,
-        shots: shots.value,
-      }),
-    );
+      shots: shots.value,
+      savedAt: new Date().toISOString(),
+    };
+}
+
+function saveDraft(withNotice = true) {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(currentDraftPayload()));
 
     if (withNotice) showNotice('草稿已保存');
   } catch (error) {
     console.warn('Failed to save animated storybook draft', error);
     if (withNotice) showNotice('草稿过大，当前页面结果已保留，但未写入本地草稿');
   }
+}
+
+function exportDraft() {
+  saveDraft(false);
+  const payload = currentDraftPayload();
+  const title = (videoTitle.value || columnName.value || 'storybook-draft')
+    .replace(/[\\/:*?"<>|]+/g, '-')
+    .replace(/\s+/g, '-')
+    .slice(0, 48);
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${workbenchProps.staticMode ? 'static-storybook' : 'animated-storybook'}-${title}-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  URL.revokeObjectURL(url);
+  showNotice('草稿文件已导出');
+}
+
+function triggerImportDraft() {
+  draftFileInput.value?.click();
+}
+
+function importDraftFromFile(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const text = String(reader.result || '');
+      const data = JSON.parse(text);
+      if (!data || !Array.isArray(data.shots)) {
+        showNotice('草稿文件格式不正确');
+        return;
+      }
+      localStorage.setItem(storageKey, JSON.stringify(data));
+      loadDraft();
+      showNotice('草稿已导入并加载');
+    } catch {
+      showNotice('草稿文件读取失败');
+    } finally {
+      input.value = '';
+    }
+  };
+  reader.readAsText(file);
 }
 
 function hydrateShot(item: any): Shot {
@@ -2758,12 +2850,24 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
           <p class="mt-2 max-w-3xl text-sm leading-6 text-slate-500">
             {{ workbenchProps.staticMode ? '在同一个页面完成脚本拆分、资产确认、竖版图片生成、声音字幕、素材包下载与 MP4 组装。' : '在同一个页面完成脚本拆分、资产确认、GPT 图片生成、首帧图生轻动画、声音字幕和 MP4 组装。' }}
           </p>
+          <p class="mt-2 max-w-3xl rounded-2xl bg-amber-50 px-4 py-2 text-xs font-bold leading-5 text-amber-800">
+            草稿会自动保存在当前浏览器。关机后同一电脑、同一浏览器再次打开通常可继续；换电脑、换浏览器或清除站点数据前，请先导出草稿文件。
+          </p>
         </div>
         <div class="flex flex-wrap gap-2">
           <button class="inline-flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-5 py-3 text-sm font-black text-slate-700" @click="saveDraft()">
             <Save :size="18" />
             保存草稿
           </button>
+          <button class="inline-flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-5 py-3 text-sm font-black text-slate-700" @click="exportDraft">
+            <Copy :size="18" />
+            导出草稿
+          </button>
+          <button class="inline-flex items-center gap-2 rounded-2xl border border-slate-200 bg-white px-5 py-3 text-sm font-black text-slate-700" @click="triggerImportDraft">
+            <Upload :size="18" />
+            导入草稿
+          </button>
+          <input ref="draftFileInput" type="file" accept="application/json,.json" class="hidden" @change="importDraftFromFile" />
           <button class="inline-flex items-center gap-2 rounded-2xl bg-slate-950 px-5 py-3 text-sm font-black text-white" @click="copyText(productionPackage(), '生产包已复制')">
             <Copy :size="18" />
             复制生产包
@@ -2832,6 +2936,9 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                 <h2 class="font-black text-slate-950">01 脚本输入与完整故事计划</h2>
                 <p class="mt-1 text-xs text-slate-400">{{ workbenchProps.staticMode ? '输入正文后，一次性生成资产、分镜、字幕、竖版图片提示词和发布素材。' : '输入正文后，一次性生成分镜、字幕、图片提示词、剧情事实和动画动作拆解。' }}</p>
               </div>
+            </div>
+            <div class="mb-4 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-bold leading-6 text-amber-800">
+              风险提示：拆解完成后请不要随意改动脚本。脚本文本一旦改动，系统会把它视为新的脚本输入，后续已生成或已确认的资产、分镜、图片、动画等内容可能会被清空，需要重新走流程。
             </div>
             <div class="grid gap-4 lg:grid-cols-[1fr_260px]">
               <label class="block">
@@ -3520,6 +3627,11 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                       <div v-else class="flex h-full w-full items-center justify-center text-xs font-bold text-slate-300">暂无图片</div>
                     </div>
                     <input v-model="shot.videoUrl" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-violet-300" placeholder="动画视频 URL" />
+                    <label class="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white px-3 py-2 text-xs font-black text-slate-600 hover:border-violet-300 hover:text-violet-700">
+                      <Upload :size="14" />
+                      上传本地视频
+                      <input class="hidden" type="file" accept="video/mp4,video/webm,video/quicktime,video/x-m4v,video/*" @change="onShotVideoFileChange($event, shot)" />
+                    </label>
                   </div>
                 </div>
               </article>

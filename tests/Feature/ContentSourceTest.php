@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Models\UserWallet;
 use App\Models\UserTransaction;
 use App\Services\ContentMaterials\ContentMaterialBillingService;
+use App\Services\ContentSources\MooreWechatContentSourceService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
@@ -93,6 +94,124 @@ class ContentSourceTest extends TestCase
             ->where('transaction_type', UserTransaction::TransactionType_ContentMaterial)
             ->where('price', '0.0200')
             ->count());
+    }
+
+    public function test_user_can_add_and_sync_wechat_benchmark_account_articles(): void
+    {
+        app()->instance(MooreWechatContentSourceService::class, new class extends MooreWechatContentSourceService {
+            public function sync(ContentSource $source, int $limit = 12): array
+            {
+                ContentMaterial::query()->create([
+                    'user_id' => $source->user_id,
+                    'content_source_id' => $source->id,
+                    'source_platform' => 'wechat',
+                    'source_method' => 'benchmark_account',
+                    'external_id' => '1001:1',
+                    'source_url' => 'https://mp.weixin.qq.com/s/test-article',
+                    'content_type' => 'image_text',
+                    'status' => 'inbox',
+                    'title' => 'How to teach kids English',
+                    'original_text' => "Full article text\nwith clean paragraphs.",
+                    'author_name' => 'Test Official Account',
+                    'cover_url' => 'https://cdn.test/wechat-cover.jpg',
+                    'first_collected_at' => now(),
+                    'last_synced_at' => now(),
+                ]);
+
+                $source->forceFill([
+                    'name' => 'Test Official Account',
+                    'external_id' => 'fakeid_test_account',
+                    'avatar_url' => 'https://cdn.test/wechat-avatar.jpg',
+                    'profile_data' => ['description' => 'English learning articles', 'collector' => 'moore_exporter'],
+                    'last_synced_at' => now(),
+                    'last_sync_status' => 'success',
+                    'last_sync_count' => 1,
+                ])->save();
+
+                return [
+                    'count' => 1,
+                    'new_count' => 1,
+                    'updated_count' => 0,
+                    'fetched_count' => 1,
+                    'auto_preview_material_ids' => [],
+                    'auto_transcription_material_ids' => [],
+                    'source' => $source->fresh(),
+                ];
+            }
+        });
+        $user = $this->makeUser('13800990207');
+
+        $response = $this->actingAs($user, 'web')->postJson('/user/content-sources', [
+            'platform' => 'wechat',
+            'external_id' => 'fakeid_test_account',
+            'sync_frequency' => 'manual',
+            'initial_limit' => 8,
+        ]);
+
+        $response->assertOk()->assertJsonPath('data.sync.success', true)->assertJsonPath('data.sync.count', 1);
+        $this->assertDatabaseHas('content_sources', [
+            'user_id' => $user->id,
+            'platform' => 'wechat',
+            'external_id' => 'fakeid_test_account',
+            'name' => 'Test Official Account',
+        ]);
+        $this->assertDatabaseHas('content_materials', [
+            'user_id' => $user->id,
+            'source_platform' => 'wechat',
+            'external_id' => '1001:1',
+            'content_type' => 'image_text',
+            'title' => 'How to teach kids English',
+            'original_text' => "Full article text\nwith clean paragraphs.",
+        ]);
+        $this->assertDatabaseHas('user_transactions', ['user_id' => $user->id, 'transaction_type' => UserTransaction::TransactionType_ContentMaterial, 'price' => '0.5000']);
+        $this->assertDatabaseHas('user_transactions', ['user_id' => $user->id, 'transaction_type' => UserTransaction::TransactionType_ContentMaterial, 'price' => '0.0200']);
+        $this->assertSame(0, UserTransaction::query()
+            ->where('user_id', $user->id)
+            ->where('transaction_type', UserTransaction::TransactionType_ContentMaterial)
+            ->where('price', '0.0300')
+            ->count());
+    }
+
+    public function test_wechat_article_short_link_is_not_treated_as_account_identifier(): void
+    {
+        app()->instance(MooreWechatContentSourceService::class, new class extends MooreWechatContentSourceService {
+            public function resolveWechatAccount(string $keyword): array
+            {
+                throw new \RuntimeException('公众号文章短链接不能稳定识别公众号账号。请直接输入公众号名称搜索。');
+            }
+        });
+        $user = $this->makeUser('13800990208');
+
+        $this->actingAs($user, 'web')->postJson('/user/content-sources/resolve-wechat', [
+            'keyword' => 'https://mp.weixin.qq.com/s/test-article',
+        ])
+            ->assertJsonPath('status', 'fail');
+    }
+
+    public function test_user_can_resolve_wechat_account_from_name_search(): void
+    {
+        app()->instance(MooreWechatContentSourceService::class, new class extends MooreWechatContentSourceService {
+            public function resolveWechatAccount(string $keyword): array
+            {
+                return [
+                    'platform' => 'wechat',
+                    'external_id' => 'fakeid_search_account',
+                    'name' => 'Search Account',
+                    'avatar_url' => 'https://cdn.test/search-avatar.jpg',
+                    'description' => 'English education',
+                    'resolve_source' => 'moore_exporter',
+                    'profile_data' => [],
+                ];
+            }
+        });
+        $user = $this->makeUser('13800990209');
+
+        $this->actingAs($user, 'web')->postJson('/user/content-sources/resolve-wechat', [
+            'keyword' => 'Search Account',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.external_id', 'fakeid_search_account')
+            ->assertJsonPath('data.name', 'Search Account');
     }
 
     public function test_user_can_pause_only_own_benchmark_account(): void
