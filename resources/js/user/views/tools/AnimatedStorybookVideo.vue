@@ -11,9 +11,11 @@ import {
   Loader2,
   Music2,
   PlayCircle,
+  Plus,
   RefreshCw,
   Save,
   Sparkles,
+  Trash2,
   Upload,
   Video,
   Volume2,
@@ -157,7 +159,7 @@ type VideoModelWorkbenchConfig = {
 
 const storageKey = workbenchProps.staticMode ? 'jingbei_static_storybook_video_draft_v1' : 'jingbei_animated_storybook_video_draft_v1';
 const seriesDefaultAssetsKey = workbenchProps.staticMode ? 'jingbei_static_storybook_series_default_assets_v1' : 'jingbei_animated_storybook_series_default_assets_v1';
-const animationPromptVersion = 9;
+const animationPromptVersion = 10;
 const builtInBgm = {
   name: '快乐学英语内置 BGM',
   url: '/uploads/audios/storybook/default/happy-english-instrumental.wav',
@@ -411,6 +413,45 @@ function seriesAssetMatchesScript(item: { id?: string; name?: string; visual?: s
 
   const name = String(item.name || '').trim().toLowerCase();
   return name.length > 1 && script.toLowerCase().includes(name);
+}
+
+function makeAssetId(prefix: string) {
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function addAsset(tab: AssetTab = activeAssetTab.value) {
+  if (tab === 'characters') {
+    characters.value.push({
+      id: makeAssetId('character'),
+      name: '新角色',
+      role: '配角',
+      visual: '请填写角色外貌、颜色、体型和稳定特征。',
+      personality: '请填写性格和表演特点。',
+      notes: '',
+      seriesDefault: false,
+    });
+  } else {
+    const item: AssetCard = {
+      id: makeAssetId(tab.slice(0, -1) || 'asset'),
+      name: tab === 'scenes' ? '新场景' : tab === 'props' ? '新道具' : '新服装',
+      visual: '请填写稳定视觉特征。',
+      usage: '请填写适用镜头或用途。',
+      locked: true,
+      seriesDefault: false,
+    };
+    if (tab === 'scenes') scenes.value.push(item);
+    if (tab === 'props') props.value.push(item);
+    if (tab === 'costumes') costumes.value.push(item);
+  }
+  persistAssetEdits();
+}
+
+function removeAsset(tab: AssetTab, index: number) {
+  if (tab === 'characters') characters.value.splice(index, 1);
+  if (tab === 'scenes') scenes.value.splice(index, 1);
+  if (tab === 'props') props.value.splice(index, 1);
+  if (tab === 'costumes') costumes.value.splice(index, 1);
+  persistAssetEdits();
 }
 
 function relevantSeriesDefaults(script: string): SeriesDefaultAssets | null {
@@ -1133,40 +1174,98 @@ function assetSummary() {
 
 function currentAssetGenerationConstraints() {
   return [
-    '以下是用户已确认并可能手动编辑过的风格资产，生成时必须以此为最终准则；不得沿用旧故事角色、服装、场景或道具。',
+    '以下是用户已确认并可能手动编辑过的全局风格，生成时必须以此为最终准则；不得沿用旧故事角色、服装、场景或道具。',
     `统一风格锚点：${styleAnchor.value}`,
-    assetSummary(),
   ].join('\n\n');
 }
 
-function currentShotAnimationAssetConstraints(shot: Partial<Pick<Shot, 'linkedAssets'>>) {
-  const linkedAssets = String(shot.linkedAssets || '');
-  const linkedCharacters = characters.value.filter((item) => seriesAssetMatchesScript(item, linkedAssets));
-  const linkedCostumes = costumes.value.filter((item) => seriesAssetMatchesScript(item, linkedAssets));
-  const characterText = linkedCharacters.map((item) => `${item.name}: ${item.visual}`).join('\n');
-  const costumeText = linkedCostumes.map((item) => `${item.name}: ${item.visual}`).join('\n');
+function shotAssetSource(shot: Partial<Pick<Shot, 'linkedAssets' | 'english' | 'scene' | 'prompt' | 'storyFact' | 'animationBeats'>>) {
+  return [
+    shot.linkedAssets,
+    shot.english,
+    shot.scene,
+    stripGlobalAssetBlocks(String(shot.prompt || '')),
+    shot.storyFact,
+    shot.animationBeats,
+  ].map((item) => String(item || '')).join('\n');
+}
+
+function assetAppearsInCurrentShot(item: { id?: string; name?: string; visual?: string }, source: string) {
+  return seriesAssetMatchesScript(item, source);
+}
+
+function currentShotAssetSummary(shot: Partial<Pick<Shot, 'linkedAssets' | 'english' | 'scene' | 'prompt' | 'storyFact' | 'animationBeats'>>) {
+  const source = shotAssetSource(shot);
+  const linkedCharacters = characters.value.filter((item) => assetAppearsInCurrentShot(item, source));
+  const linkedScenes = scenes.value.filter((item) => assetAppearsInCurrentShot(item, source));
+  const linkedProps = props.value.filter((item) => assetAppearsInCurrentShot(item, source));
+  const characterSource = linkedCharacters.map((item) => item.name).join('\n');
+  const linkedCostumes = costumes.value.filter((item) => assetAppearsInCurrentShot(item, `${source}\n${characterSource}`));
+
+  return [
+    linkedCharacters.length ? `当前镜头角色资产:\n${linkedCharacters.map((item) => `${item.name}: ${item.visual}; 性格: ${item.personality}`).join('\n')}` : '',
+    linkedScenes.length ? `当前镜头场景资产:\n${linkedScenes.map((item) => `${item.name}: ${item.visual}; 用途: ${item.usage}`).join('\n')}` : '',
+    linkedProps.length ? `当前镜头道具资产:\n${linkedProps.map((item) => `${item.name}: ${item.visual}; 用途: ${item.usage}`).join('\n')}` : '',
+    linkedCostumes.length ? `当前镜头服装资产:\n${linkedCostumes.map((item) => `${item.name}: ${item.visual}; 用途: ${item.usage}`).join('\n')}` : '',
+  ].filter(Boolean).join('\n\n');
+}
+
+function currentShotAnimationAssetConstraints(shot: Partial<Pick<Shot, 'linkedAssets' | 'english' | 'scene' | 'prompt' | 'storyFact' | 'animationBeats'>>) {
+  const assetBlock = currentShotAssetSummary(shot);
 
   return [
     '动画阶段以已确认首帧为最高优先级。只保持首帧中可见的角色身份、可见服装、构图、颜色、背景和手绘绘本质感。',
     '如果资产卡、动画提示词和首帧图存在冲突，必须以首帧图的可见状态和遮挡关系为准。',
-    characterText ? `当前镜头角色外观：\n${characterText}` : '',
-    costumeText ? `当前镜头可见服装参考：\n${costumeText}` : '',
+    assetBlock,
     '服装一致性只适用于首帧中可见的部分。被被子、桌子、草丛、道具、画面边缘或其他物体遮挡的身体、裤子、鞋子、尾巴、手脚等，必须继续保持被遮挡。',
     '不要为了展示完整服装而让肢体穿透遮挡物、从被子里伸出、从桌子下露出，或新增首帧中没有出现的身体部位。',
   ].filter(Boolean).join('\n\n');
 }
 
-function promptWithCurrentAssetConstraints(shot: Pick<Shot, 'prompt' | 'english' | 'scene' | 'linkedAssets'>) {
+function stripGlobalAssetBlocks(prompt: string) {
+  return String(prompt || '')
+    .replace(/\n*角色资产:\n[\s\S]*?(?=\n\n(?:画面风格：|本镜头台词：|生成要求：|当前剧情事实：|动作拆解|当前画面描述|当前情绪：|当前关联资产：|执行规则：)|$)/g, '\n')
+    .replace(/\n*场景资产:\n[\s\S]*?(?=\n\n(?:画面风格：|本镜头台词：|生成要求：|当前剧情事实：|动作拆解|当前画面描述|当前情绪：|当前关联资产：|执行规则：)|$)/g, '\n')
+    .replace(/\n*道具资产:\n[\s\S]*?(?=\n\n(?:画面风格：|本镜头台词：|生成要求：|当前剧情事实：|动作拆解|当前画面描述|当前情绪：|当前关联资产：|执行规则：)|$)/g, '\n')
+    .replace(/\n*服装资产:\n[\s\S]*?(?=\n\n(?:画面风格：|本镜头台词：|生成要求：|当前剧情事实：|动作拆解|当前画面描述|当前情绪：|当前关联资产：|执行规则：)|$)/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function criticalFactConstraints(shot: Partial<Pick<Shot, 'english' | 'scene' | 'prompt' | 'storyFact' | 'animationBeats'>>) {
+  const source = `${shot.english || ''}\n${shot.scene || ''}\n${shot.prompt || ''}\n${shot.storyFact || ''}\n${shot.animationBeats || ''}`.toLowerCase();
+  const constraints: string[] = [];
+  const hasSleepwalking = hasAny(source, ['sleepwalk', 'sleepwalking', '梦游']);
+  const hasClosedEyes = hasAny(source, ['closed eyes', 'eyes closed', 'close his eyes', 'close her eyes', '闭眼', '闭着眼睛', '眼睛闭着']);
+  if (hasSleepwalking || hasClosedEyes) {
+    constraints.push('关键事实保持：如果本镜头角色处于梦游、睡觉或闭眼状态，必须保持眼睛闭着或半闭，不要变成清醒睁眼走路。');
+  }
+  if (hasAny(source, ['in mouth', '嘴里', '叼着', '含着'])) {
+    constraints.push('关键事实保持：嘴里叼着或含着的物体必须继续保持在嘴边，除非本镜头明确写了张嘴、掉落、拿走。');
+  }
+  if (hasAny(source, ['gone', 'left', '驶离', '离开', '已经走了', '已经离开'])) {
+    constraints.push('关键事实保持：已经离开或已经消失的对象不要重新进入画面。');
+  }
+  if (hasAny(source, ['under blanket', 'blanket', '被子', '盖着'])) {
+    constraints.push('关键事实保持：被被子遮挡的身体部位继续被遮挡，不要为了展示服装让手脚穿透被子。');
+  }
+  return constraints.join('\n');
+}
+
+function promptWithCurrentAssetConstraints(shot: Pick<Shot, 'prompt' | 'english' | 'scene' | 'linkedAssets'> & Partial<Pick<Shot, 'storyFact' | 'animationBeats'>>) {
   return [
-    enforceImagePromptConsistency(shot),
+    enforceImagePromptConsistency({ ...shot, prompt: stripGlobalAssetBlocks(shot.prompt) }),
     currentAssetGenerationConstraints(),
-    '本镜头只允许使用当前关联资产和脚本事实；如果旧提示词与上述资产冲突，以上述资产为准。',
+    currentShotAssetSummary(shot),
+    criticalFactConstraints(shot),
+    '本镜头只允许使用当前关联资产和脚本事实；没有在当前镜头关联资产或剧情事实中出现的角色、场景、道具不要生成。',
   ].filter(Boolean).join('\n\n');
 }
 
 function animationPromptWithCurrentAssetConstraints(shot: Shot) {
   return [
-    shot.animationPrompt,
+    stripGlobalAssetBlocks(shot.animationPrompt),
+    criticalFactConstraints(shot),
     currentShotAnimationAssetConstraints(shot),
     '执行规则：当前已确认首帧图高于文字描述。只执行当前镜头允许的中低风险动作，不补充人物、车辆、道具或后续剧情。',
   ].filter(Boolean).join('\n\n');
@@ -1213,17 +1312,18 @@ function inferLinkedAssets(line: string, kind: Shot['kind']) {
 
 function buildPrompt(line: string, scene: string, emotion: string, linkedAssets: string, kind: Shot['kind']) {
   const kindText = kind === 'opening' ? '片头镜头' : kind === 'ending' ? '片尾镜头' : '故事分镜';
+  const shotAssets = currentShotAssetSummary({ english: line, scene, linkedAssets });
   return `${kindText}
 画面描述：${scene}
 情绪：${emotion}
 关联资产：${linkedAssets}
 
-${assetSummary()}
+${shotAssets}
 
 画面风格：${styleAnchor.value}
 本镜头台词：${line}
 
-生成要求：只生成画面，不要在图片中添加任何文字、字幕、logo、水印或乱码。横屏构图，主体清晰，后续会统一添加字幕。`;
+生成要求：只生成画面，不要在图片中添加任何文字、字幕、logo、水印或乱码。横屏构图，主体清晰，后续会统一添加字幕。没有在当前镜头关联资产中出现的角色、场景、道具不要生成。`;
 }
 
 function hasLittleFoxInShot(text: string) {
@@ -3016,17 +3116,27 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
               <button v-for="tab in assetTabs" :key="tab.key" class="rounded-xl px-4 py-2 text-sm font-black transition" :class="activeAssetTab === tab.key ? 'bg-slate-950 text-white' : 'bg-slate-100 text-slate-500'" @click="activeAssetTab = tab.key">
                 {{ tab.label }}
               </button>
+              <button class="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2 text-sm font-black text-emerald-700 transition hover:bg-emerald-100" @click="addAsset(activeAssetTab)">
+                <Plus :size="16" />
+                新增{{ assetTabs.find((tab) => tab.key === activeAssetTab)?.label }}
+              </button>
               <button class="rounded-xl border border-violet-200 bg-violet-50 px-4 py-2 text-sm font-black text-violet-700 transition hover:bg-violet-100" :disabled="storyPlanning" @click="rebuildShots('manual')">
                 AI 重建完整计划
               </button>
             </div>
 
             <div v-if="activeAssetTab === 'characters'" class="mt-4 grid gap-4 lg:grid-cols-3">
-              <article v-for="item in characters" :key="item.id" class="rounded-2xl border border-slate-100 bg-slate-50 p-4">
-                <label class="mb-3 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-white px-3 py-2 text-xs font-black text-violet-700">
-                  <input v-model="item.seriesDefault" type="checkbox" class="accent-violet-600" />
-                  系列默认
-                </label>
+              <article v-for="(item, index) in characters" :key="item.id" class="rounded-2xl border border-slate-100 bg-slate-50 p-4">
+                <div class="mb-3 flex items-center justify-between gap-2">
+                  <label class="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-white px-3 py-2 text-xs font-black text-violet-700">
+                    <input v-model="item.seriesDefault" type="checkbox" class="accent-violet-600" @change="persistAssetEdits" />
+                    系列默认
+                  </label>
+                  <button class="inline-flex items-center gap-1 rounded-xl border border-red-100 bg-white px-3 py-2 text-xs font-black text-red-500 hover:bg-red-50" @click="removeAsset('characters', index)">
+                    <Trash2 :size="14" />
+                    删除
+                  </button>
+                </div>
                 <input v-model="item.name" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-black outline-none" @input="persistAssetEdits" />
                 <textarea v-model="item.visual" rows="3" class="mt-3 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs leading-5 outline-none" @input="persistAssetEdits"></textarea>
                 <textarea v-model="item.personality" rows="2" class="mt-3 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs leading-5 outline-none" @input="persistAssetEdits"></textarea>
@@ -3034,11 +3144,17 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
             </div>
 
             <div v-else class="mt-4 grid gap-4 lg:grid-cols-3">
-              <article v-for="item in currentAssetList" :key="item.id" class="rounded-2xl border border-slate-100 bg-slate-50 p-4">
-                <label class="mb-3 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-white px-3 py-2 text-xs font-black text-violet-700">
-                  <input v-model="item.seriesDefault" type="checkbox" class="accent-violet-600" />
-                  系列默认
-                </label>
+              <article v-for="(item, index) in currentAssetList" :key="item.id" class="rounded-2xl border border-slate-100 bg-slate-50 p-4">
+                <div class="mb-3 flex items-center justify-between gap-2">
+                  <label class="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-white px-3 py-2 text-xs font-black text-violet-700">
+                    <input v-model="item.seriesDefault" type="checkbox" class="accent-violet-600" @change="persistAssetEdits" />
+                    系列默认
+                  </label>
+                  <button class="inline-flex items-center gap-1 rounded-xl border border-red-100 bg-white px-3 py-2 text-xs font-black text-red-500 hover:bg-red-50" @click="removeAsset(activeAssetTab, index)">
+                    <Trash2 :size="14" />
+                    删除
+                  </button>
+                </div>
                 <input v-model="item.name" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-black outline-none" @input="persistAssetEdits" />
                 <textarea v-model="item.visual" rows="3" class="mt-3 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs leading-5 outline-none" @input="persistAssetEdits"></textarea>
                 <input v-model="item.usage" class="mt-3 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none" @input="persistAssetEdits" />
