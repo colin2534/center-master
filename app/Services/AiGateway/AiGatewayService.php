@@ -366,6 +366,10 @@ class AiGatewayService
 
     private function assertQuota(PlatformApiKey $apiKey, AiGatewayUserLimit $limit, string $requestType): void
     {
+        if (in_array($requestType, ['image_generation', 'image_edit'], true)) {
+            return;
+        }
+
         $daily = AiGatewayDailyCounter::where('user_id', $apiKey->user_id)->whereNull('api_key_id')->where('date', now()->toDateString())->first();
         $monthly = AiGatewayMonthlyCounter::where('user_id', $apiKey->user_id)->whereNull('api_key_id')->where('month', now()->format('Y-m'))->first();
         $keyDaily = AiGatewayDailyCounter::where('user_id', $apiKey->user_id)->where('api_key_id', $apiKey->id)->where('date', now()->toDateString())->first();

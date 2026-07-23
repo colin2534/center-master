@@ -231,6 +231,15 @@ class ImageStudioController extends Controller
             return '余额不足，请充值后再生成图片。';
         }
 
+        $lower = mb_strtolower($message);
+        if (str_contains($lower, 'daily image limit exceeded')) {
+            return '今日图片生成次数已达上限，请联系管理员调整额度后再生成。';
+        }
+
+        if (str_contains($lower, 'monthly image limit exceeded') || str_contains($lower, 'api key image limit exceeded')) {
+            return '图片生成次数已达上限，请联系管理员调整额度后再生成。';
+        }
+
         return $this->imageFailureMessage($status);
     }
 
