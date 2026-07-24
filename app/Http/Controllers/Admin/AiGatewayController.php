@@ -62,8 +62,86 @@ class AiGatewayController extends AdminBaseController
         if ($request->filled('api_key_id')) {
             $query->where('api_key_id', (int) $request->input('api_key_id'));
         }
+        if ($request->filled('keyword')) {
+            $keyword = trim((string) $request->input('keyword'));
+            $query->where(function ($q) use ($keyword) {
+                $q->where('request_id', 'like', "%{$keyword}%")
+                    ->orWhere('model', 'like', "%{$keyword}%")
+                    ->orWhere('upstream_model', 'like', "%{$keyword}%")
+                    ->orWhere('endpoint', 'like', "%{$keyword}%")
+                    ->orWhere('error_message', 'like', "%{$keyword}%");
 
-        return $this->Success($query->paginate((int) $request->input('per_page', 50)));
+                if (is_numeric($keyword)) {
+                    $q->orWhere('id', (int) $keyword)
+                        ->orWhere('user_id', (int) $keyword);
+                }
+            });
+        }
+        if ($request->filled('status')) {
+            $query->where('status', (string) $request->input('status'));
+        }
+        if ($request->filled('request_type')) {
+            $query->where('request_type', (string) $request->input('request_type'));
+        }
+        if ($request->filled('created_from')) {
+            $query->where('created_at', '>=', \Carbon\Carbon::parse((string) $request->input('created_from'))->startOfDay());
+        }
+        if ($request->filled('created_to')) {
+            $query->where('created_at', '<=', \Carbon\Carbon::parse((string) $request->input('created_to'))->endOfDay());
+        }
+
+        $logs = $query->paginate((int) $request->input('per_page', 50));
+
+        return $this->Success([
+            'list' => collect($logs->items())->map(fn (AiGatewayRequestLog $log) => $this->transformLog($log))->values(),
+            'total' => $logs->total(),
+            'current_page' => $logs->currentPage(),
+            'last_page' => $logs->lastPage(),
+        ]);
+    }
+
+    public function logShow(int $id): JsonResponse
+    {
+        $log = AiGatewayRequestLog::with(['user', 'apiKey'])->findOrFail($id);
+
+        return $this->Success($this->transformLog($log));
+    }
+
+    private function transformLog(AiGatewayRequestLog $log): array
+    {
+        return [
+            'id' => $log->id,
+            'request_id' => $log->request_id,
+            'user_id' => $log->user_id,
+            'user_name' => $log->user?->nick_name ?: ($log->user?->name ?: ''),
+            'user_phone' => $log->user?->phone,
+            'api_key_id' => $log->api_key_id,
+            'api_key_name' => $log->apiKey?->name,
+            'endpoint' => $log->endpoint,
+            'method' => $log->method,
+            'request_type' => $log->request_type,
+            'model' => $log->model,
+            'upstream_model' => $log->upstream_model,
+            'status' => $log->status,
+            'http_status' => $log->http_status,
+            'upstream_status' => $log->upstream_status,
+            'prompt_tokens' => $log->prompt_tokens,
+            'completion_tokens' => $log->completion_tokens,
+            'cached_tokens' => $log->cached_tokens,
+            'total_tokens' => $log->total_tokens,
+            'estimated_cost' => (float) ($log->estimated_cost ?? 0),
+            'actual_cost' => $log->actual_cost === null ? null : (float) $log->actual_cost,
+            'billed_amount' => (float) ($log->billed_amount ?? 0),
+            'error_code' => $log->error_code,
+            'error_message' => $log->error_message,
+            'latency_ms' => $log->latency_ms,
+            'ip' => $log->ip,
+            'user_agent' => $log->user_agent,
+            'request_body_hash' => $log->request_body_hash,
+            'response_body_hash' => $log->response_body_hash,
+            'created_at' => optional($log->created_at)->format(DATE_W3C),
+            'updated_at' => optional($log->updated_at)->format(DATE_W3C),
+        ];
     }
 
     public function modelPolicies(): JsonResponse

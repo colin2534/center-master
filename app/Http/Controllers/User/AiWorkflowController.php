@@ -1638,6 +1638,7 @@ PROMPT;
 
         // 物理分页查询
         $records = (clone $query)
+            ->with('order')
             ->orderByDesc('transaction_at')
             ->orderByDesc('id')
             ->skip($offset)
@@ -1647,13 +1648,31 @@ PROMPT;
         $items = $records->map(function (UserTransaction $item) {
             $data = is_array($item->transaction_data) ? $item->transaction_data : [];
             $sourceLabel = $this->consumptionSourceLabel($item, $data);
+            $orderNo = $item->order?->out_trade_no
+                ?? ($data['out_trade_no'] ?? $data['order_no'] ?? null);
+            $executeId = $data['execute_id']
+                ?? $data['workflow_execute_id']
+                ?? $data['task_id']
+                ?? $data['client_business_id']
+                ?? null;
+            $referenceNo = $orderNo
+                ?: ($executeId ?: ('TX'.$item->id));
 
             return [
                 'id' => $item->id,
                 'record_kind' => 'consumption',
+                'transaction_id' => $item->id,
+                'order_id' => $item->order_id,
+                'order_no' => $orderNo,
+                'execute_id' => $executeId,
+                'reference_no' => $referenceNo,
                 'model_name' => $sourceLabel,
                 'source_label' => $sourceLabel,
                 'detail' => (string) $item->detail,
+                'source' => (string) ($data['source'] ?? ''),
+                'request_type' => (string) ($data['request_type'] ?? ''),
+                'workflow_type' => (string) ($data['workflow_type'] ?? ''),
+                'model' => (string) ($data['model'] ?? ''),
                 'status' => 2,
                 'amount' => (float) $item->price,
                 'cost' => (float) $item->price,

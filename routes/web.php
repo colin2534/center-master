@@ -248,6 +248,7 @@ Route::group([
     $router->get('/info', 'AccountController@info'); // 管理员信息
     $router->post('/logout', 'AccountController@logout'); // 登出
     $router->get('/users', 'UserController@index');
+    $router->get('/user-transactions', 'UserController@transactions');
     $router->post('/users/{id}/recharge', 'UserController@recharge')->where('id', '[0-9]+');
     $router->get('/recharge-settings', 'RechargeSettingController@index');
     $router->put('/recharge-settings', 'RechargeSettingController@update');
@@ -264,6 +265,7 @@ Route::group([
     $router->get('/ai-gateway/users', 'AiGatewayController@users');
     $router->get('/ai-gateway/api-keys', 'AiGatewayController@apiKeys');
     $router->get('/ai-gateway/logs', 'AiGatewayController@logs');
+    $router->get('/ai-gateway/logs/{id}', 'AiGatewayController@logShow')->where('id', '[0-9]+');
     $router->get('/ai-gateway/model-policies', 'AiGatewayController@modelPolicies');
     $router->patch('/ai-gateway/model-policies/{id}', 'AiGatewayController@updateModelPolicy')->where('id', '[0-9]+');
     $router->patch('/ai-gateway/users/{id}/quota', 'AiGatewayController@updateUserLimit')->where('id', '[0-9]+');

@@ -279,9 +279,11 @@ export default {
       selectedType: '',
       formData: {}, // 移除默认的 prompt，让各个输入组件自己初始化
       submitting: false,
-      loadingText: 'AI 引擎深度运算中...',
+      loadingText: '正在提交生成任务，请不要关闭页面...',
       recordId: null,
       pollingTimer: null,
+      pollingStartedAt: 0,
+      pollingAttempts: 0,
       outputData: null,
       error: null,
       configLoading: true,
@@ -844,6 +846,7 @@ export default {
       if (!this.canSubmit) return;
       this.submitting = true;
       this.error = null;
+      this.loadingText = '正在提交生成任务，请不要关闭页面...';
 
       // 1. 拿到打包好的纸箱
       const formData = this.assembleFormData();
@@ -882,16 +885,17 @@ export default {
           this.startPolling();
 
           // 4. 显示进度提示
-          this.loadingText = 'AI 引擎深度运算中...';
+          this.loadingText = this.executeId
+            ? `任务已提交，正在等待生成结果。任务号：${this.executeId}`
+            : '任务已提交，正在等待生成结果。耗时较长时可稍后到运行记录查看。';
 
         } else {
           // 处理失败情况
           this.submitting = false;
-          this.error = res.msg || '提交失败';
-          alert('提交失败: ' + res.msg);
+          this.error = res.msg || '提交失败，请检查输入后重试。';
         }
       }, (err) => {
-        const msg = err?.response?.data?.msg || err?.message || '网络请求异常';
+        const msg = err?.response?.data?.msg || err?.message || '网络请求异常，任务未成功提交，请稍后重试。';
         this.stopExecution(msg);
       });
     },
@@ -908,9 +912,13 @@ export default {
 
     startPolling() {
       this.stopPolling();
+      this.pollingStartedAt = Date.now();
+      this.pollingAttempts = 0;
       this.pollingTimer = setInterval(() => this.checkStatus(), 3000);
+      this.checkStatus();
     },
     checkStatus() {
+      this.pollingAttempts += 1;
       this.$api.Request({
         url: '/user/ai/workflow/check',
         method: 'POST',
@@ -923,12 +931,25 @@ export default {
             this.outputData = output_data;
             this.submitting = false;
           } else if (status === 1) {
-            this.loadingText = 'AI 正在提炼核心母题...';
+            const elapsedSeconds = Math.floor((Date.now() - this.pollingStartedAt) / 1000);
+            if (elapsedSeconds >= 180) {
+              this.loadingText = '生成仍在排队或处理中，已超过 3 分钟。你可以继续等待，也可以稍后到运行记录查看。';
+            } else if (elapsedSeconds >= 60) {
+              this.loadingText = '生成时间略长，系统仍在等待结果。请不要重复提交同一任务。';
+            } else {
+              this.loadingText = '任务处理中，正在等待生成结果...';
+            }
           } else if (status === -1) {
             this.stopExecution('生成异常，请重试');
           } else if (status === -2) {
-            this.stopExecution('余额不足，结果已留存但暂不展示。请联系微信 colin2534 进行人工充值。');
+            this.stopExecution('余额不足，结果已留存但暂不展示。请先充值后再查看或继续生成。');
           }
+        }
+      }, () => {
+        if (this.pollingAttempts >= 20) {
+          this.stopExecution('状态查询多次失败。任务可能仍在处理中，请稍后到运行记录查看结果，避免重复提交。');
+        } else {
+          this.loadingText = '状态查询暂时不稳定，系统正在继续尝试获取结果...';
         }
       });
     },

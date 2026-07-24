@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import axios from 'axios'
 import { computed, onMounted, reactive, ref } from 'vue'
-import { Ban, CheckCircle2, KeyRound, RefreshCw, Search, Wallet } from 'lucide-vue-next'
+import { Ban, CheckCircle2, KeyRound, RefreshCw, Search, Wallet, X } from 'lucide-vue-next'
 
 type GatewayUser = {
   id: number
@@ -22,8 +22,14 @@ const models = ref<any[]>([])
 const keys = ref<any[]>([])
 const logs = ref<any[]>([])
 const selectedUser = ref<GatewayUser | null>(null)
+const selectedLog = ref<any | null>(null)
 const loading = ref(false)
 const filterUserId = ref('')
+const logKeyword = ref('')
+const logStatus = ref('')
+const logRequestType = ref('')
+const logCreatedFrom = ref('')
+const logCreatedTo = ref('')
 const quotaForm = reactive({
   daily_limit: 0,
   monthly_limit: 0,
@@ -44,6 +50,8 @@ const currentUserName = computed(() => {
 })
 
 const responseData = (response: any) => response.data?.data || {}
+const money = (value: unknown) => Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 4 })
+const dateText = (value?: string | null) => value ? new Date(value).toLocaleString() : '-'
 
 const loadUsers = async () => {
   loading.value = true
@@ -81,9 +89,18 @@ const loadLogs = async () => {
   loading.value = true
   try {
     const res = await axios.get('/api/admin/ai-gateway/logs', {
-      params: filterUserId.value ? { user_id: filterUserId.value } : {},
+      params: {
+        user_id: filterUserId.value || undefined,
+        keyword: logKeyword.value || undefined,
+        status: logStatus.value || undefined,
+        request_type: logRequestType.value || undefined,
+        created_from: logCreatedFrom.value || undefined,
+        created_to: logCreatedTo.value || undefined,
+        per_page: 50,
+      },
     })
-    logs.value = responseData(res).data || []
+    const data = responseData(res)
+    logs.value = data.list || data.data || []
   } finally {
     loading.value = false
   }
@@ -143,6 +160,9 @@ const tabChanged = async (tab: 'users' | 'models' | 'keys' | 'logs') => {
   await refresh()
 }
 
+const statusClass = (status: string) => status === 'success' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'
+const jsonText = (value: unknown) => JSON.stringify(value ?? {}, null, 2)
+
 onMounted(loadUsers)
 </script>
 
@@ -151,7 +171,7 @@ onMounted(loadUsers)
     <header class="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
       <div>
         <h1 class="text-2xl font-bold text-gray-900">AI 网关管理</h1>
-        <p class="mt-1 text-sm text-gray-500">管理平台 API Key、用户额度和模型调用记录。</p>
+        <p class="mt-1 text-sm text-gray-500">管理平台 API Key、用户额度、模型价格和请求日志。</p>
       </div>
       <button class="inline-flex items-center justify-center gap-2 rounded-lg bg-gray-900 px-4 py-2.5 text-sm font-semibold text-white" @click="refresh">
         <RefreshCw :size="17" /> 刷新
@@ -196,16 +216,14 @@ onMounted(loadUsers)
                 <td class="px-5 py-4">
                   <span class="rounded-full px-2 py-1 text-xs font-semibold" :class="user.status === 'active' ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-500'">{{ user.status }}</span>
                 </td>
-                <td class="px-5 py-4 font-mono">{{ Number(user.balance || 0).toLocaleString() }}</td>
+                <td class="px-5 py-4 font-mono">{{ money(user.balance) }}</td>
                 <td class="px-5 py-4">{{ user.daily_limit }}</td>
                 <td class="px-5 py-4">{{ user.monthly_limit }}</td>
                 <td class="px-5 py-4">{{ user.daily_image_limit }} / {{ user.monthly_image_limit }}</td>
                 <td class="px-5 py-4">{{ user.keys_count }}</td>
                 <td class="px-5 py-4">
                   <div class="flex flex-wrap gap-2">
-                    <button class="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-semibold" @click="selectUser(user)">
-                      调额度
-                    </button>
+                    <button class="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-semibold" @click="selectUser(user)">调额度</button>
                     <button class="inline-flex items-center gap-1 rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-semibold" @click="toggleUser(user)">
                       <component :is="user.status === 'active' ? Ban : CheckCircle2" :size="14" />
                       {{ user.status === 'active' ? '停用' : '启用' }}
@@ -256,7 +274,7 @@ onMounted(loadUsers)
     <section v-else-if="activeTab === 'models'" class="rounded-xl bg-white shadow-sm">
       <div class="border-b border-gray-100 p-5">
         <div class="font-semibold text-gray-900">模型价格</div>
-        <div class="mt-1 text-xs text-gray-500">按模型广场填写原始成本价，倍率默认 2。Token 单价单位默认 1000000，即每百万 tokens。</div>
+        <div class="mt-1 text-xs text-gray-500">按模型维护站内计费价格；保存后立即影响后续请求。</div>
       </div>
       <div class="overflow-x-auto">
         <table class="w-full min-w-[1120px] text-left text-sm">
@@ -279,12 +297,10 @@ onMounted(loadUsers)
             <tr v-for="model in models" :key="model.id">
               <td class="px-5 py-4">
                 <div class="font-semibold text-gray-900">{{ model.model }}</div>
-                <input v-model="model.upstream_model" class="mt-1 w-40 rounded border border-gray-200 px-2 py-1 text-xs" />
+                <input v-model="model.upstream_model" class="mt-1 w-44 rounded border border-gray-200 px-2 py-1 text-xs" />
               </td>
               <td class="px-5 py-4">{{ model.type }}</td>
-              <td class="px-5 py-4">
-                <input v-model="model.enabled" type="checkbox" />
-              </td>
+              <td class="px-5 py-4"><input v-model="model.enabled" type="checkbox" /></td>
               <td class="px-5 py-4"><input v-model.number="model.input_token_price" type="number" min="0" step="0.000001" class="w-24 rounded border border-gray-200 px-2 py-1" /></td>
               <td class="px-5 py-4"><input v-model.number="model.output_token_price" type="number" min="0" step="0.000001" class="w-24 rounded border border-gray-200 px-2 py-1" /></td>
               <td class="px-5 py-4"><input v-model.number="model.cached_input_token_price" type="number" min="0" step="0.000001" class="w-24 rounded border border-gray-200 px-2 py-1" /></td>
@@ -292,9 +308,7 @@ onMounted(loadUsers)
               <td class="px-5 py-4"><input v-model.number="model.image_price" type="number" min="0" step="0.0001" class="w-24 rounded border border-gray-200 px-2 py-1" /></td>
               <td class="px-5 py-4"><input v-model.number="model.request_price" type="number" min="0" step="0.0001" class="w-24 rounded border border-gray-200 px-2 py-1" /></td>
               <td class="px-5 py-4"><input v-model.number="model.billing_multiplier" type="number" min="0" step="0.1" class="w-20 rounded border border-gray-200 px-2 py-1" /></td>
-              <td class="px-5 py-4">
-                <button class="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white" @click="saveModel(model)">保存</button>
-              </td>
+              <td class="px-5 py-4"><button class="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white" @click="saveModel(model)">保存</button></td>
             </tr>
             <tr v-if="!models.length && !loading">
               <td colspan="11" class="px-5 py-10 text-center text-gray-400">暂无模型策略。</td>
@@ -305,10 +319,30 @@ onMounted(loadUsers)
     </section>
 
     <section v-else class="rounded-xl bg-white shadow-sm">
-      <div class="flex flex-col gap-3 border-b border-gray-100 p-5 md:flex-row md:items-center md:justify-between">
+      <div class="flex flex-col gap-3 border-b border-gray-100 p-5">
         <div class="font-semibold text-gray-900">{{ activeTab === 'keys' ? 'API Key 列表' : '请求日志' }}</div>
-        <div class="flex gap-2">
+        <div v-if="activeTab === 'keys'" class="flex gap-2">
           <input v-model="filterUserId" class="w-48 rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none focus:border-blue-400" placeholder="按用户 ID 筛选" />
+          <button class="inline-flex items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm font-semibold" @click="refresh">
+            <Search :size="16" /> 查询
+          </button>
+        </div>
+        <div v-else class="grid gap-2 md:grid-cols-[1.2fr_0.7fr_0.8fr_0.8fr_0.8fr_0.8fr_auto]">
+          <input v-model="logKeyword" class="rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none focus:border-blue-400" placeholder="请求ID、模型、接口、错误、用户ID" />
+          <input v-model="filterUserId" class="rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none focus:border-blue-400" placeholder="用户ID" />
+          <select v-model="logStatus" class="rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none focus:border-blue-400">
+            <option value="">全部状态</option>
+            <option value="success">成功</option>
+            <option value="failed">失败</option>
+          </select>
+          <select v-model="logRequestType" class="rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none focus:border-blue-400">
+            <option value="">全部类型</option>
+            <option value="chat">Chat</option>
+            <option value="image_generation">图片生成</option>
+            <option value="image_edit">图片编辑</option>
+          </select>
+          <input v-model="logCreatedFrom" type="date" class="rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none focus:border-blue-400" />
+          <input v-model="logCreatedTo" type="date" class="rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none focus:border-blue-400" />
           <button class="inline-flex items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-sm font-semibold" @click="refresh">
             <Search :size="16" /> 查询
           </button>
@@ -336,7 +370,7 @@ onMounted(loadUsers)
               <td class="px-5 py-4">{{ key.user?.nick_name || key.user?.phone || key.user_id }}</td>
               <td class="px-5 py-4">{{ key.status }}</td>
               <td class="px-5 py-4 text-gray-500">{{ key.last_used_at || '暂无' }}</td>
-              <td class="px-5 py-4 text-gray-500">{{ key.created_at }}</td>
+              <td class="px-5 py-4 text-gray-500">{{ dateText(key.created_at) }}</td>
               <td class="px-5 py-4">
                 <button class="rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-semibold" @click="toggleKey(key)">
                   {{ key.status === 'active' ? '停用' : '启用' }}
@@ -351,12 +385,14 @@ onMounted(loadUsers)
       </div>
 
       <div v-else class="overflow-x-auto">
-        <table class="w-full min-w-[980px] text-left text-sm">
+        <table class="w-full min-w-[1280px] text-left text-sm">
           <thead class="bg-gray-50 text-xs text-gray-500">
             <tr>
               <th class="px-5 py-3">时间</th>
+              <th class="px-5 py-3">请求号</th>
               <th class="px-5 py-3">用户</th>
               <th class="px-5 py-3">模型</th>
+              <th class="px-5 py-3">接口</th>
               <th class="px-5 py-3">类型</th>
               <th class="px-5 py-3">状态</th>
               <th class="px-5 py-3">扣费</th>
@@ -365,22 +401,80 @@ onMounted(loadUsers)
             </tr>
           </thead>
           <tbody class="divide-y divide-gray-100">
-            <tr v-for="log in logs" :key="log.id">
-              <td class="px-5 py-4 text-gray-500">{{ log.created_at }}</td>
-              <td class="px-5 py-4">{{ log.user?.nick_name || log.user?.phone || log.user_id }}</td>
-              <td class="px-5 py-4 font-mono">{{ log.model }}</td>
+            <tr v-for="log in logs" :key="log.id" class="hover:bg-gray-50">
+              <td class="px-5 py-4 text-gray-500">{{ dateText(log.created_at) }}</td>
+              <td class="px-5 py-4">
+                <button class="max-w-[220px] truncate font-mono text-xs font-semibold text-blue-700 hover:underline" @click="selectedLog = log">{{ log.request_id || `LOG${log.id}` }}</button>
+                <div class="text-[11px] text-gray-400">ID {{ log.id }}</div>
+              </td>
+              <td class="px-5 py-4">
+                <div>{{ log.user_name || log.user_phone || log.user_id }}</div>
+                <div class="text-xs text-gray-400">ID {{ log.user_id }}</div>
+              </td>
+              <td class="px-5 py-4">
+                <div class="font-mono text-xs text-gray-900">{{ log.model }}</div>
+                <div class="max-w-[180px] truncate font-mono text-[11px] text-gray-400">{{ log.upstream_model }}</div>
+              </td>
+              <td class="px-5 py-4 font-mono text-xs text-gray-500">{{ log.method }} {{ log.endpoint }}</td>
               <td class="px-5 py-4">{{ log.request_type }}</td>
-              <td class="px-5 py-4">{{ log.status }}</td>
-              <td class="px-5 py-4">{{ log.billed_amount }}</td>
+              <td class="px-5 py-4">
+                <span class="rounded-full px-2.5 py-1 text-xs font-bold" :class="statusClass(log.status)">{{ log.status }}</span>
+                <div class="mt-1 text-xs text-gray-400">HTTP {{ log.http_status || '-' }}</div>
+              </td>
+              <td class="px-5 py-4 font-mono">{{ money(log.billed_amount) }}</td>
               <td class="px-5 py-4">{{ log.latency_ms || 0 }}ms</td>
-              <td class="px-5 py-4 text-gray-500">{{ log.error_message || '-' }}</td>
+              <td class="px-5 py-4">
+                <button v-if="log.error_message" class="max-w-[240px] truncate text-left text-xs text-rose-600 hover:underline" @click="selectedLog = log">{{ log.error_message }}</button>
+                <span v-else class="text-gray-400">-</span>
+              </td>
             </tr>
             <tr v-if="!logs.length && !loading">
-              <td colspan="8" class="px-5 py-10 text-center text-gray-400">暂无请求日志。</td>
+              <td colspan="10" class="px-5 py-10 text-center text-gray-400">暂无请求日志。</td>
             </tr>
           </tbody>
         </table>
       </div>
     </section>
+
+    <div v-if="selectedLog" class="fixed inset-0 z-50 flex justify-end bg-black/40">
+      <aside class="h-full w-full max-w-3xl overflow-y-auto bg-white shadow-xl">
+        <div class="sticky top-0 z-10 flex items-center justify-between border-b border-gray-100 bg-white px-6 py-4">
+          <div>
+            <h2 class="text-xl font-bold text-gray-900">请求日志详情</h2>
+            <p class="mt-1 font-mono text-xs text-gray-500">{{ selectedLog.request_id }}</p>
+          </div>
+          <button class="rounded-lg p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-600" @click="selectedLog = null">
+            <X :size="20" />
+          </button>
+        </div>
+        <div class="space-y-4 p-6">
+          <section class="grid gap-3 text-sm md:grid-cols-2">
+            <div class="rounded-xl bg-gray-50 p-4"><span class="text-gray-400">用户：</span>{{ selectedLog.user_name || selectedLog.user_phone || selectedLog.user_id }}</div>
+            <div class="rounded-xl bg-gray-50 p-4"><span class="text-gray-400">模型：</span>{{ selectedLog.model }}</div>
+            <div class="rounded-xl bg-gray-50 p-4"><span class="text-gray-400">接口：</span>{{ selectedLog.method }} {{ selectedLog.endpoint }}</div>
+            <div class="rounded-xl bg-gray-50 p-4"><span class="text-gray-400">状态：</span>{{ selectedLog.status }} / HTTP {{ selectedLog.http_status || '-' }}</div>
+            <div class="rounded-xl bg-gray-50 p-4"><span class="text-gray-400">扣费：</span>{{ money(selectedLog.billed_amount) }}</div>
+            <div class="rounded-xl bg-gray-50 p-4"><span class="text-gray-400">耗时：</span>{{ selectedLog.latency_ms || 0 }}ms</div>
+          </section>
+          <section class="rounded-xl border border-gray-100 p-5">
+            <h3 class="font-bold text-gray-900">Token 与 Hash</h3>
+            <pre class="mt-3 max-h-80 overflow-auto rounded-lg bg-gray-50 p-4 text-xs whitespace-pre-wrap text-gray-600">{{ jsonText({
+              prompt_tokens: selectedLog.prompt_tokens,
+              completion_tokens: selectedLog.completion_tokens,
+              cached_tokens: selectedLog.cached_tokens,
+              total_tokens: selectedLog.total_tokens,
+              estimated_cost: selectedLog.estimated_cost,
+              actual_cost: selectedLog.actual_cost,
+              request_body_hash: selectedLog.request_body_hash,
+              response_body_hash: selectedLog.response_body_hash,
+            }) }}</pre>
+          </section>
+          <section class="rounded-xl border border-gray-100 p-5">
+            <h3 class="font-bold text-gray-900">错误信息</h3>
+            <p class="mt-3 whitespace-pre-wrap rounded-lg bg-gray-50 p-4 text-sm text-gray-600">{{ selectedLog.error_message || '无错误' }}</p>
+          </section>
+        </div>
+      </aside>
+    </div>
   </div>
 </template>
