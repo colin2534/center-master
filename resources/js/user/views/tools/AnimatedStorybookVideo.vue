@@ -88,6 +88,7 @@ type Shot = {
   videoRawTaskId?: string;
   videoStatus?: string;
   videoProgress?: number;
+  videoRefreshing?: boolean;
   animationModel?: string;
   animationModelManual?: boolean;
   duration: number;
@@ -307,6 +308,7 @@ const videoAudio = ref(false);
 const animatedWanShotUnitCost = computed(() => animationModelCost(defaultAnimationModel(), videoResolution.value));
 const animatedGeminiShotUnitCost = computed(() => animationModelCost('gemini_omni_flash', videoResolution.value));
 const batchAnimating = ref(false);
+const batchRefreshingVideos = ref(false);
 const batchAnimationProgress = ref('');
 const videoConfigExpanded = ref(true);
 const videoPreset = ref('toapis-wan');
@@ -1114,6 +1116,7 @@ function createShot(id: number, kind: Shot['kind'], english: string, chinese: st
     videoTaskId: '',
     videoStatus: '',
     videoProgress: 0,
+    videoRefreshing: false,
     duration: estimateDuration(english, kind),
   };
 }
@@ -1610,6 +1613,7 @@ function createShot(id: number, kind: Shot['kind'], english: string, chinese: st
     videoRawTaskId: '',
     videoStatus: '',
     videoProgress: 0,
+    videoRefreshing: false,
     animationModel: '',
     animationModelManual: false,
     duration,
@@ -1653,6 +1657,7 @@ function createShotFromAiPlan(item: AiStoryPlanShot, index: number): Shot {
     videoRawTaskId: '',
     videoStatus: '',
     videoProgress: 0,
+    videoRefreshing: false,
     animationModel: '',
     animationModelManual: false,
     duration: normalizeRecommendedEditDuration(item.recommended_edit_duration ?? item.recommendedEditDuration, 4),
@@ -1770,6 +1775,7 @@ function mergePreviousShotState(nextShot: Shot, previous?: Shot): Shot {
     videoRawTaskId: sameLine ? previous.videoRawTaskId : '',
     videoStatus: sameLine ? previous.videoStatus : '',
     videoProgress: sameLine ? previous.videoProgress : 0,
+    videoRefreshing: false,
     animationModel: sameLine ? (previous.animationModel || nextShot.animationModel) : nextShot.animationModel,
     animationModelManual: sameLine ? Boolean(previous.animationModelManual) : false,
     storyFactEdited: sameLine ? Boolean(previous.storyFactEdited) : false,
@@ -1871,6 +1877,7 @@ function applyLittleFoxReferenceImages(force = false) {
     shot.videoRawTaskId = '';
     shot.videoStatus = '';
     shot.videoProgress = 0;
+    shot.videoRefreshing = false;
     applied += 1;
   });
 
@@ -2223,47 +2230,119 @@ function approveAllVideos() {
   showNotice(`已确认 ${available.length} 条已有动画`);
 }
 
-async function pollShotVideo(shot: Shot, taskId: string) {
+function hasSubmittedVideoTask(shot: Shot) {
+  return Boolean((shot.videoRawTaskId || shot.videoTaskId || '').trim());
+}
+
+async function queryShotVideoStatus(shot: Shot, taskId: string) {
   const route = shotVideoRoute(shot);
+  const response = await fetch('/user/animated-storybook-video/shot-video/status', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      task_id: shot.videoRawTaskId || taskId,
+      model: route.model,
+      model_config: route.config,
+    }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.code !== 200) {
+    throw new Error(data.msg || '动画任务查询失败');
+  }
+
+  return data.data || {};
+}
+
+function applyShotVideoStatus(shot: Shot, result: Record<string, any>) {
+  shot.videoStatus = result.status || shot.videoStatus || '';
+  shot.videoProgress = Number(result.progress || shot.videoProgress || 0);
+
+  if (result.raw_task_id && !shot.videoRawTaskId) {
+    shot.videoRawTaskId = String(result.raw_task_id);
+  }
+
+  if (result.task_id && !shot.videoTaskId) {
+    shot.videoTaskId = String(result.task_id);
+  }
+
+  if (result.status === 'completed') {
+    const videoUrl = result.video_url || result.url || '';
+    if (!videoUrl) throw new Error('动画任务已完成，但没有返回视频地址');
+    shot.videoUrl = videoUrl;
+    shot.videoStatus = 'completed';
+    shot.videoProgress = 100;
+    shot.videoApproved = false;
+    shot.videoError = '';
+  }
+
+  if (result.status === 'failed') {
+    throw new Error(result.error || '动画生成失败');
+  }
+}
+
+async function refreshShotVideoStatus(shot: Shot, showResult = true) {
+  const taskId = shot.videoRawTaskId || shot.videoTaskId || '';
+  if (!taskId) {
+    if (showResult) showNotice('本镜头还没有可查询的动画任务号');
+    return false;
+  }
+
+  shot.videoRefreshing = true;
+  shot.videoError = '';
+  try {
+    const result = await queryShotVideoStatus(shot, taskId);
+    applyShotVideoStatus(shot, result);
+    saveDraft(false);
+    if (showResult) {
+      showNotice(result.status === 'completed' ? `镜头 ${shot.id} 动画结果已刷新` : `镜头 ${shot.id} 当前状态：${shot.videoStatus || '处理中'}`);
+    }
+    return shot.videoStatus === 'completed' && Boolean(shot.videoUrl);
+  } catch (error: any) {
+    shot.videoError = error?.message || '动画任务查询失败';
+    if (showResult) showNotice(shot.videoError);
+    return false;
+  } finally {
+    shot.videoRefreshing = false;
+  }
+}
+
+async function refreshSubmittedShotVideos(showResult = true) {
+  const pending = shots.value.filter((shot) => hasSubmittedVideoTask(shot) && !shot.videoUrl && !shot.videoLoading && !shot.videoRefreshing);
+  if (pending.length === 0) {
+    if (showResult) showNotice('没有需要刷新的动画任务');
+    return;
+  }
+
+  batchRefreshingVideos.value = true;
+  try {
+    const results = await Promise.allSettled(pending.map((shot) => refreshShotVideoStatus(shot, false)));
+    const completed = results.filter((item) => item.status === 'fulfilled' && item.value).length;
+    const failed = results.filter((item) => item.status === 'rejected').length + pending.filter((shot) => shot.videoError).length;
+    if (showResult) {
+      showNotice(`已刷新 ${pending.length} 个任务，取回 ${completed} 个视频${failed ? `，${failed} 个查询失败` : ''}`);
+    }
+  } finally {
+    batchRefreshingVideos.value = false;
+  }
+}
+
+async function pollShotVideo(shot: Shot, taskId: string) {
   for (let attempt = 0; attempt < 90; attempt += 1) {
     await new Promise((resolve) => window.setTimeout(resolve, attempt === 0 ? 1500 : 5000));
-    const response = await fetch('/user/animated-storybook-video/shot-video/status', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify({
-        task_id: shot.videoRawTaskId || taskId,
-        model: route.model,
-        model_config: route.config,
-      }),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok || data.code !== 200) {
-      throw new Error(data.msg || '动画任务查询失败');
-    }
-
-    const result = data.data || {};
-    shot.videoStatus = result.status || '';
-    shot.videoProgress = Number(result.progress || 0);
+    const result = await queryShotVideoStatus(shot, taskId);
+    applyShotVideoStatus(shot, result);
+    saveDraft(false);
 
     if (result.status === 'completed') {
-      const videoUrl = result.video_url || result.url || '';
-      if (!videoUrl) throw new Error('动画任务已完成，但没有返回视频地址');
-      shot.videoUrl = videoUrl;
-      shot.videoApproved = false;
-      saveDraft(false);
       showNotice(`镜头 ${shot.id} 动画已生成`);
       return;
     }
-
-    if (result.status === 'failed') {
-      throw new Error(result.error || '动画生成失败');
-    }
   }
 
-  throw new Error('动画任务超时，请稍后在任务状态里重试查询');
+  throw new Error('动画任务还在处理中，可稍后点击“刷新任务结果”取回视频');
 }
 
 async function generateShotVideo(shot: Shot) {
@@ -2775,6 +2854,7 @@ function hydrateShot(item: any): Shot {
     videoRawTaskId: String(item.videoRawTaskId || ''),
     videoStatus: String(item.videoStatus || ''),
     videoProgress: Number(item.videoProgress || 0),
+    videoRefreshing: false,
     animationModel: String(item.animationModel || ''),
     animationModelManual: Boolean(item.animationModelManual),
     duration: normalizeRecommendedEditDuration(item.duration, 4),
@@ -2885,6 +2965,9 @@ onMounted(async () => {
   await loadDraft();
   const materialId = new URLSearchParams(window.location.search).get('material');
   if (materialId) await openMaterialImporter(materialId);
+  window.setTimeout(() => {
+    refreshSubmittedShotVideos(false);
+  }, 800);
 });
 
 watch(
@@ -3636,6 +3719,11 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                 <Sparkles v-else :size="16" />
                 {{ batchAnimating ? batchAnimationProgress : '批量生成已确认图片的动画' }}
               </button>
+              <button class="inline-flex items-center gap-2 rounded-xl border border-violet-200 bg-white px-4 py-3 text-sm font-black text-violet-700 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400" :disabled="batchRefreshingVideos" @click="refreshSubmittedShotVideos(true)">
+                <Loader2 v-if="batchRefreshingVideos" :size="16" class="animate-spin" />
+                <RefreshCw v-else :size="16" />
+                {{ batchRefreshingVideos ? '正在刷新任务结果...' : '刷新已提交任务结果' }}
+              </button>
               <button class="inline-flex items-center gap-2 rounded-xl border border-cyan-200 bg-cyan-50 px-4 py-3 text-sm font-black text-cyan-700" @click="approveAllVideos">
                 <CheckCircle2 :size="16" />
                 批量确认已有动画
@@ -3721,6 +3809,11 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                         <Loader2 v-if="shot.videoLoading" :size="14" class="animate-spin" />
                         <Sparkles v-else :size="14" />
                         {{ shot.videoUrl ? '重新生成动画' : '生成动画' }}
+                      </button>
+                      <button class="inline-flex items-center gap-2 rounded-xl border border-violet-200 bg-white px-3 py-2 text-xs font-black text-violet-700 disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-400" :disabled="shot.videoLoading || shot.videoRefreshing || !hasSubmittedVideoTask(shot)" @click="refreshShotVideoStatus(shot, true)">
+                        <Loader2 v-if="shot.videoRefreshing" :size="14" class="animate-spin" />
+                        <RefreshCw v-else :size="14" />
+                        刷新任务结果
                       </button>
                       <button class="inline-flex items-center gap-2 rounded-xl bg-cyan-600 px-3 py-2 text-xs font-black text-white disabled:cursor-not-allowed disabled:bg-slate-300" :disabled="!shot.videoUrl" @click="approveVideo(shot)">
                         <CheckCircle2 :size="14" />
