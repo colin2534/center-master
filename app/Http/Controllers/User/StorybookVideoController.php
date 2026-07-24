@@ -12,6 +12,7 @@ use App\Services\VideoGeneration\WorkbenchVideoModelAdapter;
 use App\Services\Workflow\YunwuBilling;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -359,10 +360,10 @@ class StorybookVideoController extends Controller
                 : $this->toapisHttp()->get($this->toapisUrl('/videos/generations/'.rawurlencode($rawTaskId)));
 
             if (!$response->successful()) {
-                throw new RuntimeException($this->upstreamErrorMessage($response->json(), $response->body(), 'Animation task query failed'));
+                throw new RuntimeException($this->upstreamErrorMessage($this->responseJson($response), $response->body(), 'Animation task query failed'));
             }
 
-            $data = $this->normalizeVideoTask($response->json());
+            $data = $this->normalizeVideoTask($this->responseJson($response));
             $data['provider'] = $provider;
             $data['raw_task_id'] = $rawTaskId;
             $data['task_id'] = $taskId;
@@ -400,7 +401,7 @@ class StorybookVideoController extends Controller
 
             if (!$response->successful()) {
                 throw new RuntimeException($this->withVideoDiagnostics(
-                    $this->upstreamErrorMessage($response->json(), $response->body(), 'Animation task query failed'),
+                    $this->upstreamErrorMessage($this->responseJson($response), $response->body(), 'Animation task query failed'),
                     [
                         'provider' => $modelConfig['provider'],
                         'model' => $modelConfig['model'],
@@ -409,7 +410,7 @@ class StorybookVideoController extends Controller
                 ));
             }
 
-            $data = $adapter->normalizeTask($response->json(), $modelConfig);
+            $data = $adapter->normalizeTask($this->responseJson($response), $modelConfig);
             $data['provider'] = $modelConfig['provider'];
             $data['raw_task_id'] = trim((string) $validated['task_id']);
 
@@ -1668,6 +1669,82 @@ class StorybookVideoController extends Controller
         }
 
         return $fallback.'.';
+    }
+
+    private function responseJson(Response $response): mixed
+    {
+        $body = trim($response->body());
+        if ($body === '') {
+            return null;
+        }
+
+        $decoded = json_decode($body, true);
+        if (json_last_error() === JSON_ERROR_NONE) {
+            return $decoded;
+        }
+
+        $firstJson = $this->firstJsonValue($body);
+        if ($firstJson !== '') {
+            $decoded = json_decode($firstJson, true);
+            if (json_last_error() === JSON_ERROR_NONE) {
+                Log::warning('Recovered first JSON value from malformed upstream response', [
+                    'status' => $response->status(),
+                    'body_length' => strlen($body),
+                    'first_json_length' => strlen($firstJson),
+                ]);
+
+                return $decoded;
+            }
+        }
+
+        return null;
+    }
+
+    private function firstJsonValue(string $body): string
+    {
+        $body = trim($body);
+        $start = strcspn($body, '{[');
+        if ($start >= strlen($body)) {
+            return '';
+        }
+
+        $open = $body[$start];
+        $close = $open === '{' ? '}' : ']';
+        $depth = 0;
+        $inString = false;
+        $escaped = false;
+        $length = strlen($body);
+
+        for ($i = $start; $i < $length; $i++) {
+            $char = $body[$i];
+
+            if ($inString) {
+                if ($escaped) {
+                    $escaped = false;
+                } elseif ($char === '\\') {
+                    $escaped = true;
+                } elseif ($char === '"') {
+                    $inString = false;
+                }
+                continue;
+            }
+
+            if ($char === '"') {
+                $inString = true;
+                continue;
+            }
+
+            if ($char === $open) {
+                $depth++;
+            } elseif ($char === $close) {
+                $depth--;
+                if ($depth === 0) {
+                    return substr($body, $start, $i - $start + 1);
+                }
+            }
+        }
+
+        return '';
     }
 
     private function extractVideoTaskId(mixed $data): string
