@@ -17,6 +17,8 @@ class User extends Model implements AuthenticatableContract
         'password',
         'group_id',
         'nick_name',
+        'referrer_user_id',
+        'referral_reward_total',
         'testcard_logo_file_id',
         'testcard_info_form',
     ];
@@ -28,7 +30,8 @@ class User extends Model implements AuthenticatableContract
 
     protected $casts = [
         'password' => 'hashed',
-        'testcard_info_form' => 'json'
+        'testcard_info_form' => 'json',
+        'referral_reward_total' => 'decimal:2',
     ];
 
     /**
@@ -45,6 +48,16 @@ class User extends Model implements AuthenticatableContract
     public function transactions(): User|\Illuminate\Database\Eloquent\Relations\HasMany
     {
         return $this->hasMany(UserTransaction::class, 'user_id');
+    }
+
+    public function referrer(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    {
+        return $this->belongsTo(User::class, 'referrer_user_id');
+    }
+
+    public function referrals(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(User::class, 'referrer_user_id');
     }
 
     /**

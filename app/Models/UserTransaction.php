@@ -21,11 +21,6 @@ use Illuminate\Database\Eloquent\Model;
  */
 class UserTransaction extends Model
 {
-    /**
-     * 可批量赋值的属性
-     *
-     * @var array
-     */
     protected $fillable = [
         'user_id',
         'point_type',
@@ -38,9 +33,6 @@ class UserTransaction extends Model
         'transaction_at',
     ];
 
-    /**
-     * 获取应转换的属性
-     */
     protected function casts(): array
     {
         return [
@@ -51,34 +43,17 @@ class UserTransaction extends Model
         ];
     }
 
-    // ==================== 交易类型常量 ====================
+    public const TransactionType_AgentSharing = 1;
+    public const TransactionType_Order = 2;
+    public const TransactionType_cashout = 4;
+    public const TransactionType_workflow = 5;
+    public const TransactionType_SystemGift = 6;
+    public const TransactionType_AiGateway = 7;
+    public const TransactionType_Voice = 8;
+    public const TransactionType_ContentMaterial = 9;
+    public const TransactionType_ReferralReward = 10;
 
-    /** @var int 代理商分成 */
-    const TransactionType_AgentSharing = 1;
-
-    /** @var int 订单支付 */
-    const TransactionType_Order = 2;
-
-    /** @var int 余额提现 */
-    const TransactionType_cashout = 4;
-    /** @var int 工作流消耗 */
-    const TransactionType_workflow = 5;
-    /** @var int 系统赠送 */
-    const TransactionType_SystemGift = 6;
-
-    /** @var int AI中转扣费 */
-    const TransactionType_AiGateway = 7;
-
-    /** @var int 语音生成扣费 */
-    const TransactionType_Voice = 8;
-
-    /** @var int 素材中心扣费 */
-    const TransactionType_ContentMaterial = 9;
-
-    /**
-     * 交易类型列表
-     */
-    const TransactionType_List = [
+    public const TransactionType_List = [
         self::TransactionType_AgentSharing => '代理商分成',
         self::TransactionType_Order => '订单支付',
         self::TransactionType_cashout => '余额提现',
@@ -87,19 +62,14 @@ class UserTransaction extends Model
         self::TransactionType_AiGateway => 'AI中转扣费',
         self::TransactionType_Voice => '语音生成扣费',
         self::TransactionType_ContentMaterial => '素材中心扣费',
+        self::TransactionType_ReferralReward => '推荐奖励',
     ];
 
-    /**
-     * 关联用户
-     */
     public function user()
     {
         return $this->belongsTo(User::class, 'user_id');
     }
 
-    /**
-     * 关联订单
-     */
     public function order()
     {
         return $this->belongsTo(Order::class, 'order_id');

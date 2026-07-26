@@ -4,6 +4,7 @@ import {
   ArrowRight,
   BarChart3,
   Coins,
+  Copy,
   FileClock,
   PiggyBank,
   Plus,
@@ -25,8 +26,11 @@ type WorkflowRecord = {
 const router = useRouter();
 const records = ref<WorkflowRecord[]>([]);
 const loading = ref(false);
+const copied = ref(false);
 
 const balance = computed(() => Number(Account.info.wallet?.balance || 0));
+const shareLink = computed(() => Account.info.share_link || `${window.location.origin}/user#/account/login?share=${Account.info.user_id || ''}`);
+const referralReward = computed(() => Number(Account.info.referral_reward_total || 0));
 const completedRecords = computed(() => records.value.filter((record) => record.status === 2));
 const totalRecentCost = computed(() => completedRecords.value.reduce((sum, record) => sum + Number(record.cost || 0), 0));
 const todayCost = computed(() => {
@@ -81,6 +85,15 @@ const fetchRecords = async () => {
   } finally {
     loading.value = false;
   }
+};
+
+const copyShareLink = async () => {
+  if (!shareLink.value) return;
+  await navigator.clipboard.writeText(shareLink.value);
+  copied.value = true;
+  window.setTimeout(() => {
+    copied.value = false;
+  }, 1600);
 };
 
 onMounted(fetchRecords);
@@ -143,6 +156,25 @@ onMounted(fetchRecords);
             <PiggyBank :size="18" /> 立即充值
           </button>
         </div>
+      </div>
+    </section>
+
+    <section class="rounded-3xl border border-amber-100 bg-white p-5 shadow-sm sm:p-6">
+      <div class="grid gap-4 lg:grid-cols-[1fr_auto] lg:items-center">
+        <div>
+          <div class="text-sm font-bold text-amber-600">专属分享链接</div>
+          <h2 class="mt-1 text-xl font-black text-slate-900">邀请朋友使用，充值成功奖励 2 元余额</h2>
+          <div class="mt-3 break-all rounded-2xl bg-slate-50 px-4 py-3 font-mono text-sm text-slate-700">
+            {{ shareLink }}
+          </div>
+          <div class="mt-2 text-sm text-slate-500">当前累计推荐奖励：{{ referralReward.toFixed(2) }} 元</div>
+        </div>
+        <button
+          class="inline-flex items-center justify-center gap-2 rounded-2xl bg-amber-500 px-5 py-3 text-sm font-bold text-white transition hover:bg-amber-600"
+          @click="copyShareLink"
+        >
+          <Copy :size="18" /> {{ copied ? '已复制' : '复制链接' }}
+        </button>
       </div>
     </section>
 

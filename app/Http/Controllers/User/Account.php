@@ -9,17 +9,14 @@ use AlibabaCloud\SDK\Dysmsapi\V20170525\Models\SendSmsRequest;
 use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Models\UserGroup;
-use App\Models\UserTransaction;
 use App\Services\CacheKey;
 use App\Services\ApiKeyProvisioner;
-use App\Services\UserActions;
-use Carbon\Carbon;
+use App\Services\ReferralService;
 use Darabonba\OpenApi\Models\Config;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
 class Account extends Controller
@@ -109,10 +106,15 @@ class Account extends Controller
                 return $this->Error('验证码错误');
             }
 
+            $isNewUser = false;
             $user = User::query()->where('phone', $phone)->first();
             if (! $user) {
                 $user = User::RegisterNewUser($phone, substr($phone, 0, 3).'****'.substr($phone, -4));
-                $this->rewardInviter($share, $user);
+                $isNewUser = true;
+            }
+
+            if ($isNewUser) {
+                app(ReferralService::class)->bindReferrer($user, $share);
             }
 
             Cache::forget(CacheKey::UserLoginSendCode.$phone);
@@ -126,6 +128,9 @@ class Account extends Controller
                 'phone' => $user->phone,
                 'nick_name' => $user->nick_name,
                 'group_id' => $user->group_id,
+                'referrer_user_id' => $user->referrer_user_id,
+                'referral_reward_total' => (float) ($user->referral_reward_total ?? 0),
+                'share_link' => $this->shareLink($request, $user),
             ], '登录成功');
         } catch (\Throwable $exception) {
             return $this->Error($exception->getMessage());
@@ -164,10 +169,40 @@ class Account extends Controller
             'created_at' => $user->created_at->format(DATE_W3C),
             'group_id' => $user->group_id,
             'group_name' => $user->group_id ? ($group?->name ?? '注册会员') : '注册会员',
+            'referrer_user_id' => $user->referrer_user_id,
+            'referral_reward_total' => (float) ($user->referral_reward_total ?? 0),
+            'share_link' => $this->shareLink($request, $user),
             'wallet' => [
                 'balance' => $wallet->balance ?? 0,
                 'workflow_points' => $wallet->workflow_points ?? 0,
             ],
+        ]);
+    }
+
+    public function referrals(Request $request): JsonResponse
+    {
+        $user = $request->user('web');
+        if (! $user) {
+            return $this->NeedLogin();
+        }
+
+        $referrals = User::query()
+            ->where('referrer_user_id', $user->id)
+            ->latest()
+            ->paginate((int) $request->input('per_page', 20));
+
+        return $this->Success([
+            'list' => collect($referrals->items())->map(function (User $item) {
+                return [
+                    'id' => $item->id,
+                    'phone' => $item->phone,
+                    'nick_name' => $item->nick_name,
+                    'created_at' => optional($item->created_at)->format(DATE_W3C),
+                ];
+            })->values(),
+            'total' => $referrals->total(),
+            'current_page' => $referrals->currentPage(),
+            'last_page' => $referrals->lastPage(),
         ]);
     }
 
@@ -251,31 +286,9 @@ class Account extends Controller
         );
     }
 
-    private function rewardInviter(int $share, User $user): void
+    private function shareLink(Request $request, User $user): string
     {
-        if (! $share) {
-            return;
-        }
-
-        DB::transaction(function () use ($share, $user) {
-            $shareUser = User::find($share);
-            if (! $shareUser) {
-                return;
-            }
-
-            (new UserActions)->walletChange(
-                point_type: 'balance',
-                user_id: $shareUser->id,
-                type: true,
-                price: 5,
-                detail: '邀请新用户获赠余额',
-                order_id: null,
-                transaction_type: UserTransaction::TransactionType_SystemGift,
-                transaction_data: [
-                    'new_user_id' => $user->id,
-                ],
-                transaction_at: Carbon::now()
-            );
-        });
+        return rtrim($request->getSchemeAndHttpHost(), '/').'/user#/account/login?share='.(int) $user->id;
     }
 }
+

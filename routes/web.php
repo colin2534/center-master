@@ -75,6 +75,7 @@ Route::group([
     ],
 ], function (Router $router) {
     $router->get('/info', 'Account@info');  // 用户信息
+    $router->get('/referrals', 'Account@referrals');  // 推荐列表
     $router->get('/logout', 'Account@logout'); // 登出
     $router->get('/api-keys', 'ApiKeyController@index');
     $router->post('/api-keys', 'ApiKeyController@create');

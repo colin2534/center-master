@@ -6,6 +6,7 @@ use App\Models\Order;
 use App\Models\OrderCoupon;
 use App\Models\UserTransaction;
 use App\Services\OrderAction;
+use App\Services\ReferralService;
 use App\Services\UserActions;
 use Carbon\Carbon;
 
@@ -36,12 +37,11 @@ class workflow
             transaction_at: Carbon::now()
         );
 
+        app(ReferralService::class)->rewardRecharge($order);
+
         OrderAction::toFinished($order);
     }
 
-    /**
-     * {@inheritDoc}
-     */
     public static function couponUseCheck(Order $order, OrderCoupon $coupon): bool
     {
         return $order->goods_type == $coupon->goods_type;

@@ -38,6 +38,8 @@ class UserController extends AdminBaseController
                 'phone' => $user->phone,
                 'nick_name' => $user->nick_name,
                 'group_id' => $user->group_id,
+                'referrer_user_id' => $user->referrer_user_id,
+                'referral_reward_total' => (float) ($user->referral_reward_total ?? 0),
                 'created_at' => optional($user->created_at)->format(DATE_W3C),
                 'wallet' => [
                     'balance' => (float) ($user->wallet?->balance ?? 0),
@@ -193,6 +195,7 @@ class UserController extends AdminBaseController
                     ['value' => UserTransaction::TransactionType_workflow, 'label' => '工作流扣费'],
                     ['value' => UserTransaction::TransactionType_Voice, 'label' => '声音扣费'],
                     ['value' => UserTransaction::TransactionType_ContentMaterial, 'label' => '素材扣费'],
+                    ['value' => UserTransaction::TransactionType_ReferralReward, 'label' => '推荐奖励'],
                 ],
             ],
         ]);
@@ -207,6 +210,7 @@ class UserController extends AdminBaseController
             UserTransaction::TransactionType_workflow => '工作流扣费',
             UserTransaction::TransactionType_Voice => '声音扣费',
             UserTransaction::TransactionType_ContentMaterial => '素材扣费',
+            UserTransaction::TransactionType_ReferralReward => '推荐奖励',
             UserTransaction::TransactionType_AgentSharing => '代理分成',
             UserTransaction::TransactionType_cashout => '余额提现',
             default => '未知流水',

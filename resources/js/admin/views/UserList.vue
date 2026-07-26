@@ -8,6 +8,8 @@ type AdminUser = {
   phone?: string
   nick_name?: string
   group_id?: number
+  referrer_user_id?: number | null
+  referral_reward_total?: number
   created_at?: string
   wallet?: {
     balance?: number
@@ -228,13 +230,15 @@ onMounted(async () => {
 
       <section class="overflow-hidden rounded-xl bg-white shadow-sm">
         <div class="overflow-x-auto">
-          <table class="w-full min-w-[920px] text-left text-sm">
+          <table class="w-full min-w-[1220px] text-left text-sm">
             <thead class="bg-gray-50 text-xs text-gray-500">
               <tr>
                 <th class="px-5 py-3">用户</th>
                 <th class="px-5 py-3">统一余额</th>
                 <th class="px-5 py-3">锁定余额</th>
                 <th class="px-5 py-3">累计消费</th>
+                <th class="px-5 py-3">推荐人</th>
+                <th class="px-5 py-3">推荐奖励</th>
                 <th class="px-5 py-3">注册时间</th>
                 <th class="px-5 py-3">操作</th>
               </tr>
@@ -248,6 +252,8 @@ onMounted(async () => {
                 <td class="px-5 py-4 font-mono font-semibold text-gray-900">{{ money(user.wallet?.balance) }}</td>
                 <td class="px-5 py-4 font-mono text-gray-600">{{ money(user.wallet?.balance_locked) }}</td>
                 <td class="px-5 py-4 font-mono text-gray-600">{{ money(user.wallet?.total_consumption) }}</td>
+                <td class="px-5 py-4 font-mono text-gray-600">{{ user.referrer_user_id || '-' }}</td>
+                <td class="px-5 py-4 font-mono font-semibold text-amber-600">{{ money(user.referral_reward_total) }}</td>
                 <td class="px-5 py-4 text-gray-500">{{ dateText(user.created_at) }}</td>
                 <td class="px-5 py-4">
                   <button class="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white" @click="openRecharge(user)">
@@ -256,10 +262,10 @@ onMounted(async () => {
                 </td>
               </tr>
               <tr v-if="!users.length && !loading">
-                <td colspan="6" class="px-5 py-12 text-center text-gray-400">暂无用户</td>
+                <td colspan="8" class="px-5 py-12 text-center text-gray-400">暂无用户</td>
               </tr>
               <tr v-if="loading">
-                <td colspan="6" class="px-5 py-12 text-center text-gray-400">加载中...</td>
+                <td colspan="8" class="px-5 py-12 text-center text-gray-400">加载中...</td>
               </tr>
             </tbody>
           </table>
