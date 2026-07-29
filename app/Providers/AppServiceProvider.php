@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\ServiceProvider;
 
 /**
@@ -22,5 +23,15 @@ class AppServiceProvider extends ServiceProvider
     /**
      * 引导任何应用程序服务。
      */
-    public function boot(): void {}
+    public function boot(): void
+    {
+        $yunwuNoProxy = trim((string) config('ai_gateway.yunwu_no_proxy', 'yunwu.ai,.yunwu.ai'));
+        if ($yunwuNoProxy !== '') {
+            Http::globalOptions([
+                'curl' => [
+                    CURLOPT_NOPROXY => $yunwuNoProxy,
+                ],
+            ]);
+        }
+    }
 }

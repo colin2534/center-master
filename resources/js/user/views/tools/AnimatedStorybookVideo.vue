@@ -22,6 +22,15 @@ import {
   Wand2,
 } from 'lucide-vue-next';
 import { classifyAnimationRisk, createSafeAnimationPlan } from '../../lib/animation-risk.mjs';
+import {
+  defaultAnimatedStyleAnchor,
+  defaultStaticPortraitStyleAnchor,
+  defaultStorybookImageQuality,
+  defaultStorybookImageModel,
+  resolveStorybookImageQuality,
+  resolveStorybookImageModel,
+  resolveStorybookStyleAnchor,
+} from '../../lib/storybook-image-defaults.mjs';
 import { shouldStartStoryPlan } from '../../lib/story-plan-trigger.mjs';
 import {
   animationModelLabel,
@@ -76,6 +85,9 @@ type Shot = {
   imageLoading?: boolean;
   imageError?: string;
   imageRequestId?: string;
+  imageTaskId?: string;
+  imageTaskStatus?: string;
+  imageRefreshing?: boolean;
   imageBilledAmount?: number;
   animationPrompt: string;
   animationPromptEdited?: boolean;
@@ -248,10 +260,7 @@ const openingTitleEn = ref('Little Fox Learns to Say No');
 const openingTitleCn = ref('小狐狸学会说“不”');
 const endingLineEn = ref('Can you be brave enough to say "no"?');
 const endingLineCn = ref('你也能勇敢地说“不”吗？');
-const legacyStyleAnchor = '16:9 横屏儿童英语绘本画面。角色主体偏大，轮廓线条清晰，表情明确，色彩明亮温暖，有手绘纸感和轻水彩质感，但不要泥版画质感。小狐狸固定形象：橙色毛发、白色脸颊和白尾尖、黄色上衣、蓝色背带裤、红白格围巾、棕色小鞋。画面干净、可爱、适合短视频竖屏中展示横屏画面。不要文字、不要水印、不要乱码。';
-const digitalComicStyleAnchor = '高清横屏 16:9 儿童英语绘本动画风格。主体角色必须清晰突出，使用干净明确的深棕色或深灰色轮廓线，边缘清楚，五官大而可爱，表情明确，角色站在前景。背景保持温馨森林绘本感，但降低细节密度，背景略柔和、低对比，不抢主体。角色颜色鲜明，背景比角色更暗、更柔和，避免角色和背景同色系融合。小狐狸固定形象：橙色毛发、白色脸颊和白尾尖、黄色上衣、蓝色背带裤、红白格围巾、棕色小鞋。角色占画面高度 45%-60%，主体完整，不被字幕遮挡。整体明亮、童真、治愈，但主体必须第一眼被看到。关键词：children storybook animation, clear character silhouette, clean outline, cute expressive eyes, soft painted background, subject separation, gentle cinematic lighting。禁止文字、水印、乱码。';
-const staticPortraitStyleAnchor = '9:16 竖版儿童英语绘本插画风格，适合抖音与小红书。主体角色占画面高度 55%-70%，轮廓清晰、五官可爱、表情明确，保持手绘纸感和温暖轻水彩质感。背景要有真实的故事氛围和前中后景层次，但降低细节密度与对比度，不抢主体；角色与背景要有清楚的明暗和色彩分离。画面留出上方或下方干净区域给后期字幕使用。不要文字、字幕、logo、水印或乱码。';
-const defaultStyleAnchor = workbenchProps.staticMode ? staticPortraitStyleAnchor : legacyStyleAnchor;
+const defaultStyleAnchor = workbenchProps.staticMode ? defaultStaticPortraitStyleAnchor : defaultAnimatedStyleAnchor;
 const styleAnchor = ref(defaultStyleAnchor);
 const openingTitleEnabled = ref(false);
 const openingTitleText = ref('Little Fox Learns to Say No');
@@ -262,9 +271,9 @@ const openingTitlePosition = ref('center');
 const openingTitleBgOpacity = ref(28);
 const openingTitleDuration = ref(3);
 
-const imageModel = ref('gpt-image-2-official');
+const imageModel = ref(defaultStorybookImageModel);
 const imageSize = ref(workbenchProps.staticMode ? '1024x1536' : '1536x1024');
-const imageQuality = ref('medium');
+const imageQuality = ref(defaultStorybookImageQuality);
 const batchGenerating = ref(false);
 const batchProgress = ref('');
 const storyPlanning = ref(false);
@@ -2056,12 +2065,26 @@ function approveImage(shot: Shot) {
   showNotice(`镜头 ${shot.id} 图片已确认`);
 }
 
+function createClientRequestId() {
+  if (typeof crypto?.randomUUID === 'function') return crypto.randomUUID();
+
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (token) => {
+    const random = Math.floor(Math.random() * 16);
+    const value = token === 'x' ? random : ((random & 0x3) | 0x8);
+    return value.toString(16);
+  });
+}
+
 async function generateShotImage(shot: Shot) {
   if (!shot.prompt.trim()) return;
 
+  const clientRequestId = createClientRequestId();
+  shot.imageTaskId = clientRequestId;
+  shot.imageTaskStatus = 'processing';
   shot.imageLoading = true;
   shot.imageError = '';
   shot.imageApproved = false;
+  saveDraft(false);
 
   const controller = new AbortController();
   const timeout = window.setTimeout(() => controller.abort(), 260000);
@@ -2080,10 +2103,14 @@ async function generateShotImage(shot: Shot) {
         size: imageSize.value,
         quality: imageQuality.value,
         response_format: 'url',
+        client_request_id: clientRequestId,
+        aspect_ratio: videoAspectRatioValue(),
       }),
     });
 
     const data = await response.json().catch(() => ({}));
+    shot.imageTaskId = data.data?.client_request_id || clientRequestId;
+    shot.imageTaskStatus = data.data?.result_status || (response.ok ? 'completed' : 'uncertain');
     if (!response.ok || data.code !== 200) {
       throw new Error(data.msg || '图片生成失败，请稍后重试');
     }
@@ -2094,12 +2121,17 @@ async function generateShotImage(shot: Shot) {
     shot.imageUrl = image.url;
     shot.imageRequestId = data.data?.request_id || '';
     shot.imageBilledAmount = data.data?.billed_amount;
+    shot.imageTaskStatus = 'completed';
     saveDraft(false);
     showNotice(`镜头 ${shot.id} 图片已生成`);
   } catch (error: any) {
     shot.imageError = error?.name === 'AbortError'
-      ? '图片生成等待超时，请稍后重试；本次如果上游已生成成功，不会自动回填。'
+      ? '图片生成等待超时，上游可能已经生成并计费。请先点击“刷新结果”查询网站是否已保存；如果仍无结果，请不要直接重新生成。'
       : (error?.message || '图片生成失败，请稍后重试');
+    if (!shot.imageTaskStatus || shot.imageTaskStatus === 'processing') {
+      shot.imageTaskStatus = 'uncertain';
+    }
+    saveDraft(false);
   } finally {
     window.clearTimeout(timeout);
     shot.imageLoading = false;
@@ -2280,6 +2312,41 @@ function applyShotVideoStatus(shot: Shot, result: Record<string, any>) {
 
   if (result.status === 'failed') {
     throw new Error(result.error || '动画生成失败');
+  }
+}
+
+async function refreshShotImageResult(shot: Shot) {
+  if (!shot.imageTaskId) {
+    shot.imageError = '这条旧任务没有查询编号，请联系开发者核对。';
+    return;
+  }
+
+  shot.imageRefreshing = true;
+  try {
+    const response = await fetch(`/user/image-studio/results/${encodeURIComponent(shot.imageTaskId)}`, {
+      headers: { Accept: 'application/json' },
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.code !== 200) {
+      throw new Error(data.msg || '刷新图片结果失败');
+    }
+
+    shot.imageTaskStatus = String(data.data?.status || '');
+    const image = data.data?.images?.[0];
+    if (shot.imageTaskStatus === 'completed' && image?.url) {
+      shot.imageUrl = image.url;
+      shot.imageRequestId = data.data?.request_id || shot.imageRequestId || '';
+      shot.imageBilledAmount = data.data?.billed_amount;
+      shot.imageError = '';
+      showNotice(`镜头 ${shot.id} 图片结果已恢复`);
+    } else {
+      shot.imageError = data.msg || '图片结果尚未返回，请联系开发者核对。';
+    }
+    saveDraft(false);
+  } catch (error: any) {
+    shot.imageError = error?.message || '刷新图片结果失败，请联系开发者核对。';
+  } finally {
+    shot.imageRefreshing = false;
   }
 }
 
@@ -2602,6 +2669,8 @@ async function assembleVideo() {
 
 function animatedOutputPayload() {
   return {
+    aspect_ratio: videoAspectRatioValue(),
+    video_resolution: videoResolution.value,
     voice_id: voiceId.value,
     use_tts: useTts.value,
     bgm_volume: bgmVolume.value,
@@ -2838,6 +2907,9 @@ function hydrateShot(item: any): Shot {
     imageLoading: false,
     imageError: '',
     imageRequestId: item.imageRequestId || '',
+    imageTaskId: item.imageTaskId || '',
+    imageTaskStatus: item.imageTaskStatus || '',
+    imageRefreshing: false,
     imageBilledAmount: item.imageBilledAmount,
     storyFact: String(item.storyFact || ''),
     storyFactEdited: Boolean(item.storyFactEdited),
@@ -2892,8 +2964,7 @@ function loadDraft() {
     aspectRatio.value = data.aspectRatio ?? aspectRatio.value;
     productionMode.value = data.productionMode ?? productionMode.value;
     outputPlatform.value = data.outputPlatform ?? outputPlatform.value;
-    const savedStyleAnchor = String(data.styleAnchor || '').trim();
-    styleAnchor.value = savedStyleAnchor === '' || savedStyleAnchor === legacyStyleAnchor || savedStyleAnchor === digitalComicStyleAnchor ? defaultStyleAnchor : savedStyleAnchor;
+    styleAnchor.value = resolveStorybookStyleAnchor(data.styleAnchor, workbenchProps.staticMode);
     scriptText.value = data.scriptText ?? scriptText.value;
     importedMaterial.value = data.importedMaterial && typeof data.importedMaterial === 'object' ? data.importedMaterial : null;
     plannedScriptFingerprint.value = String(data.plannedScriptFingerprint || (Array.isArray(data.shots) && data.shots.length > 0 ? currentScriptFingerprint() : ''));
@@ -2909,12 +2980,9 @@ function loadDraft() {
     openingTitlePosition.value = data.openingTitlePosition ?? openingTitlePosition.value;
     openingTitleBgOpacity.value = data.openingTitleBgOpacity ?? openingTitleBgOpacity.value;
     openingTitleDuration.value = data.openingTitleDuration ?? openingTitleDuration.value;
-    imageModel.value = data.imageModel === 'gpt-image-2' ? 'gpt-image-2-official' : (data.imageModel ?? imageModel.value);
+    imageModel.value = resolveStorybookImageModel(data.imageModel);
     imageSize.value = data.imageSize ?? imageSize.value;
-    imageQuality.value = data.imageQuality ?? imageQuality.value;
-    if (imageModel.value === 'gpt-image-2-official' && imageQuality.value === 'auto') {
-      imageQuality.value = 'medium';
-    }
+    imageQuality.value = resolveStorybookImageQuality(data.imageQuality, data.imageModel);
     videoModel.value = defaultVideoModel;
     videoPreset.value = 'toapis-wan';
     videoConfigExpanded.value = false;
@@ -3334,10 +3402,15 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                         <CheckCircle2 :size="14" />
                         确认提示词
                       </button>
-                      <button class="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-3 py-2 text-xs font-black text-white disabled:cursor-not-allowed disabled:bg-slate-300" :disabled="shot.imageLoading" @click="generateShotImage(shot)">
+                      <button class="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-3 py-2 text-xs font-black text-white disabled:cursor-not-allowed disabled:bg-slate-300" :disabled="shot.imageLoading || shot.imageTaskStatus === 'processing' || shot.imageTaskStatus === 'uncertain'" @click="generateShotImage(shot)">
                         <Loader2 v-if="shot.imageLoading" :size="14" class="animate-spin" />
                         <Sparkles v-else :size="14" />
                         {{ shot.imageUrl ? '重生本图' : '生成图片' }}
+                      </button>
+                      <button v-if="shot.imageTaskId" class="inline-flex items-center gap-2 rounded-xl border border-cyan-200 bg-cyan-50 px-3 py-2 text-xs font-black text-cyan-700 disabled:cursor-not-allowed disabled:opacity-50" :disabled="shot.imageRefreshing" @click="refreshShotImageResult(shot)">
+                        <Loader2 v-if="shot.imageRefreshing" :size="14" class="animate-spin" />
+                        <RefreshCw v-else :size="14" />
+                        刷新结果
                       </button>
                       <button class="inline-flex items-center gap-2 rounded-xl bg-cyan-600 px-3 py-2 text-xs font-black text-white" @click="approveImage(shot)">
                         <CheckCircle2 :size="14" />
@@ -3410,8 +3483,8 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
               <label>
                 <span class="text-xs font-black text-slate-400">图片模型</span>
                 <select v-model="imageModel" class="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm font-bold outline-none">
-                  <option value="gpt-image-2-official">gpt-image-2-official（ToAPIs）</option>
-                  <option value="gpt-image-2">gpt-image-2</option>
+                  <option value="gpt-image-2">GPT Image 2（默认）</option>
+                  <option value="gpt-image-2-official">GPT Image 2（备用）</option>
                   <option value="gpt-image-1">gpt-image-1</option>
                 </select>
               </label>
@@ -3481,10 +3554,15 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                     <CheckCircle2 :size="16" />
                     确认提示词
                   </button>
-                  <button class="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-3 text-sm font-black text-white disabled:cursor-not-allowed disabled:bg-slate-300" :disabled="selectedShot.imageLoading" @click="generateShotImage(selectedShot)">
+                  <button class="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-3 text-sm font-black text-white disabled:cursor-not-allowed disabled:bg-slate-300" :disabled="selectedShot.imageLoading || selectedShot.imageTaskStatus === 'processing' || selectedShot.imageTaskStatus === 'uncertain'" @click="generateShotImage(selectedShot)">
                     <Loader2 v-if="selectedShot.imageLoading" :size="16" class="animate-spin" />
                     <Sparkles v-else :size="16" />
                     {{ selectedShot.imageUrl ? '重新生成本图' : '生成本镜头图片' }}
+                  </button>
+                  <button v-if="selectedShot.imageTaskId" class="inline-flex items-center gap-2 rounded-xl border border-cyan-200 bg-cyan-50 px-4 py-3 text-sm font-black text-cyan-700 disabled:cursor-not-allowed disabled:opacity-50" :disabled="selectedShot.imageRefreshing" @click="refreshShotImageResult(selectedShot)">
+                    <Loader2 v-if="selectedShot.imageRefreshing" :size="16" class="animate-spin" />
+                    <RefreshCw v-else :size="16" />
+                    刷新结果
                   </button>
                   <button class="inline-flex items-center gap-2 rounded-xl bg-cyan-600 px-4 py-3 text-sm font-black text-white" @click="approveImage(selectedShot)">
                     <CheckCircle2 :size="16" />

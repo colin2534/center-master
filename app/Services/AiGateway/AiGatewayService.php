@@ -109,20 +109,21 @@ class AiGatewayService
         if ($primaryModel === 'gpt-image-2' && blank($payload['quality'] ?? null)) {
             $payload['quality'] = 'auto';
         }
-        $integration = $this->defaultIntegration(AiApiIntegration::CATEGORY_IMAGE);
-
-        $url = $this->integrationUrl($integration, '/images/generations');
-        $fallbackModels = $primaryModel === 'gpt-image-2'
-            ? ['gpt-image-2-c', 'gpt-image-2-official']
-            : [];
-        $models = array_merge([$primaryModel], $fallbackModels);
-        $token = $this->integrationApiKey($integration, (string) config('ai_gateway.yunwu_api_key'));
+        $models = [$primaryModel];
+        if ($primaryModel === 'gpt-image-2' && $this->hasToapisImageFallback()) {
+            $models[] = 'gpt-image-2-official';
+        }
         $deadline = microtime(true) + 240;
 
         $response = null;
         $lastException = null;
         foreach ($models as $model) {
+            $integration = $this->imageIntegrationForModel($model, $policy);
+            $url = $this->integrationUrl($integration, '/images/generations');
+            $token = $this->integrationApiKey($integration, $this->imageProviderFallbackKey($integration));
             $body = $this->imageGenerationBodyForModel($payload, $model);
+            // Image requests are not guaranteed to be idempotent. A timeout or 5xx response can
+            // still finish upstream, so retrying may create and charge for duplicate images.
             $maxAttempts = 1;
             for ($attempt = 0; $attempt < $maxAttempts; $attempt++) {
                 $remainingSeconds = (int) floor($deadline - microtime(true));
@@ -131,17 +132,25 @@ class AiGatewayService
                 }
 
                 $timeoutSeconds = min(210, $remainingSeconds);
+                $curlOptions = [
+                    CURLOPT_CONNECTTIMEOUT => 15,
+                    CURLOPT_TIMEOUT => $timeoutSeconds,
+                ];
+                $imageHost = (string) parse_url($url, PHP_URL_HOST);
+                if (
+                    strtolower(trim((string) ($integration?->provider ?? ''))) === 'yunwu'
+                    || $imageHost === 'yunwu.ai'
+                    || str_ends_with($imageHost, '.yunwu.ai')
+                ) {
+                    $curlOptions[CURLOPT_NOPROXY] = $imageHost;
+                }
+
                 $client = Http::timeout(min(210, $remainingSeconds))
                     ->connectTimeout(15)
                     ->withOptions([
                         'connect_timeout' => 15,
                         'timeout' => $timeoutSeconds,
-                        'curl' => [
-                            CURLOPT_CONNECTTIMEOUT => 15,
-                            CURLOPT_TIMEOUT => $timeoutSeconds,
-                            CURLOPT_LOW_SPEED_LIMIT => 1,
-                            CURLOPT_LOW_SPEED_TIME => 30,
-                        ],
+                        'curl' => $curlOptions,
                     ])
                     ->withToken($token)
                     ->withHeaders(['Content-Type' => 'application/json']);
@@ -149,15 +158,16 @@ class AiGatewayService
                 try {
                     $response = $client->post($url, $body);
                 } catch (\Throwable $exception) {
-                    $lastException = $exception;
-                    usleep(800000);
+                    // A disconnected synchronous image request can still complete upstream.
+                    // Never submit a fallback when the primary outcome is ambiguous.
+                    throw $exception;
+                }
+
+                if ($model === $primaryModel && $this->isDefinitiveImageRejection($response)) {
                     continue;
                 }
 
-                if (!$this->shouldRetryImageGeneration($response)) {
-                    return $this->completeAsyncImageGenerationIfNeeded($response, $integration, $token);
-                }
-                usleep(800000);
+                return $this->completeAsyncImageGenerationIfNeeded($response, $integration, $token);
             }
         }
 
@@ -166,6 +176,25 @@ class AiGatewayService
         }
 
         return $response;
+    }
+
+    private function hasToapisImageFallback(): bool
+    {
+        try {
+            return AiApiIntegration::query()
+                ->where('category', AiApiIntegration::CATEGORY_IMAGE)
+                ->where('enabled', true)
+                ->where('provider', 'toapis')
+                ->where('model', 'gpt-image-2-official')
+                ->exists();
+        } catch (\Throwable) {
+            return false;
+        }
+    }
+
+    private function isDefinitiveImageRejection(Response $response): bool
+    {
+        return in_array($response->status(), [400, 401, 402, 403, 404, 409, 422, 429], true);
     }
 
     public function recordResult(
@@ -494,6 +523,40 @@ class AiGatewayService
         }
     }
 
+    private function imageIntegrationForModel(string $model, AiGatewayModelPolicy $policy): ?AiApiIntegration
+    {
+        try {
+            $modelCandidates = array_values(array_unique(array_filter([
+                $model,
+                $policy->model,
+                $policy->upstream_model,
+            ])));
+
+            $integration = AiApiIntegration::query()
+                ->where('category', AiApiIntegration::CATEGORY_IMAGE)
+                ->where('enabled', true)
+                ->whereIn('model', $modelCandidates)
+                ->orderByRaw('CASE WHEN model = ? THEN 0 ELSE 1 END', [$model])
+                ->first();
+
+            if ($integration) {
+                return $integration;
+            }
+        } catch (\Throwable) {
+            // Fall through to the configured category default.
+        }
+
+        return $this->defaultIntegration(AiApiIntegration::CATEGORY_IMAGE);
+    }
+
+    private function imageProviderFallbackKey(?AiApiIntegration $integration): string
+    {
+        return match (strtolower(trim((string) ($integration?->provider ?? '')))) {
+            'toapis' => (string) config('ai_gateway.toapis_api_key', ''),
+            default => (string) config('ai_gateway.yunwu_api_key', ''),
+        };
+    }
+
     private function integrationApiKey(?AiApiIntegration $integration, string $fallback): string
     {
         $apiKey = trim((string) ($integration?->api_key ?? ''));
@@ -516,12 +579,8 @@ class AiGatewayService
         return rtrim($baseUrl, '/').'/'.ltrim($path, '/');
     }
 
-    private function shouldRetryImageGeneration(Response $response): bool
+    private function shouldSwitchImageModel(Response $response): bool
     {
-        if ($response->status() === 429) {
-            return true;
-        }
-
         if ($response->status() !== 400) {
             return false;
         }
@@ -539,7 +598,7 @@ class AiGatewayService
         $body = $payload;
         $body['model'] = $model;
 
-        if (in_array($model, ['gpt-image-2', 'gpt-image-2-c'], true) && blank($body['quality'] ?? null)) {
+        if ($model === 'gpt-image-2' && blank($body['quality'] ?? null)) {
             $body['quality'] = 'auto';
         }
 

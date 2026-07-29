@@ -3,6 +3,8 @@
 namespace App\Http\Controllers\User;
 
 use App\Http\Controllers\Controller;
+use App\Models\ImageGenerationTask;
+use App\Services\Media\StoryboardImageNormalizer;
 use App\Services\AiGateway\AiGatewayService;
 use App\Services\ApiKeyProvisioner;
 use Illuminate\Http\JsonResponse;
@@ -25,6 +27,8 @@ class ImageStudioController extends Controller
             'style' => 'nullable|string|max:50',
             'background' => 'nullable|string|max:50',
             'response_format' => 'nullable|in:url,b64_json',
+            'client_request_id' => 'nullable|uuid',
+            'aspect_ratio' => 'nullable|in:16:9,9:16,1:1',
         ], [
             'prompt.required' => '请输入图片提示词',
             'prompt.min' => '图片提示词至少需要 5 个字',
@@ -32,8 +36,30 @@ class ImageStudioController extends Controller
         ]);
 
         $user = $request->user('web');
+        $clientRequestId = (string) ($validated['client_request_id'] ?? Str::uuid());
+        $existingTask = ImageGenerationTask::query()
+            ->where('public_id', $clientRequestId)
+            ->where('user_id', (int) $user->id)
+            ->first();
+        if ($existingTask) {
+            return $this->taskResponse($existingTask);
+        }
+
+        $task = ImageGenerationTask::query()->create([
+            'public_id' => $clientRequestId,
+            'user_id' => (int) $user->id,
+            'status' => 'processing',
+            'model' => (string) ($validated['model'] ?? config('ai_gateway.default_image_model', 'gpt-image-2')),
+            'prompt_hash' => hash('sha256', trim((string) $validated['prompt'])),
+        ]);
+        ignore_user_abort(true);
+
         $apiKey = $provisioner->ensureDefaultForUser($user);
         if (!$apiKey->isActive()) {
+            $task->update([
+                'status' => 'failed',
+                'error_message' => '当前图片服务不可用，请联系管理员。',
+            ]);
             return response()->json([
                 'code' => 403,
                 'msg' => '当前默认 API Key 已禁用，请先到模型中转设置中启用或更换默认 Key。',
@@ -63,6 +89,12 @@ class ImageStudioController extends Controller
             if (!$response->successful()) {
                 $errorMessage = $this->extractImageErrorMessage($response->json(), $response->body());
                 $status = $this->imageFailureStatus($response->status(), $errorMessage);
+                $failureMessage = $this->imageFailureMessage($status);
+                $task->update([
+                    'status' => 'failed',
+                    'gateway_request_id' => $log->request_id,
+                    'error_message' => $failureMessage,
+                ]);
 
                 Log::warning('image_studio_generation_failed', [
                     'user_id' => (int) $user->id,
@@ -76,7 +108,11 @@ class ImageStudioController extends Controller
 
                 return response()->json([
                     'code' => $status,
-                    'msg' => $this->imageFailureMessage($status),
+                    'msg' => $failureMessage,
+                    'data' => [
+                        'client_request_id' => $clientRequestId,
+                        'result_status' => 'failed',
+                    ],
                 ], $status);
             }
 
@@ -84,15 +120,42 @@ class ImageStudioController extends Controller
             $images = [];
             foreach (($data['data'] ?? []) as $item) {
                 if (!empty($item['url'])) {
+                    $imageUrl = (string) $item['url'];
+                    if (! empty($validated['aspect_ratio'])) {
+                        try {
+                            $imageUrl = $this->storeImageBytes(
+                                app(StoryboardImageNormalizer::class)->normalize(
+                                    $this->readGeneratedImageBytes($imageUrl),
+                                    (string) $validated['aspect_ratio']
+                                )
+                            );
+                        } catch (Throwable $normalizationError) {
+                            Log::warning('image_studio_ratio_normalization_failed', [
+                                'user_id' => (int) $user->id,
+                                'aspect_ratio' => (string) $validated['aspect_ratio'],
+                                'message' => $normalizationError->getMessage(),
+                            ]);
+                        }
+                    }
+
                     $images[] = [
-                        'url' => (string) $item['url'],
+                        'url' => $imageUrl,
                         'revised_prompt' => (string) ($item['revised_prompt'] ?? ''),
                     ];
                     continue;
                 }
 
                 if (!empty($item['b64_json'])) {
-                    $storedUrl = $this->storeBase64Image((string) $item['b64_json']);
+                    $binary = base64_decode((string) $item['b64_json'], true);
+                    if (is_string($binary) && $binary !== '' && ! empty($validated['aspect_ratio'])) {
+                        $binary = app(StoryboardImageNormalizer::class)->normalize(
+                            $binary,
+                            (string) $validated['aspect_ratio']
+                        );
+                    }
+                    $storedUrl = is_string($binary) && $binary !== ''
+                        ? $this->storeImageBytes($binary)
+                        : null;
                     if ($storedUrl === null) {
                         continue;
                     }
@@ -105,6 +168,12 @@ class ImageStudioController extends Controller
             }
 
             if (count($images) === 0) {
+                $task->update([
+                    'status' => 'failed',
+                    'gateway_request_id' => $log->request_id,
+                    'error_message' => '图片生成完成，但没有返回可用图片。',
+                ]);
+
                 Log::warning('image_studio_empty_result', [
                     'user_id' => (int) $user->id,
                     'model' => $policy->model,
@@ -115,9 +184,21 @@ class ImageStudioController extends Controller
 
                 return response()->json([
                     'code' => 500,
-                    'msg' => '图片生成完成但没有返回可用图片。请重试本图；如果再次出现，请把镜头编号反馈给开发者。',
+                    'msg' => '图片生成完成，但没有返回可用图片。请先点击“刷新结果”，不要立即重新生成。',
+                    'data' => [
+                        'client_request_id' => $clientRequestId,
+                        'result_status' => 'failed',
+                    ],
                 ], 500);
             }
+
+            $task->update([
+                'status' => 'completed',
+                'images' => $images,
+                'gateway_request_id' => $log->request_id,
+                'billed_amount' => (float) $log->billed_amount,
+                'error_message' => null,
+            ]);
 
             return response()->json([
                 'code' => 200,
@@ -129,6 +210,8 @@ class ImageStudioController extends Controller
                     'model' => $policy->model,
                     'size' => $request->input('size'),
                     'prompt' => $request->input('prompt'),
+                    'client_request_id' => $clientRequestId,
+                    'result_status' => 'completed',
                 ],
             ]);
         } catch (RuntimeException $e) {
@@ -137,6 +220,11 @@ class ImageStudioController extends Controller
             }
 
             $status = $this->runtimeImageFailureStatus($e->getMessage());
+            $failureMessage = $this->runtimeImageFailureMessage($e->getMessage(), $status);
+            $task->update([
+                'status' => 'failed',
+                'error_message' => $failureMessage,
+            ]);
 
             Log::warning('image_studio_runtime_exception', [
                 'user_id' => (int) $user->id,
@@ -148,9 +236,18 @@ class ImageStudioController extends Controller
 
             return response()->json([
                 'code' => $status,
-                'msg' => $this->runtimeImageFailureMessage($e->getMessage(), $status),
+                'msg' => $failureMessage,
+                'data' => [
+                    'client_request_id' => $clientRequestId,
+                    'result_status' => 'failed',
+                ],
             ], $status);
         } catch (Throwable $e) {
+            $task->update([
+                'status' => 'uncertain',
+                'error_message' => '返回连接中断，上游可能已经生成并计费，但该接口无法反查图片。请先刷新网站保存结果，不要直接重新生成。',
+            ]);
+
             Log::error('image_studio_unexpected_exception', [
                 'user_id' => (int) $user->id,
                 'model' => $request->input('model'),
@@ -160,9 +257,53 @@ class ImageStudioController extends Controller
 
             return response()->json([
                 'code' => 503,
-                'msg' => '图片生成请求连接失败或等待超时。请稍后重试；如果后台已有扣费记录，请先不要连续重复点击，联系开发者核对任务。',
+                'msg' => '图片请求的返回连接中断，上游可能已经生成并计费，但该接口无法反查图片。请先点击“刷新结果”确认网站是否已保存；如果仍无结果，请勿直接重生并联系开发者登记异常。',
+                'data' => [
+                    'client_request_id' => $clientRequestId,
+                    'result_status' => 'uncertain',
+                ],
             ], 503);
         }
+    }
+
+    public function result(Request $request, string $requestId): JsonResponse
+    {
+        $task = ImageGenerationTask::query()
+            ->where('public_id', $requestId)
+            ->where('user_id', (int) $request->user('web')->id)
+            ->first();
+
+        if (! $task) {
+            return response()->json([
+                'code' => 404,
+                'msg' => '没有找到这条图片任务，请联系开发者核对。',
+            ], 404);
+        }
+
+        return $this->taskResponse($task);
+    }
+
+    private function taskResponse(ImageGenerationTask $task): JsonResponse
+    {
+        $messages = [
+            'processing' => '图片仍在处理中，刷新不会重复生成或扣费。',
+            'completed' => '图片结果已恢复。',
+            'uncertain' => '返回连接已中断。刷新只能查询网站已保存的结果；该上游接口无法反查图片。如果仍无结果，请不要重新生成，联系开发者登记异常。',
+            'failed' => $task->error_message ?: '图片任务失败，未取得可用结果。',
+        ];
+
+        return response()->json([
+            'code' => 200,
+            'msg' => $messages[$task->status] ?? '图片任务状态未知，请联系开发者核对。',
+            'data' => [
+                'client_request_id' => $task->public_id,
+                'status' => $task->status,
+                'images' => $task->images ?? [],
+                'request_id' => $task->gateway_request_id,
+                'billed_amount' => (float) $task->billed_amount,
+                'updated_at' => $task->updated_at?->toDateTimeString(),
+            ],
+        ]);
     }
 
     private function extractImageErrorMessage(mixed $json, string $body): string
@@ -250,6 +391,11 @@ class ImageStudioController extends Controller
             return null;
         }
 
+        return $this->storeImageBytes($binary);
+    }
+
+    private function storeImageBytes(string $binary): string
+    {
         $directory = public_path('uploads/generated-images/'.now()->format('Ymd'));
         File::ensureDirectoryExists($directory);
 
@@ -257,5 +403,22 @@ class ImageStudioController extends Controller
         file_put_contents($directory.DIRECTORY_SEPARATOR.$filename, $binary);
 
         return '/uploads/generated-images/'.now()->format('Ymd').'/'.$filename;
+    }
+
+    private function readGeneratedImageBytes(string $source): string
+    {
+        if (str_starts_with($source, '/uploads/')) {
+            $path = public_path(ltrim(str_replace('/', DIRECTORY_SEPARATOR, $source), DIRECTORY_SEPARATOR));
+            if (File::exists($path)) {
+                return (string) File::get($path);
+            }
+        }
+
+        $response = Http::connectTimeout(20)->timeout(120)->get($source);
+        if (! $response->successful() || $response->body() === '') {
+            throw new RuntimeException('Generated image download failed.');
+        }
+
+        return $response->body();
     }
 }

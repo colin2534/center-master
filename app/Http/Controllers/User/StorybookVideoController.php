@@ -8,6 +8,7 @@ use App\Models\UserTransaction;
 use App\Models\UserWallet;
 use App\Services\UserActions;
 use App\Services\VoiceBillingService;
+use App\Services\Media\StoryboardImageNormalizer;
 use App\Services\VideoGeneration\WorkbenchVideoModelAdapter;
 use App\Services\Workflow\YunwuBilling;
 use Illuminate\Http\Client\ConnectionException;
@@ -169,7 +170,7 @@ class StorybookVideoController extends Controller
         File::ensureDirectoryExists($publicDir);
 
         try {
-            $preparedShots = $this->prepareImages($shots, $workDir);
+            $preparedShots = $this->prepareImages($shots, $workDir, (string) ($payload['aspect_ratio'] ?? '16:9'));
             $voiceFiles = [];
 
             if ((bool) ($payload['use_tts'] ?? true)) {
@@ -250,13 +251,20 @@ class StorybookVideoController extends Controller
             $adapter = app(WorkbenchVideoModelAdapter::class);
             $modelConfig = $this->resolveWorkbenchVideoConfig($validated['model_config'] ?? [], $model);
             $resolution = strtolower((string) ($validated['resolution'] ?? '720p'));
+            $videoAspectRatio = (string) ($validated['aspect_ratio'] ?? '16:9');
+            $normalizedFirstFrame = 'data:image/png;base64,'.base64_encode(
+                app(StoryboardImageNormalizer::class)->normalize(
+                    $this->readImageBytes((string) $validated['image_url']),
+                    $videoAspectRatio
+                )
+            );
             $shotCost = $this->animatedShotVideoCost($modelConfig['model'], $resolution);
             $this->assertEnoughAnimatedVideoBalance((int) $request->user()->id, $shotCost);
             $clientBusinessId = 'animated_storybook_'.(int) $request->user()->id.'_'.Str::uuid()->toString();
             $submitRequest = $adapter->buildSubmitRequest($modelConfig, [
                 'prompt' => trim((string) $validated['prompt']),
-                'first_frame_url' => (string) $validated['image_url'],
-                'aspect_ratio' => (string) ($validated['aspect_ratio'] ?? '16:9'),
+                'first_frame_url' => $normalizedFirstFrame,
+                'aspect_ratio' => $videoAspectRatio,
                 'resolution' => $resolution,
                 'duration' => (int) ($validated['duration'] ?? 5),
                 'audio' => false,
@@ -443,7 +451,12 @@ class StorybookVideoController extends Controller
         File::ensureDirectoryExists($publicDir);
 
         try {
-            $preparedShots = $this->prepareAnimatedShots($shots, $workDir);
+            $preparedShots = $this->prepareAnimatedShots(
+                $shots,
+                $workDir,
+                (string) ($payload['aspect_ratio'] ?? '16:9'),
+                (string) ($payload['video_resolution'] ?? '720p')
+            );
             $voiceFiles = [];
 
             if ((bool) ($payload['use_tts'] ?? true)) {
@@ -521,7 +534,12 @@ class StorybookVideoController extends Controller
         File::ensureDirectoryExists($publicDir);
 
         try {
-            $preparedShots = $this->prepareAnimatedShots($shots, $workDir);
+            $preparedShots = $this->prepareAnimatedShots(
+                $shots,
+                $workDir,
+                (string) ($payload['aspect_ratio'] ?? '16:9'),
+                (string) ($payload['video_resolution'] ?? '720p')
+            );
             $voiceFiles = [];
 
             if ((bool) ($payload['use_tts'] ?? true)) {
@@ -580,6 +598,262 @@ class StorybookVideoController extends Controller
     }
 
     private function generateAnimatedStoryPlan(string $script, string $styleAnchor, string $assetSummary): array
+    {
+        $lines = $this->splitStoryScript($script);
+        if (count($lines) === 0) {
+            throw new RuntimeException('脚本为空');
+        }
+        if (count($lines) > 60) {
+            throw new RuntimeException('单次最多支持 60 个分镜');
+        }
+
+        $batchSize = max(2, (int) config('ai_gateway.storybook_plan_batch_size', 5));
+        if (count($lines) <= $batchSize) {
+            return $this->generateSingleRequestAnimatedStoryPlan($script, $styleAnchor, $assetSummary);
+        }
+
+        return $this->generateBatchedAnimatedStoryPlan($script, $lines, $styleAnchor, $assetSummary, $batchSize);
+    }
+
+    private function generateBatchedAnimatedStoryPlan(
+        string $script,
+        array $lines,
+        string $styleAnchor,
+        string $assetSummary,
+        int $batchSize
+    ): array {
+        $api = $this->animatedStoryPlanApiConfig();
+        $globalSchema = [
+            'assets' => [
+                'characters' => [[
+                    'id' => 'character-id',
+                    'name' => '角色名称',
+                    'role' => '主角或配角',
+                    'visual' => '稳定外貌、服装、年龄或物种特征',
+                    'personality' => '性格与表演特征',
+                    'notes' => '跨分镜必须保持的约束',
+                ]],
+                'scenes' => [[
+                    'id' => 'scene-id',
+                    'name' => '场景名称',
+                    'visual' => '空间、光线、关键环境物',
+                    'usage' => '出现在哪些镜头',
+                ]],
+                'props' => [[
+                    'id' => 'prop-id',
+                    'name' => '道具名称',
+                    'visual' => '外观与状态',
+                    'usage' => '剧情用途与状态变化',
+                ]],
+                'costumes' => [[
+                    'id' => 'costume-id',
+                    'name' => '服装名称',
+                    'visual' => '服装外观与颜色',
+                    'usage' => '适用角色与一致性规则',
+                ]],
+            ],
+            'publish' => [
+                'title' => '中文发布标题',
+                'description' => '中文发布简介',
+                'tags' => ['中文标签1', '中文标签2'],
+            ],
+            'story_summary' => '完整故事的因果和结局摘要',
+            'continuity_rules' => ['必须跨镜头保持的事实或状态'],
+        ];
+
+        $globalMessages = [
+            [
+                'role' => 'system',
+                'content' => implode("\n", [
+                    '你是儿童英语动画绘本的总导演。',
+                    '先完整理解全部脚本，只规划全局资产、故事因果、连续状态和中文发布素材，不生成分镜。',
+                    '只提取脚本中真实出现的角色、重复场景、关键道具和服装，不得沿用旧故事角色或示例资产。',
+                    '同一角色、同一地点或同一道具只要重复出现，就建立唯一且稳定的资产。',
+                    'continuity_rules 必须记录会延续到后续镜头的关键事实，例如闭眼梦游、物品仍在嘴里、车辆已经离开。',
+                    '只输出 JSON，不要 Markdown，不要解释。',
+                ]),
+            ],
+            [
+                'role' => 'user',
+                'content' => json_encode([
+                    'mode' => 'global_plan',
+                    'complete_script_lines' => array_values($lines),
+                    'style_anchor' => $styleAnchor,
+                    'current_assets' => $assetSummary,
+                    'required_json_schema' => $globalSchema,
+                ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+            ],
+        ];
+
+        $globalResult = $this->requestAnimatedStoryPlanJson(
+            $api,
+            $globalMessages,
+            min(3200, max(1800, 900 + count($lines) * 80))
+        );
+        $global = $globalResult['decoded'];
+        $assets = $this->normalizeAnimatedStoryAssets($global['assets'] ?? null);
+        $publish = is_array($global['publish'] ?? null) ? $global['publish'] : [];
+        $storySummary = trim((string) ($global['story_summary'] ?? ''));
+        $continuityRules = array_values(array_filter(array_map(
+            static fn ($rule) => trim((string) $rule),
+            is_array($global['continuity_rules'] ?? null) ? $global['continuity_rules'] : []
+        )));
+        if ($storySummary === '') {
+            throw new RuntimeException('AI 返回的全局故事摘要为空');
+        }
+
+        $allShots = [];
+        $previousFacts = [];
+        $billings = [$globalResult['billing']];
+        foreach (array_chunk($lines, $batchSize, true) as $chunk) {
+            $start = ((int) array_key_first($chunk)) + 1;
+            $end = ((int) array_key_last($chunk)) + 1;
+            $batchMessages = [
+                [
+                    'role' => 'system',
+                    'content' => implode("\n", [
+                        '你是儿童英语动画绘本的分镜导演。请在完整故事和全局资产约束下，只生成 requested_range 指定的镜头。',
+                        '每句脚本对应一个镜头，english 原文逐字保留；chinese、scene、emotion、linked_assets、image_prompt、story_fact、animation_beats 全部使用自然中文。',
+                        '每个镜头只引用当前真实可见或直接参与剧情的资产，禁止把全剧资产全部塞入提示词。',
+                        '必须延续 previous_shot_facts 和 continuity_rules 中仍然有效的状态，并把关键事实明确写入 story_fact 和 image_prompt。',
+                        '不得提前演后续剧情。无关键动作时只做眨眼、呼吸、轻微转头等低风险表演。',
+                        'recommended_edit_duration 只能为 3、4、5：轻表演 3 秒，普通单动作 4 秒，连续动作或明显状态变化 5 秒。',
+                        'image_prompt 必须能直接生图，明确角色、动作、位置、道具、背景和画风，禁止文字、字幕、logo、水印或乱码。',
+                        '每个 scene、emotion、linked_assets、story_fact 不超过 90 个中文字符；image_prompt、animation_beats 不超过 190 个中文字符。',
+                        '只输出 JSON，不要 Markdown，不要解释。',
+                    ]),
+                ],
+                [
+                    'role' => 'user',
+                    'content' => json_encode([
+                        'mode' => 'shot_batch',
+                        'complete_script_lines' => array_values($lines),
+                        'style_anchor' => $styleAnchor,
+                        'global_plan' => [
+                            'assets' => $assets,
+                            'publish' => $publish,
+                            'story_summary' => $storySummary,
+                            'continuity_rules' => $continuityRules,
+                        ],
+                        'previous_shot_facts' => $previousFacts,
+                        'requested_range' => ['start' => $start, 'end' => $end],
+                        'requested_lines' => array_values($chunk),
+                        'required_json_schema' => [
+                            'shots' => [[
+                                'id' => $start,
+                                'recommended_edit_duration' => 4,
+                                'english' => reset($chunk),
+                                'chinese' => '对应中文字幕',
+                                'scene' => '本镜头具体画面',
+                                'emotion' => '本镜头情绪',
+                                'linked_assets' => '仅列本镜头实际使用的资产',
+                                'image_prompt' => '完整中文图片生成提示词',
+                                'story_fact' => '本镜头事实、前后边界和延续状态',
+                                'animation_beats' => '按建议时长拆解动作，剩余时间自然停留',
+                            ]],
+                        ],
+                    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                ],
+            ];
+
+            $batchResult = $this->requestAnimatedStoryPlanJson(
+                $api,
+                $batchMessages,
+                min(4200, max(2000, 800 + count($chunk) * 520))
+            );
+            $batchShots = $batchResult['decoded']['shots'] ?? null;
+            if (! is_array($batchShots) || count($batchShots) !== count($chunk)) {
+                throw new RuntimeException("AI 返回的第 {$start}-{$end} 镜头数量不完整");
+            }
+
+            foreach (array_values($batchShots) as $offset => $shot) {
+                if (! is_array($shot)) {
+                    throw new RuntimeException("AI 返回的第 {$start}-{$end} 镜头格式异常");
+                }
+                $shot['id'] = $start + $offset;
+                $shot['english'] = array_values($chunk)[$offset];
+                $allShots[] = $shot;
+                $fact = trim((string) ($shot['story_fact'] ?? $shot['storyFact'] ?? ''));
+                if ($fact !== '') {
+                    $previousFacts[] = $fact;
+                }
+            }
+            $billings[] = $batchResult['billing'];
+        }
+
+        $plan = $this->normalizeAnimatedStoryPlan([
+            'assets' => $assets,
+            'shots' => $allShots,
+            'publish' => $publish,
+        ], $lines);
+        $this->assertPlanMatchesCurrentScript($plan, $script, $assetSummary);
+        $plan['billing'] = app(YunwuBilling::class)->combine($billings);
+        $plan['billing']['model'] = $api['model'];
+
+        return $plan;
+    }
+
+    private function animatedStoryPlanApiConfig(): array
+    {
+        $integration = AiApiIntegration::defaultFor(AiApiIntegration::CATEGORY_CHAT);
+        $model = trim((string) config('ai_gateway.storybook_plan_model', 'gpt-5.6-luna'));
+        if ($model === '') {
+            $model = trim((string) ($integration?->model ?? config('ai_gateway.default_chat_model', 'gpt-5.5')));
+        }
+
+        $api = [
+            'base_url' => trim((string) ($integration?->base_url ?? config('ai_gateway.yunwu_base_url', 'https://yunwu.ai/v1'))),
+            'api_key' => trim((string) ($integration?->api_key ?? config('ai_gateway.yunwu_api_key', ''))),
+            'model' => $model,
+            'path' => trim((string) ($integration?->endpoint_path ?? '/chat/completions')),
+        ];
+        if ($api['base_url'] === '' || $api['api_key'] === '' || $api['model'] === '') {
+            throw new RuntimeException('后台默认 Chat 接口未配置完整');
+        }
+
+        return $api;
+    }
+
+    private function requestAnimatedStoryPlanJson(array $api, array $messages, int $maxTokens): array
+    {
+        $response = Http::connectTimeout((int) config('ai_gateway.storybook_plan_connect_timeout', 20))
+            ->timeout((int) config('ai_gateway.storybook_plan_timeout', 240))
+            ->retry(3, 1200, static fn (Throwable $exception): bool => $exception instanceof ConnectionException)
+            ->withToken($api['api_key'])
+            ->withHeaders(['Content-Type' => 'application/json'])
+            ->post(rtrim($api['base_url'], '/').'/'.ltrim($api['path'] ?: '/chat/completions', '/'), [
+                'model' => $api['model'],
+                'messages' => $messages,
+                'temperature' => 0.2,
+                'max_tokens' => $maxTokens,
+                'response_format' => ['type' => 'json_object'],
+            ]);
+
+        if (! $response->successful()) {
+            throw new RuntimeException('Chat 接口返回 '.$response->status());
+        }
+
+        $content = data_get($response->json(), 'choices.0.message.content');
+        if (! is_string($content) || trim($content) === '') {
+            throw new RuntimeException('AI 返回内容为空');
+        }
+        $decoded = json_decode($content, true);
+        if (! is_array($decoded)) {
+            throw new RuntimeException('AI 返回不是有效 JSON');
+        }
+        $usage = data_get($response->json(), 'usage', []);
+
+        return [
+            'decoded' => $decoded,
+            'billing' => app(YunwuBilling::class)->chat(
+                $api['model'],
+                is_array($usage) ? $usage : [],
+                $response->json()
+            ),
+        ];
+    }
+
+    private function generateSingleRequestAnimatedStoryPlan(string $script, string $styleAnchor, string $assetSummary): array
     {
         $lines = $this->splitStoryScript($script);
         if (count($lines) === 0) {
@@ -1100,7 +1374,7 @@ class StorybookVideoController extends Controller
         return preg_match('/\p{Han}/u', $text) === 1;
     }
 
-    private function prepareImages(array $shots, string $workDir): array
+    private function prepareImages(array $shots, string $workDir, string $aspectRatio = '16:9'): array
     {
         $prepared = [];
 
@@ -1111,7 +1385,11 @@ class StorybookVideoController extends Controller
             }
 
             $imagePath = $workDir.DIRECTORY_SEPARATOR.sprintf('shot_%03d.png', $index + 1);
-            File::put($imagePath, $this->readImageBytes($imageUrl));
+            $imageBytes = $this->readImageBytes($imageUrl);
+            File::put(
+                $imagePath,
+                app(StoryboardImageNormalizer::class)->normalize($imageBytes, $aspectRatio)
+            );
 
             $duration = (float) ($shot['duration'] ?? 4);
             $prepared[] = [
@@ -1853,9 +2131,14 @@ class StorybookVideoController extends Controller
         return '';
     }
 
-    private function prepareAnimatedShots(array $shots, string $workDir): array
+    private function prepareAnimatedShots(
+        array $shots,
+        string $workDir,
+        string $aspectRatio = '16:9',
+        string $resolution = '720p'
+    ): array
     {
-        $prepared = $this->prepareImages($shots, $workDir);
+        $prepared = $this->prepareImages($shots, $workDir, $aspectRatio);
 
         foreach ($prepared as $index => &$shot) {
             $videoUrl = trim((string) ($shots[$index]['video_url'] ?? $shots[$index]['videoUrl'] ?? ''));
@@ -1864,19 +2147,60 @@ class StorybookVideoController extends Controller
             }
 
             $shot['video_url'] = $videoUrl;
-            $shot['video_path'] = $this->downloadVideoSource($videoUrl, $workDir, $index + 1);
+            $shot['video_path'] = $this->downloadVideoSource(
+                $videoUrl,
+                $workDir,
+                $index + 1,
+                $aspectRatio,
+                $resolution
+            );
         }
         unset($shot);
 
         return $prepared;
     }
 
-    private function downloadVideoSource(string $source, string $workDir, int $index): string
+    private function downloadVideoSource(
+        string $source,
+        string $workDir,
+        int $index,
+        string $aspectRatio = '16:9',
+        string $resolution = '720p'
+    ): string
     {
+        $rawPath = $workDir.DIRECTORY_SEPARATOR.sprintf('shot_video_raw_%03d.mp4', $index);
         $path = $workDir.DIRECTORY_SEPARATOR.sprintf('shot_video_%03d.mp4', $index);
-        File::put($path, $this->readVideoBytes($source));
+        File::put($rawPath, $this->readVideoBytes($source));
+
+        [$width, $height] = $this->storybookVideoDimensions($aspectRatio, $resolution);
+        $filter = "scale={$width}:{$height}:force_original_aspect_ratio=increase,crop={$width}:{$height},fps=30,format=yuv420p";
+        $this->runProcess([
+            $this->ffmpegBinary(),
+            '-y',
+            '-i', $rawPath,
+            '-vf', $filter,
+            '-an',
+            '-c:v', 'libx264',
+            '-preset', 'veryfast',
+            '-crf', '20',
+            '-pix_fmt', 'yuv420p',
+            '-movflags', '+faststart',
+            $path,
+        ], $workDir);
+        File::delete($rawPath);
 
         return $path;
+    }
+
+    private function storybookVideoDimensions(string $aspectRatio, string $resolution): array
+    {
+        $is1080p = strtolower($resolution) === '1080p';
+
+        return match ($aspectRatio) {
+            '9:16' => $is1080p ? [1080, 1920] : [720, 1280],
+            '1:1' => $is1080p ? [1080, 1080] : [720, 720],
+            default => $is1080p ? [1920, 1080] : [1280, 720],
+        };
     }
 
     private function readVideoBytes(string $source): string

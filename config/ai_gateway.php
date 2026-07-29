@@ -3,6 +3,7 @@
 return [
     'yunwu_base_url' => rtrim(env('YUNWU_BASE_URL', env('YUNWU_API_BASE_URL', 'https://yunwu.ai/v1')), '/'),
     'yunwu_api_key' => env('YUNWU_API_KEY'),
+    'yunwu_no_proxy' => env('YUNWU_NO_PROXY', 'yunwu.ai,.yunwu.ai'),
     'toapis_base_url' => rtrim(env('TOAPIS_BASE_URL', 'https://toapis.com/v1'), '/'),
     'toapis_api_key' => env('TOAPIS_API_KEY'),
     'apiz_base_url' => rtrim(env('APIZ_BASE_URL', 'https://api.apiz.ai'), '/'),
@@ -11,6 +12,7 @@ return [
 
     'default_chat_model' => env('DEFAULT_CHAT_MODEL', env('YUNWU_CHAT_MODEL', env('YUNWU_DEFAULT_MODEL', 'gpt-5.5'))),
     'storybook_plan_model' => env('STORYBOOK_PLAN_MODEL', 'gpt-5.6-luna'),
+    'storybook_plan_batch_size' => max(2, (int) env('STORYBOOK_PLAN_BATCH_SIZE', 5)),
     'default_image_model' => env('DEFAULT_IMAGE_MODEL', env('YUNWU_IMAGE_MODEL', 'gpt-image-2-official')),
     'default_video_model' => env('DEFAULT_VIDEO_MODEL', env('YUNWU_VIDEO_MODEL', 'wan2.6-flash')),
     'default_vision_model' => env('DEFAULT_VISION_MODEL', ''),

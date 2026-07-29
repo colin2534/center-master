@@ -63,6 +63,7 @@ Route::post('/v1/images/generations', '\App\Http\Controllers\Gateway\OpenAiGatew
 Route::post('/user/getCode', '\App\Http\Controllers\User\Account@getCode');
 Route::post('/v1/chat/completions', '\App\Http\Controllers\Gateway\OpenAiGatewayController@chatCompletions');
 Route::post('/user/image-studio/generate', '\App\Http\Controllers\User\ImageStudioController@generate')->middleware('auth:web');
+Route::get('/user/image-studio/results/{requestId}', '\App\Http\Controllers\User\ImageStudioController@result')->middleware('auth:web');
 Route::post('/v1/images/edits', '\App\Http\Controllers\Gateway\OpenAiGatewayController@imageEdits');
 Route::post('/payment/shouqianba/notify', '\App\Http\Controllers\Payment\ShouqianbaNotifyController');
 Route::view('/payment/shouqianba/return', 'payment.shouqianba-return');
