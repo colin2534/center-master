@@ -13,6 +13,18 @@ class ContentTrendController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
+        if ($request->has('refresh')) {
+            $refresh = filter_var(
+                $request->input('refresh'),
+                FILTER_VALIDATE_BOOLEAN,
+                FILTER_NULL_ON_FAILURE
+            );
+
+            if ($refresh !== null) {
+                $request->merge(['refresh' => $refresh]);
+            }
+        }
+
         $data = $request->validate([
             'platform' => 'nullable|in:xiaohongshu,douyin',
             'platforms' => 'nullable|string|max:500',

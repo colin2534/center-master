@@ -56,7 +56,7 @@ it('loads multiple hot lists and persists trend signals', function () {
     ]);
 
     $response = $this->actingAs(trendDashboardUser(), 'web')
-        ->getJson('/user/content-trends?refresh=1&platforms=weibo,zhihu');
+        ->getJson('/user/content-trends?refresh=true&platforms=weibo,zhihu');
 
     $response->assertOk()
         ->assertJsonPath('data.groups.0.cards.0.platform', 'weibo')

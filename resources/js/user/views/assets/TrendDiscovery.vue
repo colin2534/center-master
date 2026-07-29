@@ -104,7 +104,7 @@ async function loadDashboard(refresh = false, platform = '') {
   try {
     const response = await axios.get('/user/content-trends', {
       params: {
-        refresh: refresh || undefined,
+        refresh: refresh ? 1 : undefined,
         platforms: platform || undefined,
       },
     });

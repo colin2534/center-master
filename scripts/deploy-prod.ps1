@@ -196,10 +196,14 @@ php artisan route:clear
 php artisan view:clear
 php artisan optimize:clear
 chown -R apache:apache app bootstrap config database public resources routes 2>/dev/null || true
-mkdir -p storage/app/content-material-preview storage/app/transcription-tmp storage/app/storybook-videos storage/logs
-chown -R apache:apache storage/app/content-material-preview storage/app/transcription-tmp storage/app/storybook-videos storage/logs 2>/dev/null || true
-chmod -R ug+rwX storage/app/content-material-preview storage/app/transcription-tmp storage/app/storybook-videos storage/logs 2>/dev/null || true
+mkdir -p storage/app/content-material-preview storage/app/transcription-tmp storage/app/storybook-videos storage/logs storage/framework/cache/data storage/framework/sessions storage/framework/views
+chown -R apache:apache storage/app/content-material-preview storage/app/transcription-tmp storage/app/storybook-videos storage/logs storage/framework bootstrap/cache 2>/dev/null || true
+chmod -R ug+rwX storage/app/content-material-preview storage/app/transcription-tmp storage/app/storybook-videos storage/logs storage/framework bootstrap/cache 2>/dev/null || true
 chmod -R a+rwX storage/app/content-material-preview 2>/dev/null || true
+cat > /etc/cron.d/ai-gemsbaby-schedule <<'CRON'
+* * * * * apache cd /www/wwwroot/ai.gemsbaby.com && /usr/bin/php artisan schedule:run >> /dev/null 2>&1
+CRON
+chmod 644 /etc/cron.d/ai-gemsbaby-schedule
 php artisan route:list --path=user/getCode >/dev/null
 php artisan route:list --path=user/image-studio/generate >/dev/null || true
 "@
