@@ -2,6 +2,7 @@
 
 use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\Schedule;
 
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
@@ -17,6 +18,10 @@ Schedule::command('app:order-auto-close') // 自动关闭订单
     ->withoutOverlapping();
 Schedule::command('workflow:cleanup-attachments') // 每小时执行一次附件清理任务
     ->hourly()
+    ->runInBackground()
+    ->withoutOverlapping();
+Schedule::command('content-trends:sync') // 定时沉淀排名变化、持续时间和跨平台热点
+    ->everyThirtyMinutes()
     ->runInBackground()
     ->withoutOverlapping();
 

@@ -17,6 +17,7 @@ class AiGatewayUserLimit extends Model
         'daily_image_limit',
         'monthly_image_limit',
         'allowed_models',
+        'xhs_assistant_expires_at',
     ];
 
     protected function casts(): array
@@ -25,6 +26,7 @@ class AiGatewayUserLimit extends Model
             'balance' => 'decimal:4',
             'monthly_quota' => 'decimal:4',
             'allowed_models' => 'array',
+            'xhs_assistant_expires_at' => 'datetime',
         ];
     }
 

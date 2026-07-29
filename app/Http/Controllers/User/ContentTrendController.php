@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\User;
 
 use App\Http\Controllers\Controller;
+use App\Services\ContentSources\ContentTrendDashboardService;
 use App\Services\ContentSources\TikHubTrendDiscoveryService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -13,11 +14,28 @@ class ContentTrendController extends Controller
     public function index(Request $request): JsonResponse
     {
         $data = $request->validate([
-            'platform' => 'required|in:xiaohongshu,douyin',
+            'platform' => 'nullable|in:xiaohongshu,douyin',
+            'platforms' => 'nullable|string|max:500',
             'list_type' => 'nullable|in:hot,inspiration,rising,search',
             'refresh' => 'nullable|boolean',
         ]);
         try {
+            if (empty($data['platform'])) {
+                $platforms = collect(explode(',', (string) ($data['platforms'] ?? '')))
+                    ->map(fn (string $platform) => trim($platform))
+                    ->filter()
+                    ->unique()
+                    ->values()
+                    ->all();
+
+                return $this->Success(
+                    app(ContentTrendDashboardService::class)->dashboard(
+                        (bool) ($data['refresh'] ?? false),
+                        $platforms
+                    )
+                );
+            }
+
             $service = app(TikHubTrendDiscoveryService::class);
             $result = ($data['refresh'] ?? false)
                 ? $service->refresh($data['platform'], $data['list_type'] ?? 'hot')

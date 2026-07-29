@@ -52,6 +52,7 @@ class UserTransaction extends Model
     public const TransactionType_Voice = 8;
     public const TransactionType_ContentMaterial = 9;
     public const TransactionType_ReferralReward = 10;
+    public const TransactionType_XhsAssistantSubscription = 11;
 
     public const TransactionType_List = [
         self::TransactionType_AgentSharing => '代理商分成',
@@ -63,6 +64,7 @@ class UserTransaction extends Model
         self::TransactionType_Voice => '语音生成扣费',
         self::TransactionType_ContentMaterial => '素材中心扣费',
         self::TransactionType_ReferralReward => '推荐奖励',
+        self::TransactionType_XhsAssistantSubscription => '小红书助手会员',
     ];
 
     public function user()

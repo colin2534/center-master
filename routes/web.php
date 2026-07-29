@@ -65,6 +65,7 @@ Route::post('/v1/chat/completions', '\App\Http\Controllers\Gateway\OpenAiGateway
 Route::post('/user/image-studio/generate', '\App\Http\Controllers\User\ImageStudioController@generate')->middleware('auth:web');
 Route::get('/user/image-studio/results/{requestId}', '\App\Http\Controllers\User\ImageStudioController@result')->middleware('auth:web');
 Route::post('/v1/images/edits', '\App\Http\Controllers\Gateway\OpenAiGatewayController@imageEdits');
+Route::get('/v1/xhs-assistant/profile', '\App\Http\Controllers\Gateway\XhsAssistantAccessController@profile');
 Route::post('/payment/shouqianba/notify', '\App\Http\Controllers\Payment\ShouqianbaNotifyController');
 Route::view('/payment/shouqianba/return', 'payment.shouqianba-return');
 // 该组内所有接口都要求登录才能访问
@@ -86,6 +87,9 @@ Route::group([
     $router->post('/api-keys/{id}/reset', 'ApiKeyController@reset')->where('id', '[0-9]+');
     $router->delete('/api-keys/{id}', 'ApiKeyController@destroy')->where('id', '[0-9]+');
     $router->get('/api-usage', 'ApiKeyController@usage');
+    $router->get('/xhs-assistant/subscription', 'XhsAssistantSubscriptionController@show');
+    $router->post('/xhs-assistant/subscription', 'XhsAssistantSubscriptionController@purchase');
+    $router->post('/xhs-assistant/authorization', 'XhsAssistantSubscriptionController@authorization');
 
     $router->get('/index', 'Index@index'); // 用户中心首页数据
 

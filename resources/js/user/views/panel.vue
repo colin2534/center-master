@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import axios from 'axios';
-import { Bot, Camera, ChevronDown, Clock, Database, FileText, FolderOpen, Home, Image, KeyRound, LibraryBig, LogOut, Menu as MenuIcon, MessageCircle, Mic2, Package, PenTool, Radar, Settings, Sparkles, Smartphone, User, Users, Video, Wallet, X } from 'lucide-vue-next';
+import { Bot, Camera, ChevronDown, Clock, Database, Download, FileText, FolderOpen, Home, Image, KeyRound, LibraryBig, LogOut, Menu as MenuIcon, MessageCircle, Mic2, Package, PenTool, Radar, Settings, Sparkles, Smartphone, User, Users, Video, Wallet, X } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Account } from '@/user/account';
@@ -34,7 +34,7 @@ const menuItems: MenuItem[] = [
     icon: LibraryBig,
     children: [
       { title: '对标抖音', icon: Users, route: '/materials/douyin-benchmarks' },
-      { title: '对标小红书', icon: Users, route: '/materials/xiaohongshu-benchmarks' },
+      { title: '小红书采集助手', icon: Download, route: '/materials/xiaohongshu-benchmarks' },
       { title: '对标公众号', icon: FileText, route: '/materials/wechat-benchmarks' },
       { title: '热点发现', icon: Radar, route: '/materials/trends' },
       { title: '素材库', icon: FolderOpen, route: '/materials/library' },
