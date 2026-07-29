@@ -170,6 +170,7 @@ rsync -az $RsyncDryRun \
   --exclude='database/*.sqlite' \
   --exclude='database/*.sqlite-*' \
   --exclude='public/hot' \
+  --exclude='public/uploads/' \
   --exclude='public/storage/' \
   --exclude='get())' \
   --exclude="get(['id" \
