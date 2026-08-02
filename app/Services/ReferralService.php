@@ -12,9 +12,10 @@ class ReferralService
 {
     public const RECHARGE_REWARD_AMOUNT = 2.00;
 
-    public function bindReferrer(User $user, int $referrerUserId): void
+    public function bindReferrerByCode(User $user, ?string $referralCode): void
     {
-        if ($referrerUserId <= 0 || (int) $user->id === $referrerUserId) {
+        $referralCode = strtoupper(trim((string) $referralCode));
+        if ($referralCode === '') {
             return;
         }
 
@@ -22,12 +23,25 @@ class ReferralService
             return;
         }
 
-        if (! User::query()->where('id', $referrerUserId)->exists()) {
+        $referrer = User::query()->where('referral_code', $referralCode)->first();
+        if (! $referrer || (int) $user->id === (int) $referrer->id) {
             return;
         }
 
-        $user->referrer_user_id = $referrerUserId;
+        $user->referrer_user_id = $referrer->id;
         $user->save();
+    }
+
+    public function ensureCode(User $user): string
+    {
+        if ($user->referral_code) {
+            return (string) $user->referral_code;
+        }
+
+        $user->referral_code = User::generateReferralCode();
+        $user->save();
+
+        return (string) $user->referral_code;
     }
 
     public function rewardRecharge(Order $order): ?UserTransaction

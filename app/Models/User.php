@@ -11,6 +11,31 @@ class User extends Model implements AuthenticatableContract
 {
     use Authenticatable;
 
+    private const REFERRAL_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+    protected static function booted(): void
+    {
+        static::creating(function (User $user) {
+            if (! $user->referral_code) {
+                $user->referral_code = self::generateReferralCode();
+            }
+        });
+    }
+
+    public static function generateReferralCode(): string
+    {
+        do {
+            $code = '';
+            $lastIndex = strlen(self::REFERRAL_CODE_ALPHABET) - 1;
+
+            for ($index = 0; $index < 8; $index++) {
+                $code .= self::REFERRAL_CODE_ALPHABET[random_int(0, $lastIndex)];
+            }
+        } while (self::query()->where('referral_code', $code)->exists());
+
+        return $code;
+    }
+
     protected $fillable = [
         'name',
         'phone',
@@ -19,6 +44,7 @@ class User extends Model implements AuthenticatableContract
         'nick_name',
         'referrer_user_id',
         'referral_reward_total',
+        'referral_code',
         'testcard_logo_file_id',
         'testcard_info_form',
     ];

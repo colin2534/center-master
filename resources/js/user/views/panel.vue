@@ -92,6 +92,7 @@ const menuItems: MenuItem[] = [
         icon: Mic2,
         children: [
           { title: '数字人形象', route: '/tools/digital-human/avatar' },
+          { title: '口播工作台', route: '/tools/digital-human/talking-head' },
           { title: '数字人合成', route: '/tools/digital-human/synthesis' },
         ],
       },

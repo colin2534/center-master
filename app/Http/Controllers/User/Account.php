@@ -13,6 +13,7 @@ use App\Services\CacheKey;
 use App\Services\ApiKeyProvisioner;
 use App\Services\ReferralService;
 use Darabonba\OpenApi\Models\Config;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -21,6 +22,19 @@ use Illuminate\Support\Facades\Log;
 
 class Account extends Controller
 {
+    public function referralRedirect(Request $request, string $code): RedirectResponse
+    {
+        $referrer = User::query()
+            ->where('referral_code', strtoupper($code))
+            ->first();
+
+        if ($referrer) {
+            $request->session()->put('referral_code', $referrer->referral_code);
+        }
+
+        return redirect('/user#/account/login');
+    }
+
     public function getCode(Request $request): JsonResponse
     {
         $rules = [
@@ -84,7 +98,6 @@ class Account extends Controller
             $validated = $request->validate([
                 'phone' => 'required|regex:/^1[3-9]\d{9}$/',
                 'code' => 'required|array',
-                'share' => 'nullable|numeric',
             ], [
                 'phone.required' => '请输入手机号',
                 'phone.regex' => '手机号格式不正确',
@@ -94,7 +107,7 @@ class Account extends Controller
 
             $phone = $validated['phone'];
             $code = $validated['code'];
-            $share = (int) ($validated['share'] ?? 0);
+            $referralCode = $request->session()->get('referral_code');
 
             $cachedCode = Cache::get(CacheKey::UserLoginSendCode.$phone);
             if (! $cachedCode) {
@@ -114,10 +127,11 @@ class Account extends Controller
             }
 
             if ($isNewUser) {
-                app(ReferralService::class)->bindReferrer($user, $share);
+                app(ReferralService::class)->bindReferrerByCode($user, $referralCode);
             }
 
             Cache::forget(CacheKey::UserLoginSendCode.$phone);
+            $request->session()->forget('referral_code');
 
             Auth::guard('web')->login($user, true);
             $request->session()->regenerate();
@@ -130,6 +144,7 @@ class Account extends Controller
                 'group_id' => $user->group_id,
                 'referrer_user_id' => $user->referrer_user_id,
                 'referral_reward_total' => (float) ($user->referral_reward_total ?? 0),
+                'referral_code' => $user->referral_code,
                 'share_link' => $this->shareLink($request, $user),
             ], '登录成功');
         } catch (\Throwable $exception) {
@@ -171,6 +186,7 @@ class Account extends Controller
             'group_name' => $user->group_id ? ($group?->name ?? '注册会员') : '注册会员',
             'referrer_user_id' => $user->referrer_user_id,
             'referral_reward_total' => (float) ($user->referral_reward_total ?? 0),
+            'referral_code' => $user->referral_code,
             'share_link' => $this->shareLink($request, $user),
             'wallet' => [
                 'balance' => $wallet->balance ?? 0,
@@ -288,7 +304,9 @@ class Account extends Controller
 
     private function shareLink(Request $request, User $user): string
     {
-        return rtrim($request->getSchemeAndHttpHost(), '/').'/user#/account/login?share='.(int) $user->id;
+        $code = app(ReferralService::class)->ensureCode($user);
+
+        return rtrim($request->getSchemeAndHttpHost(), '/').'/r/'.$code;
     }
 }
 

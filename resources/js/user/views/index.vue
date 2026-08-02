@@ -29,7 +29,7 @@ const loading = ref(false);
 const copied = ref(false);
 
 const balance = computed(() => Number(Account.info.wallet?.balance || 0));
-const shareLink = computed(() => Account.info.share_link || `${window.location.origin}/user#/account/login?share=${Account.info.user_id || ''}`);
+const shareLink = computed(() => Account.info.share_link || '');
 const referralReward = computed(() => Number(Account.info.referral_reward_total || 0));
 const completedRecords = computed(() => records.value.filter((record) => record.status === 2));
 const totalRecentCost = computed(() => completedRecords.value.reduce((sum, record) => sum + Number(record.cost || 0), 0));

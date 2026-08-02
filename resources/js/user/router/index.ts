@@ -88,7 +88,13 @@ const router = createRouter({
 
         {
           path: 'tools/digital-human',
-          redirect: '/tools/digital-human/synthesis',
+          redirect: '/tools/digital-human/talking-head',
+        },
+        {
+          path: 'tools/digital-human/talking-head',
+          name: 'TalkingHeadWorkbench',
+          component: () => import('../views/tools/TalkingHeadWorkbench.vue'),
+          meta: { title: '口播工作台' },
         },
         {
           path: 'tools/digital-human/avatar',

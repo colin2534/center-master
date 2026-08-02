@@ -29,20 +29,7 @@ export default defineComponent({
         timer: 0 as number | ReturnType<typeof setInterval>,
       },
       loading: false,
-      share: 0,
     };
-  },
-  created() {
-    if (this.$route.query?.share && Number(this.$route.query.share)) {
-      this.share = Number(this.$route.query.share);
-      localStorage.setItem('user_share', String(this.share));
-      return;
-    }
-
-    const savedShare = localStorage.getItem('user_share');
-    if (savedShare) {
-      this.share = Number(savedShare);
-    }
   },
   async mounted() {
     const res = await AESGenerateKey();
@@ -152,7 +139,6 @@ export default defineComponent({
           data: {
             phone: this.form.phone,
             code: await AESEncrypt(this.aesKey as CryptoKey, this.form.code),
-            share: this.share,
           },
         },
         (response) => {

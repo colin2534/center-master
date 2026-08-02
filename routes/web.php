@@ -7,6 +7,8 @@ use Illuminate\Support\Facades\Route;
 
 // ------------------------------- 基础路由
 Route::get('/', fn() => redirect('/user'));
+Route::get('/r/{code}', '\App\Http\Controllers\User\Account@referralRedirect')
+    ->where('code', '[A-Z2-9]{8}');
 // 本地测试专用接口
 if (class_exists(\App\Http\Controllers\TestCode\Lihz::class)) {
     Route::get('testCode/lihz', 'App\Http\Controllers\TestCode\Lihz@index');
@@ -179,6 +181,15 @@ Route::group([
     $router->get('/digital-human/voices', 'DigitalHumanController@voices');
     $router->post('/digital-human/videos', 'DigitalHumanController@create');
     $router->get('/digital-human/videos/{videoId}', 'DigitalHumanController@status')->where('videoId', '[A-Za-z0-9_\\-]+');
+    $router->get('/talking-head-projects', 'TalkingHeadProjectController@index');
+    $router->post('/talking-head-projects', 'TalkingHeadProjectController@store');
+    $router->get('/talking-head-projects/{id}', 'TalkingHeadProjectController@show')->where('id', '[0-9]+');
+    $router->put('/talking-head-projects/{id}', 'TalkingHeadProjectController@update')->where('id', '[0-9]+');
+    $router->delete('/talking-head-projects/{id}', 'TalkingHeadProjectController@destroy')->where('id', '[0-9]+');
+    $router->post('/talking-head-projects/{id}/upload', 'TalkingHeadProjectController@upload')->where('id', '[0-9]+');
+    $router->post('/talking-head-projects/{id}/rewrite', 'TalkingHeadProjectController@rewrite')->where('id', '[0-9]+');
+    $router->post('/talking-head-projects/{id}/transcribe', 'TalkingHeadProjectController@transcribe')->where('id', '[0-9]+');
+    $router->post('/talking-head-projects/{id}/motion-plan', 'TalkingHeadProjectController@planMotion')->where('id', '[0-9]+');
     $router->post('/storybook-video/bgm', 'StorybookVideoController@uploadBgm');
     $router->post('/storybook-video/assemble', 'StorybookVideoController@assemble');
     $router->post('/storybook-video/package-assets', 'StorybookVideoController@packageAnimatedAssets');
