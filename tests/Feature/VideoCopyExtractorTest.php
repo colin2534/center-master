@@ -106,6 +106,54 @@ class VideoCopyExtractorTest extends TestCase
             ->count());
     }
 
+    public function test_it_reuses_a_benchmark_material_with_the_same_platform_work_id(): void
+    {
+        config()->set('services.tikhub.api_key', 'test-key');
+        config()->set('services.tikhub.base_url', 'https://example.test');
+        Http::fake([
+            'example.test/api/v1/hybrid/video_data*' => Http::response([
+                'code' => 200,
+                'data' => $this->douyinPayload(),
+            ]),
+        ]);
+
+        $user = User::query()->create(['phone' => '13800990506', 'nick_name' => 'Dedupe User']);
+        UserWallet::query()->create(['id' => $user->id, 'balance' => 10]);
+        $existing = ContentMaterial::query()->create([
+            'user_id' => $user->id,
+            'source_platform' => 'douyin',
+            'source_method' => 'benchmark_account',
+            'external_id' => 'douyin-video-1',
+            'source_url' => 'https://www.douyin.com/video/douyin-video-1',
+            'content_type' => 'video',
+            'status' => 'library',
+            'title' => 'Existing benchmark material',
+            'transcription_status' => 'completed',
+            'transcript' => 'Existing transcript',
+        ]);
+
+        $response = $this->actingAs($user, 'web')->postJson('/user/video-copy-extractor', [
+            'share_text' => 'https://v.douyin.com/a-new-share-link/',
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('status', 'success')
+            ->assertJsonPath('data.reused', true)
+            ->assertJsonPath('data.material.id', $existing->id);
+
+        $this->assertSame(1, ContentMaterial::query()->where('user_id', $user->id)->count());
+        $this->assertNotNull($existing->fresh()->link_extracted_at);
+        $this->assertSame(0, UserTransaction::query()
+            ->where('user_id', $user->id)
+            ->where('price', '0.0200')
+            ->count());
+
+        $this->actingAs($user, 'web')->getJson('/user/video-copy-extractor')
+            ->assertOk()
+            ->assertJsonCount(1, 'data.items')
+            ->assertJsonPath('data.items.0.id', $existing->id);
+    }
+
     public function test_it_downloads_a_cached_video_through_the_site(): void
     {
         $user = User::query()->create(['phone' => '13800990505', 'nick_name' => 'Download User']);

@@ -8,9 +8,12 @@ use App\Models\ContentMaterial;
 use App\Services\ContentMaterials\ContentMaterialBillingService;
 use App\Services\ContentMaterials\SharedVideoLinkService;
 use App\Support\BackgroundArtisan;
+use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use RuntimeException;
+use Throwable;
 
 class VideoCopyExtractorController extends Controller
 {
@@ -18,7 +21,9 @@ class VideoCopyExtractorController extends Controller
     {
         $items = ContentMaterial::query()
             ->where('user_id', (int) $request->user('web')->id)
-            ->where('source_method', 'link')
+            ->where(function ($query) {
+                $query->where('source_method', 'link')->orWhereNotNull('link_extracted_at');
+            })
             ->where('content_type', 'video')
             ->with('folder:id,name,color')
             ->latest('id')
@@ -56,8 +61,22 @@ class VideoCopyExtractorController extends Controller
                     (string) $material->id, (string) $userId, '--transcribe',
                 ]);
             }
+        } catch (QueryException $exception) {
+            Log::error('Video copy extraction failed.', [
+                'user_id' => $userId,
+                'exception' => $exception,
+            ]);
+
+            return $this->Error('视频解析暂时未完成，请稍后重试；不会重复扣费。');
         } catch (RunException|RuntimeException $exception) {
             return $this->Error($exception->getMessage());
+        } catch (Throwable $exception) {
+            Log::error('Video copy extraction failed.', [
+                'user_id' => $userId,
+                'exception' => $exception,
+            ]);
+
+            return $this->Error('视频解析暂时未完成，请稍后重试；不会重复扣费。');
         }
 
         return $this->Success([

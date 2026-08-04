@@ -51,6 +51,18 @@ function upsertHistory(item: Material) {
   else history.value.unshift(item);
 }
 
+function safeErrorMessage(error: any, fallback: string) {
+  const message = error?.response?.data?.message || error?.message;
+  if (typeof message !== 'string') return fallback;
+
+  const normalized = message.trim();
+  if (!normalized || normalized.length > 240 || normalized.includes('SQLSTATE') || normalized.startsWith('{') || normalized.startsWith('[')) {
+    return fallback;
+  }
+
+  return normalized;
+}
+
 async function loadHistory() {
   historyLoading.value = true;
   try {
@@ -81,7 +93,7 @@ async function extractVideo() {
     notice.value = response.data?.message || '视频已解析。';
     if (isTranscribing.value) schedulePolling(1500);
   } catch (error: any) {
-    errorMessage.value = error?.response?.data?.message || error?.message || '视频解析失败，请检查链接后重试。';
+    errorMessage.value = safeErrorMessage(error, '视频解析暂时未完成，请稍后重试；不会重复扣费。');
   } finally {
     loading.value = false;
   }

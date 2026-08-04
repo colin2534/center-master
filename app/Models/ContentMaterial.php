@@ -13,7 +13,7 @@ class ContentMaterial extends Model
         'content_type', 'status', 'title', 'original_text', 'transcript', 'transcription_task_id', 'transcription_status', 'transcription_error', 'cleaned_text', 'transcript_segments', 'ai_analysis',
         'author_name', 'author_external_id', 'author_avatar_url', 'author_url', 'cover_url', 'media_url',
         'duration_seconds', 'hashtags', 'tags', 'metrics', 'source_payload', 'published_at',
-        'first_collected_at', 'last_synced_at', 'reviewed_at', 'transcribed_at',
+        'first_collected_at', 'last_synced_at', 'link_extracted_at', 'reviewed_at', 'transcribed_at',
     ];
 
     protected function casts(): array
@@ -28,6 +28,7 @@ class ContentMaterial extends Model
             'published_at' => 'datetime',
             'first_collected_at' => 'datetime',
             'last_synced_at' => 'datetime',
+            'link_extracted_at' => 'datetime',
             'reviewed_at' => 'datetime',
             'transcribed_at' => 'datetime',
             'duration_seconds' => 'integer',
@@ -87,6 +88,7 @@ class ContentMaterial extends Model
             'published_at' => $this->localDateTime($this->published_at),
             'first_collected_at' => $this->localDateTime($this->first_collected_at),
             'last_synced_at' => $this->localDateTime($this->last_synced_at),
+            'link_extracted_at' => $this->localDateTime($this->link_extracted_at),
             'reviewed_at' => $this->localDateTime($this->reviewed_at),
             'created_at' => $this->localDateTime($this->created_at),
             'updated_at' => $this->localDateTime($this->updated_at),

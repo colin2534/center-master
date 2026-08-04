@@ -26,6 +26,9 @@ class SharedVideoLinkService
             ->first();
 
         if ($existing) {
+            if (!$existing->link_extracted_at) {
+                $existing->forceFill(['link_extracted_at' => now()])->save();
+            }
             return ['material' => $existing->fresh(), 'reused' => true];
         }
 
@@ -50,11 +53,12 @@ class SharedVideoLinkService
             'aweme_id', 'note_id', 'photo_id', 'photoId', 'video_id', 'id', 'item_id',
         ]) ?: hash('sha256', $url));
 
-        $material = ContentMaterial::query()->create([
+        $material = ContentMaterial::query()->firstOrCreate([
             'user_id' => $userId,
             'source_platform' => $platform,
-            'source_method' => 'link',
             'external_id' => $externalId,
+        ], [
+            'source_method' => 'link',
             'source_url' => $url,
             'content_type' => 'video',
             'status' => 'inbox',
@@ -72,7 +76,16 @@ class SharedVideoLinkService
             'transcription_status' => 'pending',
             'first_collected_at' => now(),
             'last_synced_at' => now(),
+            'link_extracted_at' => now(),
         ]);
+
+        if (!$material->wasRecentlyCreated) {
+            if (!$material->link_extracted_at) {
+                $material->forceFill(['link_extracted_at' => now()])->save();
+            }
+
+            return ['material' => $material->fresh(), 'reused' => true];
+        }
 
         $this->billing->chargeLinkExtraction($userId, (int) $material->id);
 
