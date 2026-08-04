@@ -147,6 +147,8 @@ Route::group([
     $router->get('/local-materials/{source}/{id}/image/{index}', 'LocalMaterialController@image')->where(['source' => '[a-zA-Z0-9_-]+', 'id' => '[a-zA-Z0-9_-]+', 'index' => '[0-9]+']);
 
     // 素材中心：站内长期沉淀的对标、热点与手动收录素材。
+    $router->get('/video-copy-extractor', 'VideoCopyExtractorController@index');
+    $router->post('/video-copy-extractor', 'VideoCopyExtractorController@store');
     $router->get('/content-materials', 'ContentMaterialController@index');
     $router->post('/content-materials', 'ContentMaterialController@store');
     $router->post('/content-materials/{id}/preview-cache', 'ContentMaterialController@preparePreview')->where('id', '[0-9]+');

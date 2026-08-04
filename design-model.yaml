@@ -1,0 +1,41 @@
+product: jingbei-new-media-workbench
+register: product
+personality: [clear, capable, warm, quietly-modern]
+palette:
+  canvas: "#f3f8f9"
+  surface: "#fbfdfd"
+  surface_muted: "#eaf2f3"
+  ink: "#102a31"
+  ink_muted: "#60767b"
+  border: "rgba(16, 71, 82, 0.12)"
+  accent: "#087f8c"
+  accent_hover: "#066c77"
+  accent_soft: "#d9f0f2"
+  success: "#16805f"
+  warning: "#a65f16"
+  danger: "#b93838"
+typography:
+  family: "Inter, PingFang SC, Microsoft YaHei, sans-serif"
+  page_title_px: 28
+  panel_title_px: 18
+  body_px: 14
+  letter_spacing: 0
+shape:
+  card_radius_px: 8
+  control_radius_px: 6
+  icon_button_px: 36
+motion:
+  duration_fast_ms: 160
+  duration_page_ms: 360
+  properties: [transform, opacity, border-color, box-shadow]
+  reduced_motion_required: true
+responsive:
+  acceptance_widths_px: [1440, 1024, 390]
+  mobile_breakpoint_px: 760
+  tablet_breakpoint_px: 1100
+rules:
+  - Product pages prioritize scanability and repeated action.
+  - Use Lucide icons for familiar controls.
+  - Do not use purple gradients, decorative orbs, or nested cards.
+  - Do not scale font size with viewport width.
+  - Text and controls must not overlap at any acceptance width.

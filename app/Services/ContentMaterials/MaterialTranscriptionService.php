@@ -39,22 +39,24 @@ class MaterialTranscriptionService
         ])->save();
 
         try {
-            if (!$this->downloadSourceAudio($material, $audio)) {
-                if (!$this->mediaCache->isCached($material)) {
-                    $this->mediaCache->cache($material);
-                    $material = $material->fresh();
-                }
+            if (!$this->extractRemoteVideoAudio($material, $audio)) {
+                if (!$this->downloadSourceAudio($material, $audio)) {
+                    if (!$this->mediaCache->isCached($material)) {
+                        $this->mediaCache->cache($material);
+                        $material = $material->fresh();
+                    }
 
-                if (!$this->mediaCache->isCached($material)) {
-                    throw new RuntimeException('视频缓存暂时未完成，请稍后重试。');
-                }
+                    if (!$this->mediaCache->isCached($material)) {
+                        throw new RuntimeException('视频音轨暂时无法提取，请稍后重试。');
+                    }
 
-                copy($this->mediaCache->path($material), $video);
-                $process = new Process(['ffmpeg', '-y', '-i', $video, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '64k', $audio]);
-                $process->setTimeout(150)->run();
+                    copy($this->mediaCache->path($material), $video);
+                    $process = new Process(['ffmpeg', '-y', '-i', $video, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '64k', $audio]);
+                    $process->setTimeout(150)->run();
 
-                if (!$process->isSuccessful() || !is_file($audio) || filesize($audio) < 256) {
-                    throw new RuntimeException('视频音轨暂时无法提取，请稍后重试。');
+                    if (!$process->isSuccessful() || !is_file($audio) || filesize($audio) < 256) {
+                        throw new RuntimeException('视频音轨暂时无法提取，请稍后重试。');
+                    }
                 }
             }
 
@@ -187,5 +189,27 @@ class MaterialTranscriptionService
         }
 
         return array_values(array_unique($urls));
+    }
+
+    private function extractRemoteVideoAudio(ContentMaterial $material, string $audioPath): bool
+    {
+        if (!filled($material->media_url)) {
+            return false;
+        }
+
+        @unlink($audioPath);
+        $referer = $material->source_platform === 'douyin' ? 'https://www.douyin.com/' : (string) $material->source_url;
+        $headers = "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36\r\n";
+        if ($referer !== '') {
+            $headers .= "Referer: {$referer}\r\n";
+        }
+
+        $process = new Process([
+            'ffmpeg', '-y', '-headers', $headers, '-i', (string) $material->media_url,
+            '-vn', '-ac', '1', '-ar', '16000', '-b:a', '64k', $audioPath,
+        ]);
+        $process->setTimeout(120)->run();
+
+        return $process->isSuccessful() && is_file($audioPath) && filesize($audioPath) > 256;
     }
 }

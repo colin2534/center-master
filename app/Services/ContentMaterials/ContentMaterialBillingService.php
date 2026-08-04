@@ -40,6 +40,13 @@ class ContentMaterialBillingService
         return $amount;
     }
 
+    public function chargeLinkExtraction(int $userId, int $materialId): void
+    {
+        $this->charge($userId, self::MATERIAL_SYNC_FEE, '视频链接解析', [
+            'source' => 'content_materials', 'action' => 'video_link_extract', 'content_material_id' => $materialId,
+        ]);
+    }
+
     public function chargeTranscription(int $userId, int $materialId): void
     {
         $this->charge($userId, self::TRANSCRIPTION_FEE, '素材口播转录', [

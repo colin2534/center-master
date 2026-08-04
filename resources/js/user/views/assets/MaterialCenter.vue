@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardPlus,
+  Download,
   ExternalLink,
   FileText,
   FolderOpen,
@@ -421,7 +422,6 @@ onMounted(async () => {
                   :src="activePreviewSrc"
                   :poster="selected.cover_url"
                   controls
-                  controlsList="nodownload"
                   preload="metadata"
                   class="h-full w-full bg-slate-950 object-contain"
                   @error="previewFailed = true"
@@ -440,7 +440,10 @@ onMounted(async () => {
               </div>
               <div class="mt-2 flex items-center justify-between gap-3">
                 <p class="text-xs text-slate-400">优先直接播放原视频地址；站内缓存完成后会自动切换为稳定预览。</p>
-                <button v-if="previewStatus === 'failed' || previewFailed" class="text-xs font-bold text-cyan-700" @click="resetPreview(); preparePreview()">重新缓存</button>
+                <div class="flex shrink-0 items-center gap-3">
+                  <a v-if="activePreviewSrc" :href="activePreviewSrc" target="_blank" class="inline-flex items-center gap-1 text-xs font-bold text-cyan-700"><Download :size="14" />下载视频</a>
+                  <button v-if="previewStatus === 'failed' || previewFailed" class="text-xs font-bold text-cyan-700" @click="resetPreview(); preparePreview()">重新缓存</button>
+                </div>
               </div>
             </section>
             <p v-else-if="selected.media_url" class="rounded-lg bg-amber-50 p-3 text-xs text-amber-800">当前视频地址暂时无法在站内预览，可打开原作品查看。</p>

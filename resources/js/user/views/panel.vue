@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import axios from 'axios';
-import { Bot, Camera, ChevronDown, Clock, Database, Download, FileText, FolderOpen, Home, Image, KeyRound, LibraryBig, LogOut, Menu as MenuIcon, MessageCircle, Mic2, Package, PenTool, Radar, Settings, Sparkles, Smartphone, User, Users, Video, Wallet, X } from 'lucide-vue-next';
+import { Bot, Camera, ChevronDown, Clock, Database, Download, FileText, FolderOpen, Home, Image, KeyRound, LibraryBig, LogOut, Menu as MenuIcon, MessageCircle, Mic2, Package, Radar, Settings, Sparkles, Smartphone, User, Users, Video, Wallet, X } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Account } from '@/user/account';
@@ -33,6 +33,7 @@ const menuItems: MenuItem[] = [
     title: '素材中心',
     icon: LibraryBig,
     children: [
+      { title: '视频文案提取', icon: FileText, route: '/materials/video-copy-extractor' },
       { title: '对标抖音', icon: Users, route: '/materials/douyin-benchmarks' },
       { title: '小红书采集助手', icon: Download, route: '/materials/xiaohongshu-benchmarks' },
       { title: '对标公众号', icon: FileText, route: '/materials/wechat-benchmarks' },
@@ -105,7 +106,6 @@ const menuItems: MenuItem[] = [
           { title: '声音广场', route: '/tools/voice-gallery' },
         ],
       },
-      { title: '文案爬取和对标创作', icon: PenTool, route: '/ai/workflow?type=copywriting_extract' },
       { title: 'AI客服', icon: MessageCircle, route: '/tools/wechat-service' },
     ],
   },

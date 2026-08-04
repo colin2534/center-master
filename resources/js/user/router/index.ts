@@ -20,6 +20,7 @@ const router = createRouter({
 
         { path: 'assets/product', name: 'ProductAssets', component: () => import('../views/ai/workflow/personal-info/Index.vue'), meta: { title: '产品资产' } },
         { path: 'assets/materials', redirect: '/materials/library' },
+        { path: 'materials/video-copy-extractor', name: 'VideoCopyExtractor', component: () => import('../views/assets/VideoCopyExtractor.vue'), meta: { title: '视频文案提取' } },
         { path: 'materials/library', name: 'ContentMaterialCenter', component: () => import('../views/assets/MaterialCenter.vue'), meta: { title: '素材库' } },
         { path: 'materials/benchmarks', redirect: '/materials/douyin-benchmarks' },
         {
