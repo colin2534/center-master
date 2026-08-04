@@ -2,6 +2,7 @@
 import axios from 'axios';
 import {
   BookOpen,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   ClipboardPlus,
@@ -13,6 +14,7 @@ import {
   LibraryBig,
   LoaderCircle,
   MoreHorizontal,
+  PenLine,
   Play,
   Search,
   Trash2,
@@ -50,6 +52,8 @@ const router = useRouter();
 const loading = ref(false);
 const saving = ref(false);
 const errorMessage = ref('');
+const successMessage = ref('');
+const importingIds = ref<number[]>([]);
 const materials = ref<Material[]>([]);
 const folders = ref<Folder[]>([]);
 const folderId = ref<string | number>('all');
@@ -245,6 +249,25 @@ function useForStorybook(item: Material) {
   router.push({ path: '/tools/animated-storybook-video', query: { material: String(item.id) } });
 }
 
+function createCopywriting(item: Material) {
+  router.push({ path: '/copywriting/create', query: { material: String(item.id) } });
+}
+
+async function directToCopywriting(item: Material) {
+  if (importingIds.value.includes(item.id)) return;
+  importingIds.value = [...importingIds.value, item.id];
+  errorMessage.value = '';
+  successMessage.value = '';
+  try {
+    const response = await axios.post('/user/copywriting-documents/direct-import', { material_id: item.id });
+    successMessage.value = response.data?.message || '已加入文案库，可在文案中心继续编辑和使用。';
+  } catch (error: any) {
+    errorMessage.value = error?.response?.data?.message || '加入文案库失败，请稍后重试。';
+  } finally {
+    importingIds.value = importingIds.value.filter((id) => id !== item.id);
+  }
+}
+
 let timer: number | undefined;
 watch(keyword, () => {
   clearTimeout(timer);
@@ -275,6 +298,7 @@ onMounted(async () => {
     </header>
 
     <p v-if="errorMessage" class="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-bold text-rose-700">{{ errorMessage }}</p>
+    <p v-if="successMessage" class="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-bold text-emerald-700"><CheckCircle2 :size="16" />{{ successMessage }}</p>
 
     <section class="border border-slate-200 bg-white">
       <div class="flex flex-col gap-3 border-b border-slate-100 p-4 xl:flex-row xl:items-center xl:justify-between">
@@ -320,7 +344,7 @@ onMounted(async () => {
         <article
           v-for="item in materials"
           :key="item.id"
-          class="grid grid-cols-[52px_minmax(0,1fr)_auto] gap-3 p-4 transition hover:bg-slate-50 md:grid-cols-[56px_minmax(0,1fr)_130px_140px_auto] md:items-center"
+          class="grid grid-cols-[52px_minmax(0,1fr)] gap-3 p-4 transition hover:bg-slate-50 md:grid-cols-[56px_minmax(0,1fr)_120px_130px_250px] md:items-center"
         >
           <button class="grid h-13 w-13 place-items-center overflow-hidden rounded-md bg-slate-100 text-slate-400" @click="openDetail(item)">
             <img v-if="item.cover_url" :src="item.cover_url" class="h-full w-full object-cover" />
@@ -340,7 +364,15 @@ onMounted(async () => {
             <span>藏 {{ compact(item.metrics?.collects) }}</span>
             <span>评 {{ compact(item.metrics?.comments) }}</span>
           </div>
-          <button class="rounded-md border border-slate-200 p-2 text-slate-500 hover:bg-white hover:text-slate-900" @click="openDetail(item)"><MoreHorizontal :size="16" /></button>
+          <div class="col-span-2 flex flex-wrap items-center justify-end gap-2 md:col-span-1 md:flex-nowrap">
+            <button class="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:border-cyan-300 hover:text-cyan-700 disabled:opacity-50" :disabled="importingIds.includes(item.id)" @click="directToCopywriting(item)">
+              <LoaderCircle v-if="importingIds.includes(item.id)" class="animate-spin" :size="14" />
+              <CheckCircle2 v-else :size="14" />
+              直接入文案库
+            </button>
+            <button class="inline-flex h-9 items-center gap-1.5 rounded-md bg-cyan-700 px-3 text-xs font-bold text-white hover:bg-cyan-800" @click="createCopywriting(item)"><PenLine :size="14" />创建文案</button>
+            <button class="grid h-9 w-9 shrink-0 place-items-center rounded-md border border-slate-200 text-slate-500 hover:bg-white hover:text-slate-900" title="查看素材详情" @click="openDetail(item)"><MoreHorizontal :size="16" /></button>
+          </div>
         </article>
       </div>
 
@@ -474,7 +506,12 @@ onMounted(async () => {
               <p v-if="selected.transcription_error" class="mt-2 text-xs text-rose-600">{{ selected.transcription_error }}</p>
             </section>
           </div>
-          <footer class="flex gap-2 border-t p-4">
+          <footer class="flex flex-wrap gap-2 border-t p-4">
+            <button class="inline-flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2 text-sm font-bold text-slate-700 disabled:opacity-50" :disabled="importingIds.includes(selected.id)" @click="directToCopywriting(selected)">
+              <LoaderCircle v-if="importingIds.includes(selected.id)" class="animate-spin" :size="16" />
+              <CheckCircle2 v-else :size="16" />直接入文案库
+            </button>
+            <button class="inline-flex items-center gap-2 rounded-md bg-cyan-700 px-3 py-2 text-sm font-bold text-white" @click="createCopywriting(selected)"><PenLine :size="16" />创建文案</button>
             <button class="inline-flex items-center gap-2 rounded-md bg-slate-950 px-3 py-2 text-sm font-bold text-white" @click="useForStorybook(selected)"><BookOpen :size="16" />导入动画绘本</button>
             <button class="ml-auto rounded-md p-2 text-rose-500" @click="deleteMaterial(selected)"><Trash2 :size="17" /></button>
           </footer>

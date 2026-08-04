@@ -19,6 +19,7 @@ const router = createRouter({
         { path: 'ui/preview', name: 'UiDesignPreview', component: () => import('../views/design/UiPreview.vue'), meta: { title: 'UI效果稿' } },
 
         { path: 'assets/product', name: 'ProductAssets', component: () => import('../views/ai/workflow/personal-info/Index.vue'), meta: { title: '产品资产' } },
+        { path: 'assets/products', name: 'ProductManagement', component: () => import('../views/assets/ProductManagement.vue'), meta: { title: '商品管理' } },
         { path: 'assets/materials', redirect: '/materials/library' },
         { path: 'materials/video-copy-extractor', name: 'VideoCopyExtractor', component: () => import('../views/assets/VideoCopyExtractor.vue'), meta: { title: '视频文案提取' } },
         { path: 'materials/library', name: 'ContentMaterialCenter', component: () => import('../views/assets/MaterialCenter.vue'), meta: { title: '素材库' } },
@@ -42,6 +43,8 @@ const router = createRouter({
           meta: { title: '对标公众号', platform: 'wechat' },
         },
         { path: 'materials/trends', name: 'TrendDiscovery', component: () => import('../views/assets/TrendDiscovery.vue'), meta: { title: '热点发现' } },
+        { path: 'copywriting/library', name: 'CopywritingLibrary', component: () => import('../views/copywriting/CopywritingLibrary.vue'), meta: { title: '文案库' } },
+        { path: 'copywriting/create', name: 'CopywritingCreate', component: () => import('../views/copywriting/CopywritingCreate.vue'), meta: { title: '创建文案' } },
         {
           path: 'assets/real-ip',
           name: 'RealIpAssets',

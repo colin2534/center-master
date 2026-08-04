@@ -49,6 +49,12 @@ class ContentMaterial extends Model
         return $this->hasMany(ContentMaterialMetricSnapshot::class);
     }
 
+    public function copywritingDocuments(): \Illuminate\Database\Eloquent\Relations\BelongsToMany
+    {
+        return $this->belongsToMany(CopywritingDocument::class, 'copywriting_document_materials')
+            ->withPivot('position');
+    }
+
     private function localDateTime(mixed $value): ?string
     {
         return $value ? $value->timezone(config('app.local_timezone', 'Asia/Shanghai'))->toDateTimeString() : null;

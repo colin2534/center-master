@@ -16,16 +16,17 @@ type MenuItem = {
 const router = useRouter();
 const route = useRoute();
 const mobileMenuOpen = ref(false);
-const expandedMenus = ref<string[]>(['IP资产库', '素材中心', '内容生产', '私域', '半公域', '公域', '附加小工具', '图片生成', '数字人', '声音克隆']);
+const expandedMenus = ref<string[]>(['资产知识库', '素材中心', '文案中心', '全域营销', '私域', '半公域', '公域', 'AI+新媒体', '图片生成', '数字人', '声音克隆']);
 
 const menuItems: MenuItem[] = [
   { title: '工作台', icon: Home, route: '/' },
   { title: '模型中转', icon: KeyRound, route: '/settings/api-gateway' },
   {
-    title: 'IP资产库',
+    title: '资产知识库',
     icon: Database,
     children: [
       { title: '产品资产', icon: Package, route: '/assets/product' },
+      { title: '商品管理', icon: Package, route: '/assets/products' },
       { title: '真人IP资产', icon: User, route: '/assets/real-ip', badge: '即将上线' },
     ],
   },
@@ -42,7 +43,14 @@ const menuItems: MenuItem[] = [
     ],
   },
   {
-    title: '内容生产',
+    title: '文案中心',
+    icon: FileText,
+    children: [
+      { title: '文案库', icon: FileText, route: '/copywriting/library' },
+    ],
+  },
+  {
+    title: '全域营销',
     icon: Sparkles,
     children: [
       {
@@ -76,7 +84,7 @@ const menuItems: MenuItem[] = [
     ],
   },
   {
-    title: '附加小工具',
+    title: 'AI+新媒体',
     icon: Bot,
     children: [
       { title: '视频生成', icon: Video, route: '/ai/video' },
@@ -115,7 +123,7 @@ const menuItems: MenuItem[] = [
 
 const bottomItems = [
   { title: '工作台', icon: Home, route: '/' },
-  { title: 'IP资产', icon: Database, route: '/assets/product' },
+  { title: '资产', icon: Database, route: '/assets/product' },
   { title: '生成', icon: Sparkles, route: '/ai/workflow' },
   { title: '记录', icon: FileText, route: '/ai/records' },
   { title: '设置', icon: Settings, route: '/settings' },

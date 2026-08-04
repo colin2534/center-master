@@ -165,6 +165,18 @@ Route::group([
     $router->post('/content-material-folders', 'ContentMaterialFolderController@store');
     $router->put('/content-material-folders/{id}', 'ContentMaterialFolderController@update')->where('id', '[0-9]+');
     $router->delete('/content-material-folders/{id}', 'ContentMaterialFolderController@destroy')->where('id', '[0-9]+');
+    $router->get('/products', 'ProductController@index');
+    $router->post('/products', 'ProductController@store');
+    $router->put('/products/{id}', 'ProductController@update')->where('id', '[0-9]+');
+    $router->delete('/products/{id}', 'ProductController@destroy')->where('id', '[0-9]+');
+    $router->get('/copywriting-documents/options', 'CopywritingController@options');
+    $router->post('/copywriting-documents/direct-import', 'CopywritingController@directImport');
+    $router->post('/copywriting-documents/generate', 'CopywritingController@generate');
+    $router->get('/copywriting-documents', 'CopywritingController@index');
+    $router->post('/copywriting-documents', 'CopywritingController@store');
+    $router->get('/copywriting-documents/{id}', 'CopywritingController@show')->where('id', '[0-9]+');
+    $router->put('/copywriting-documents/{id}', 'CopywritingController@update')->where('id', '[0-9]+');
+    $router->delete('/copywriting-documents/{id}', 'CopywritingController@destroy')->where('id', '[0-9]+');
     $router->get('/content-sources', 'ContentSourceController@index');
     $router->post('/content-sources/resolve-wechat', 'ContentSourceController@resolveWechat');
     $router->post('/content-sources', 'ContentSourceController@store');
