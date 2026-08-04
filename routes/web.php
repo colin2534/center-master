@@ -172,6 +172,7 @@ Route::group([
     $router->get('/copywriting-documents/options', 'CopywritingController@options');
     $router->post('/copywriting-documents/direct-import', 'CopywritingController@directImport');
     $router->post('/copywriting-documents/generate', 'CopywritingController@generate');
+    $router->post('/video-workbench/plan', 'VideoWorkbenchController@plan');
     $router->get('/copywriting-documents', 'CopywritingController@index');
     $router->post('/copywriting-documents', 'CopywritingController@store');
     $router->get('/copywriting-documents/{id}', 'CopywritingController@show')->where('id', '[0-9]+');

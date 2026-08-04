@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
+import axios from 'axios';
 import {
   Boxes,
   CheckCircle2,
@@ -126,68 +127,12 @@ const selectedTaskStatus = ref<'all' | TaskStatus>('all');
 const notice = ref('');
 const copywritingImporterOpen = ref(false);
 const importedCopywriting = ref<CopywritingLibraryItem | null>(null);
+const breakdownLoading = ref(false);
 
-const characters = ref<AssetItem[]>([
-  {
-    id: 'char-mom',
-    kind: 'character',
-    name: '妈妈',
-    description: '30-40 岁，高认知家长，重视孩子英语能力，也害怕试错浪费时间。',
-    visual: '居家或通勤状态，干净自然，不要夸张表演感。',
-    aliases: '家长,宝妈',
-    imageUrl: '',
-    locked: true,
-  },
-  {
-    id: 'char-child',
-    kind: 'character',
-    name: '孩子',
-    description: '小学生，课内英语能跟上，但面对真人交流会紧张。',
-    visual: '自然童真，书桌、平板、英语课件场景。',
-    aliases: '小学生,学员',
-    imageUrl: '',
-    locked: true,
-  },
-]);
-
-const scenes = ref<AssetItem[]>([
-  {
-    id: 'scene-home',
-    kind: 'scene',
-    name: '家里学习角',
-    description: '晚上饭后，孩子在书桌前用平板或电脑上外教课。',
-    visual: '温暖室内光，书桌、台灯、平板、英文课件，真实家庭感。',
-    aliases: '书桌,家庭学习',
-    imageUrl: '',
-    locked: true,
-  },
-]);
-
-const props = ref<AssetItem[]>([
-  {
-    id: 'prop-tablet',
-    kind: 'prop',
-    name: '上课平板',
-    description: '展示在线一对一外教课的关键道具。',
-    visual: '屏幕里有外教视频窗口和英文互动课件，但不要出现真实品牌。',
-    aliases: '电脑,微信上课',
-    imageUrl: '',
-    locked: true,
-  },
-]);
-
-const costumes = ref<AssetItem[]>([
-  {
-    id: 'costume-daily',
-    kind: 'costume',
-    name: '日常居家服',
-    description: '适合家庭教育场景，降低广告感。',
-    visual: '柔和、干净、真实，不要精致摆拍。',
-    aliases: '日常穿搭',
-    imageUrl: '',
-    locked: true,
-  },
-]);
+const characters = ref<AssetItem[]>([]);
+const scenes = ref<AssetItem[]>([]);
+const props = ref<AssetItem[]>([]);
+const costumes = ref<AssetItem[]>([]);
 
 const shots = ref<ShotItem[]>([]);
 const tasks = ref<RuntimeTask[]>([]);
@@ -216,14 +161,14 @@ const promptTemplates = ref([
 ]);
 
 const stageItems = computed(() => ([
-  { key: 'project', label: '项目总览', icon: LayoutDashboard },
-  { key: 'chapter', label: isLeadVideo.value ? '单条视频脚本' : '章节脚本', icon: FolderOpen },
-  { key: 'prep', label: '分镜准备', icon: ListChecks },
-  { key: 'assets', label: '资产管理', icon: Boxes },
-  { key: 'studio', label: '分镜工作室', icon: Clapperboard },
-  { key: 'tasks', label: '任务中心', icon: PackageCheck },
-  { key: 'models', label: '模型与提示词', icon: Settings2 },
-  { key: 'editor', label: '后期剪辑', icon: Scissors },
+  { number: '01', key: 'project', label: '项目总览', icon: LayoutDashboard },
+  { number: '02', key: 'chapter', label: isLeadVideo.value ? '单条视频脚本' : '章节脚本', icon: FolderOpen },
+  { number: '03', key: 'prep', label: '分镜准备', icon: ListChecks },
+  { number: '04', key: 'assets', label: '资产管理', icon: Boxes },
+  { number: '05', key: 'studio', label: '分镜工作室', icon: Clapperboard },
+  { number: '06', key: 'tasks', label: '任务中心', icon: PackageCheck },
+  { number: '07', key: 'models', label: '模型与提示词', icon: Settings2 },
+  { number: '08', key: 'editor', label: '后期剪辑', icon: Scissors },
 ] as const));
 
 const assetTabs = [
@@ -266,37 +211,14 @@ function showNotice(message: string) {
   }, 1800);
 }
 
-function splitScript(text: string) {
-  return text
-    .split(/\r?\n|(?<=[。！？.!?])\s+/)
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
-
-function assetNames(list: AssetItem[]) {
-  return list.map((item) => item.name);
-}
-
-function extractCandidates(line: string) {
-  const candidates = new Set<string>();
-  [...characters.value, ...scenes.value, ...props.value, ...costumes.value].forEach((asset) => {
-    const names = [asset.name, ...asset.aliases.split(/[,，、\s]+/)].filter(Boolean);
-    if (names.some((name) => line.includes(name))) candidates.add(asset.name);
-  });
-  if (line.includes('妈妈') || line.includes('家长')) candidates.add('妈妈');
-  if (line.includes('孩子') || line.includes('学生')) candidates.add('孩子');
-  if (line.includes('微信') || line.includes('平板') || line.includes('电脑')) candidates.add('上课平板');
-  if (line.includes('家') || line.includes('书桌')) candidates.add('家里学习角');
-  return Array.from(candidates);
-}
-
-function buildFramePrompt(line: string, index: number) {
+function buildFramePrompt(line: string, index: number, shot?: ShotItem) {
   return [
     `短剧第 ${index} 镜首帧图。`,
     `剧情：${line}`,
     `项目风格：${project.value.visualStyle}，${project.value.style}。`,
-    `角色资产：${assetNames(characters.value).join('、') || '待补充'}。`,
-    `场景资产：${assetNames(scenes.value).join('、') || '待补充'}。`,
+    `角色资产：${shot?.linkedCharacters.join('、') || '本镜无明确角色'}。`,
+    `场景资产：${shot?.linkedScenes.join('、') || '本镜无明确场景'}。`,
+    `道具资产：${shot?.linkedProps.join('、') || '本镜无明确道具'}。`,
     '画面要求：真实短视频质感，人物情绪明确，构图有前三秒吸引力，不要水印，不要乱码文字。',
   ].join('\n');
 }
@@ -310,45 +232,70 @@ function buildVideoPrompt(line: string, index: number) {
   ].join('\n');
 }
 
-function runBreakdown() {
-  const lines = splitScript(rawScript.value);
-  if (lines.length === 0) {
+function mapAssets(items: any, kind: AssetKind): AssetItem[] {
+  if (!Array.isArray(items)) return [];
+  return items.filter((item) => item && String(item.name || '').trim()).map((item) => ({
+    id: uid(kind),
+    kind,
+    name: String(item.name).trim(),
+    description: String(item.description || '').trim(),
+    visual: String(item.visual || '').trim(),
+    aliases: Array.isArray(item.aliases) ? item.aliases.join(',') : String(item.aliases || ''),
+    imageUrl: '',
+    locked: false,
+  }));
+}
+
+async function runBreakdown() {
+  if (!rawScript.value.trim()) {
     showNotice(isLeadVideo.value ? '请先输入单条视频脚本' : '请先输入章节正文');
     return;
   }
-
-  condensedScript.value = lines.slice(0, 6).join('\n');
-  shots.value = lines.map((line, index) => {
-    const id = uid('shot');
-    const candidates = extractCandidates(line);
-    return {
-      id,
-      index: index + 1,
-      title: index === 0 ? '开场冲突' : `剧情推进 ${index + 1}`,
-      scriptExcerpt: line,
-      summary: line.length > 32 ? `${line.slice(0, 32)}...` : line,
-      duration: index === 0 ? 3.5 : 4,
-      actionBeats: line.includes('沉默') ? '停顿、低头、眼神犹豫' : '自然对话、轻微动作、情绪递进',
-      dialogue: line.includes('：') ? line : '',
-      linkedCharacters: candidates.filter((name) => assetNames(characters.value).includes(name)),
-      linkedScenes: candidates.filter((name) => assetNames(scenes.value).includes(name)),
-      linkedProps: candidates.filter((name) => assetNames(props.value).includes(name)),
-      linkedCostumes: candidates.filter((name) => assetNames(costumes.value).includes(name)),
-      candidateAssets: candidates,
-      candidateDialogue: line.includes('：') ? [line] : [],
-      ignoredCandidates: [],
-      status: 'pending',
-      keyframeUrl: '',
-      referenceUrls: [],
-      framePrompt: buildFramePrompt(line, index + 1),
-      videoPrompt: buildVideoPrompt(line, index + 1),
-      outputVideoUrl: '',
-    };
-  });
-  selectedShotId.value = shots.value[0]?.id || '';
-  activeStage.value = 'prep';
-  saveDraft(false);
-  showNotice(`已提取 ${shots.value.length} 个分镜`);
+  breakdownLoading.value = true;
+  try {
+    const response = await axios.post('/user/video-workbench/plan', {
+      mode: workbenchProps.mode,
+      title: chapterTitle.value,
+      script: rawScript.value,
+      visual_style: project.value.visualStyle,
+      content_style: project.value.style,
+      model: modelSettings.value.textModel,
+    });
+    const data = response.data?.data || {};
+    characters.value = mapAssets(data.assets?.characters, 'character');
+    scenes.value = mapAssets(data.assets?.scenes, 'scene');
+    props.value = mapAssets(data.assets?.props, 'prop');
+    costumes.value = mapAssets(data.assets?.costumes, 'costume');
+    condensedScript.value = String(data.condensed_script || '').trim();
+    shots.value = (Array.isArray(data.shots) ? data.shots : []).map((shot: any, index: number) => {
+      const linkedCharacters = Array.isArray(shot.linked_characters) ? shot.linked_characters : [];
+      const linkedScenes = Array.isArray(shot.linked_scenes) ? shot.linked_scenes : [];
+      const linkedProps = Array.isArray(shot.linked_props) ? shot.linked_props : [];
+      const linkedCostumes = Array.isArray(shot.linked_costumes) ? shot.linked_costumes : [];
+      const item: ShotItem = {
+        id: uid('shot'), index: index + 1, title: String(shot.title || `镜头 ${index + 1}`),
+        scriptExcerpt: String(shot.script_excerpt || ''), summary: String(shot.summary || ''),
+        duration: Number(shot.duration || 4), actionBeats: String(shot.action_beats || ''),
+        dialogue: String(shot.dialogue || ''), linkedCharacters, linkedScenes, linkedProps, linkedCostumes,
+        candidateAssets: [...linkedCharacters, ...linkedScenes, ...linkedProps, ...linkedCostumes],
+        candidateDialogue: shot.dialogue ? [String(shot.dialogue)] : [], ignoredCandidates: [], status: 'pending',
+        keyframeUrl: '', referenceUrls: [], framePrompt: String(shot.frame_prompt || ''),
+        videoPrompt: String(shot.video_prompt || ''), outputVideoUrl: '',
+      };
+      if (!item.framePrompt) item.framePrompt = buildFramePrompt(item.scriptExcerpt, item.index, item);
+      if (!item.videoPrompt) item.videoPrompt = buildVideoPrompt(item.scriptExcerpt, item.index);
+      return item;
+    });
+    if (!shots.value.length) throw new Error('AI 未返回有效分镜');
+    selectedShotId.value = shots.value[0]?.id || '';
+    activeStage.value = 'prep';
+    saveDraft(false);
+    showNotice(`已按当前脚本重建 ${shots.value.length} 个分镜和全部资产`);
+  } catch (error: any) {
+    showNotice(error?.response?.data?.message || error?.message || 'AI 脚本拆解失败，请稍后重试');
+  } finally {
+    breakdownLoading.value = false;
+  }
 }
 
 function importCopywriting(item: CopywritingLibraryItem) {
@@ -356,6 +303,10 @@ function importCopywriting(item: CopywritingLibraryItem) {
   chapterTitle.value = item.title || chapterTitle.value;
   importedCopywriting.value = item;
   condensedScript.value = '';
+  characters.value = [];
+  scenes.value = [];
+  props.value = [];
+  costumes.value = [];
   shots.value = [];
   tasks.value = [];
   selectedShotId.value = '';
@@ -449,7 +400,7 @@ function createTask(kind: string, relation: string, result: string) {
 }
 
 function refreshFramePrompt(shot: ShotItem) {
-  shot.framePrompt = buildFramePrompt(shot.scriptExcerpt, shot.index);
+  shot.framePrompt = buildFramePrompt(shot.scriptExcerpt, shot.index, shot);
   showNotice('首帧提示词已刷新');
 }
 
@@ -554,7 +505,6 @@ function normalizeModelSettings(value: any) {
 function loadDraft() {
   const raw = localStorage.getItem(storageKey);
   if (!raw) {
-    runBreakdown();
     activeStage.value = 'project';
     return;
   }
@@ -578,7 +528,7 @@ function loadDraft() {
     importedCopywriting.value = data.importedCopywriting && typeof data.importedCopywriting === 'object' ? data.importedCopywriting : null;
     if (!selectedShotId.value && shots.value[0]) selectedShotId.value = shots.value[0].id;
   } catch {
-    runBreakdown();
+    activeStage.value = 'project';
   }
 }
 
@@ -627,15 +577,16 @@ onMounted(loadDraft);
             <button
               v-for="item in stageItems"
               :key="item.key"
-              class="flex w-full items-center justify-between border-b border-slate-100 px-4 py-3 text-left text-sm font-black last:border-b-0"
+              class="flex w-full items-center justify-between border-b border-slate-100 px-4 py-3 text-left last:border-b-0"
               :class="activeStage === item.key ? 'bg-cyan-50 text-cyan-700' : 'text-slate-600 hover:bg-slate-50'"
               @click="activeStage = item.key"
             >
-              <span class="inline-flex items-center gap-2">
-                <component :is="item.icon" :size="17" />
-                {{ item.label }}
+              <span class="inline-flex min-w-0 items-center gap-3">
+                <span class="w-6 shrink-0 font-mono text-sm font-black" :class="activeStage === item.key ? 'text-cyan-700' : 'text-slate-400'">{{ item.number }}</span>
+                <component :is="item.icon" class="shrink-0" :size="16" />
+                <span class="truncate text-sm font-black">{{ item.label }}</span>
               </span>
-              <ChevronRight v-if="activeStage === item.key" :size="16" />
+              <ChevronRight v-if="activeStage === item.key" class="shrink-0" :size="15" />
             </button>
           </section>
 
@@ -709,7 +660,11 @@ onMounted(loadDraft);
               </div>
               <div class="flex flex-wrap gap-2">
                 <button class="inline-flex items-center gap-2 rounded-xl border border-cyan-200 bg-white px-4 py-3 text-sm font-black text-cyan-700" @click="copywritingImporterOpen = true"><LibraryBig :size="16" />从文案库导入</button>
-                <button class="inline-flex items-center gap-2 rounded-xl bg-cyan-600 px-4 py-3 text-sm font-black text-white" @click="runBreakdown"><Wand2 :size="16" />提取分镜与资产</button>
+                <button class="inline-flex items-center gap-2 rounded-xl bg-cyan-600 px-4 py-3 text-sm font-black text-white disabled:cursor-not-allowed disabled:opacity-60" :disabled="breakdownLoading" @click="runBreakdown">
+                  <Loader2 v-if="breakdownLoading" class="animate-spin" :size="16" />
+                  <Wand2 v-else :size="16" />
+                  {{ breakdownLoading ? 'AI 正在分析脚本与资产' : '提取分镜与资产' }}
+                </button>
               </div>
             </div>
             <label>
