@@ -13,6 +13,8 @@ use App\Models\UserWallet;
 use App\Services\UserActions;
 use App\Services\Workflow\YunwuBilling;
 use Carbon\Carbon;
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
@@ -53,15 +55,19 @@ class CopywritingGenerationService
 
         $url = rtrim((string) ($integration?->base_url ?: config('ai_gateway.yunwu_base_url')), '/')
             .'/'.ltrim((string) ($integration?->endpoint_path ?: '/chat/completions'), '/');
-        $response = Http::connectTimeout(20)->timeout(240)->withToken($apiKey)->post($url, [
-            'model' => $model,
-            'messages' => [
-                ['role' => 'system', 'content' => '你是资深中文新媒体文案编辑。学习素材的选题、结构和情绪机制，但不得照搬原文。结合可选知识资产和商品事实，按目标平台、分类、字数及用户要求生成原创文案。只返回 JSON：{"title":"标题","content":"正文"}。不得编造产品事实。'],
-                ['role' => 'user', 'content' => json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)],
-            ],
-            'temperature' => 0.55,
-            'response_format' => ['type' => 'json_object'],
-        ]);
+        try {
+            $response = $this->http($apiKey)->post($url, [
+                'model' => $model,
+                'messages' => [
+                    ['role' => 'system', 'content' => '你是资深中文新媒体文案编辑。学习素材的选题、结构和情绪机制，但不得照搬原文。结合可选知识资产和商品事实，按目标平台、分类、字数及用户要求生成原创文案。只返回 JSON：{"title":"标题","content":"正文"}。不得编造产品事实。'],
+                    ['role' => 'user', 'content' => json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)],
+                ],
+                'temperature' => 0.55,
+                'response_format' => ['type' => 'json_object'],
+            ]);
+        } catch (ConnectionException) {
+            throw new RuntimeException('AI 文案服务连接超时，请稍后重试；本次不会扣费。');
+        }
 
         if (!$response->successful()) {
             throw new RuntimeException('AI 文案生成暂时失败，请稍后重试。');
@@ -92,5 +98,20 @@ class CopywritingGenerationService
         }
 
         return ['title' => $title, 'content' => $content, 'model' => $model, 'billing' => $billing + ['charged' => $amount]];
+    }
+
+    private function http(string $apiKey): PendingRequest
+    {
+        $request = Http::connectTimeout(20)->timeout(240)->withToken($apiKey);
+        $proxy = trim((string) config('ai_gateway.proxy', ''));
+
+        if ($proxy !== '') {
+            $request = $request->withOptions([
+                'proxy' => $proxy,
+                'curl' => [CURLOPT_NOPROXY => ''],
+            ]);
+        }
+
+        return $request;
     }
 }

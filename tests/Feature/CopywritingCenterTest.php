@@ -178,6 +178,37 @@ class CopywritingCenterTest extends TestCase
         $this->assertSame(0, CopywritingDocument::query()->where('user_id', $user->id)->count());
     }
 
+    public function test_connection_failure_returns_a_readable_error_without_charging(): void
+    {
+        config()->set('ai_gateway.model_catalog', [[
+            'model' => 'copy-model', 'label' => 'Copy model', 'type' => 'chat', 'visible' => true,
+        ]]);
+        $user = User::query()->create(['phone' => '13800990607']);
+        UserWallet::query()->create(['id' => $user->id, 'balance' => 10]);
+        $material = $this->material($user, 'Source material', 'Source content');
+        AiApiIntegration::query()->create([
+            'category' => 'chat', 'name' => 'Chat', 'provider' => 'compatible',
+            'base_url' => 'https://chat.example.test/v1', 'api_key' => 'secret',
+            'model' => 'copy-model', 'endpoint_path' => '/chat/completions',
+            'enabled' => true, 'is_default' => true,
+        ]);
+        AiGatewayModelPolicy::query()->create([
+            'model' => 'copy-model', 'provider' => 'compatible', 'upstream_model' => 'copy-model',
+            'type' => 'chat', 'enabled' => true, 'request_price' => 0.02, 'billing_multiplier' => 2,
+        ]);
+        Http::fake(['chat.example.test/*' => Http::failedConnection()]);
+
+        $response = $this->actingAs($user, 'web')->postJson('/user/copywriting-documents/generate', [
+            'material_ids' => [$material->id], 'platform' => 'douyin', 'model' => 'copy-model',
+        ]);
+
+        $response->assertStatus(422)
+            ->assertJsonPath('status', 'fail')
+            ->assertJsonPath('message', 'AI 文案服务连接超时，请稍后重试；本次不会扣费。');
+        $this->assertSame(0, UserTransaction::query()->where('user_id', $user->id)->count());
+        $this->assertSame(0, CopywritingDocument::query()->where('user_id', $user->id)->count());
+    }
+
     private function material(User $user, string $title, string $text): ContentMaterial
     {
         return ContentMaterial::query()->create([
