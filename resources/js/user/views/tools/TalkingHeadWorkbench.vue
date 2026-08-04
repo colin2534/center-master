@@ -5,6 +5,7 @@ import {
   LoaderCircle, Mic2, MonitorPlay, Plus, RefreshCw, Save, Sparkles, Trash2, Upload, Video,
 } from 'lucide-vue-next';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import CopywritingLibraryImporter, { type CopywritingLibraryItem } from '../../components/CopywritingLibraryImporter.vue';
 
 type Segment = { text: string; start: number; end: number };
 type MotionCard = {
@@ -12,7 +13,7 @@ type MotionCard = {
   position?: 'left' | 'right' | 'center'; accent?: string;
 };
 type Payload = {
-  source_type?: string; source_material_id?: number | null; source_text: string; goal?: string;
+  source_type?: string; source_material_id?: number | null; source_copywriting_id?: number | null; source_text: string; goal?: string;
   target_duration?: number; final_script: string; voice_id?: string; audio_url: string;
   audio_duration?: number; presenter_video_url: string; presenter_provider?: string;
   transcript: string; transcript_segments: Segment[]; motion_cards: MotionCard[];
@@ -24,10 +25,8 @@ type Project = {
 type Summary = Omit<Project, 'payload'>;
 type Voice = { id: string; title: string };
 type GalleryVoice = { id: number; name: string; voice_id: string; favorite: boolean };
-type Material = { id: number; title: string };
-
 const newPayload = (): Payload => ({
-  source_type: 'manual', source_material_id: null, source_text: '',
+  source_type: 'manual', source_material_id: null, source_copywriting_id: null, source_text: '',
   goal: '提炼有价值的观点，生成自然、有节奏的短视频口播', target_duration: 60,
   final_script: '', voice_id: '', audio_url: '', presenter_video_url: '',
   presenter_provider: 'deferred', transcript: '', transcript_segments: [], motion_cards: [],
@@ -54,8 +53,7 @@ const error = ref('');
 const notice = ref('');
 const voices = ref<Voice[]>([]);
 const favorites = ref<GalleryVoice[]>([]);
-const materials = ref<Material[]>([]);
-const selectedMaterialId = ref<number | null>(null);
+const copywritingImporterOpen = ref(false);
 const playhead = ref(0);
 const audioInput = ref<HTMLInputElement | null>(null);
 const videoInput = ref<HTMLInputElement | null>(null);
@@ -94,14 +92,12 @@ async function loadProjects() {
   projects.value = response.data?.data?.items || [];
 }
 async function loadOptions() {
-  const results = await Promise.allSettled([
-    axios.get('/user/voice-clone/voices'),
-    axios.get('/user/voice-gallery'),
-    axios.get('/user/content-materials', { params: { status: 'library', per_page: 100 } }),
+  const [voiceResponse, galleryResponse] = await Promise.all([
+    axios.get('/user/voice-clone/voices').catch(() => null),
+    axios.get('/user/voice-gallery').catch(() => null),
   ]);
-  if (results[0].status === 'fulfilled') voices.value = results[0].value.data?.data?.voices || [];
-  if (results[1].status === 'fulfilled') favorites.value = (results[1].value.data?.data?.voices || []).filter((item: GalleryVoice) => item.favorite);
-  if (results[2].status === 'fulfilled') materials.value = results[2].value.data?.data?.items || [];
+  voices.value = voiceResponse?.data?.data?.voices || [];
+  favorites.value = (galleryResponse?.data?.data?.voices || []).filter((item: GalleryVoice) => item.favorite);
 }
 async function createProject() {
   loading.value = true; error.value = '';
@@ -120,7 +116,6 @@ async function openProject(id: number) {
     const response = await axios.get(`/user/talking-head-projects/${id}`);
     project.value = normalize(response.data.data);
     activeStep.value = project.value.current_step || 1;
-    selectedMaterialId.value = project.value.payload.source_material_id || null;
   } catch (err) { error.value = message(err, '项目读取失败'); }
   finally { loading.value = false; }
 }
@@ -148,14 +143,13 @@ async function removeProject(item: Summary) {
   if (project.value?.id === item.id) project.value = null;
   await loadProjects();
 }
-async function importMaterial() {
-  if (!project.value || !selectedMaterialId.value) return;
-  const response = await axios.get(`/user/content-materials/${selectedMaterialId.value}`);
-  const data = response.data?.data || {};
-  project.value.payload.source_type = 'material';
-  project.value.payload.source_material_id = selectedMaterialId.value;
-  project.value.payload.source_text = data.cleaned_text || data.transcript || data.original_text || data.description || '';
-  if (project.value.title === '未命名口播项目') project.value.title = data.title || project.value.title;
+async function importCopywriting(item: CopywritingLibraryItem) {
+  if (!project.value) return;
+  project.value.payload.source_type = 'copywriting';
+  project.value.payload.source_material_id = null;
+  project.value.payload.source_copywriting_id = item.id;
+  project.value.payload.source_text = item.content;
+  if (project.value.title === '未命名口播项目') project.value.title = item.title || project.value.title;
   await saveProject(true);
 }
 async function rewrite() {
@@ -329,14 +323,14 @@ onBeforeUnmount(() => window.clearTimeout(saveTimer));
 
         <div v-if="activeStep === 1" class="p-5 lg:p-7">
           <h2 class="text-lg font-black">01 内容输入</h2>
-          <p class="mt-1 text-sm text-slate-500">从已审核素材导入，或粘贴文章、观点和原始脚本。</p>
+          <p class="mt-1 text-sm text-slate-500">从已审核文案导入，或粘贴文章、观点和原始脚本。</p>
           <div class="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
             <textarea v-model="project.payload.source_text" rows="20" class="w-full border border-slate-200 p-4 text-sm leading-7 outline-none focus:border-cyan-500" placeholder="粘贴需要改写的原始内容" @input="queueSave" />
             <div class="space-y-5">
               <div class="border border-slate-200 p-4">
-                <h3 class="text-sm font-black">从素材库导入</h3>
-                <select v-model="selectedMaterialId" class="mt-3 w-full border border-slate-200 px-3 py-2.5 text-sm"><option :value="null">选择已入库素材</option><option v-for="item in materials" :key="item.id" :value="item.id">{{ item.title }}</option></select>
-                <button class="mt-3 inline-flex w-full items-center justify-center gap-2 border border-slate-300 px-3 py-2.5 text-sm font-bold disabled:opacity-40" :disabled="!selectedMaterialId" @click="importMaterial"><Download :size="15" />导入素材</button>
+                <h3 class="text-sm font-black">从文案库导入</h3>
+                <p class="mt-2 text-xs leading-5 text-slate-500">选择已经审核完成的文案，直接作为本项目的口播原稿。</p>
+                <button class="mt-3 inline-flex w-full items-center justify-center gap-2 border border-slate-300 px-3 py-2.5 text-sm font-bold" @click="copywritingImporterOpen = true"><Download :size="15" />选择文案</button>
               </div>
               <label class="block text-sm font-black">创作目标<textarea v-model="project.payload.goal" rows="4" class="mt-2 w-full border border-slate-200 p-3 text-sm font-normal leading-6" @input="queueSave" /></label>
               <label class="block text-sm font-black">目标时长：{{ project.payload.target_duration }} 秒<input v-model.number="project.payload.target_duration" type="range" min="15" max="300" step="5" class="mt-3 w-full accent-cyan-600" @change="queueSave" /></label>
@@ -405,6 +399,7 @@ onBeforeUnmount(() => window.clearTimeout(saveTimer));
           </div>
         </div>
       </section>
+      <CopywritingLibraryImporter :open="copywritingImporterOpen" @close="copywritingImporterOpen = false" @import="importCopywriting" />
     </div>
   </main>
 </template>

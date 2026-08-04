@@ -128,6 +128,7 @@ const router = createRouter({
         { path: 'tools/animated-storybook-video', name: 'AnimatedStorybookVideoTool', component: () => import('../views/tools/AnimatedStorybookVideo.vue'), meta: { title: '动画绘本' } },
         { path: 'tools/promotion-video', name: 'PromotionVideoTool', component: () => import('../views/tools/PromotionVideo.vue'), meta: { title: '宣传片生成' } },
         { path: 'tools/short-drama-video', name: 'ShortDramaVideoTool', component: () => import('../views/tools/ShortDramaVideo.vue'), meta: { title: '短剧生成' } },
+        { path: 'tools/lead-video', name: 'LeadVideoTool', component: () => import('../views/tools/LeadVideo.vue'), meta: { title: '线索类短视频' } },
         { path: 'ai/digital-human', redirect: '/tools/digital-human/synthesis' },
         { path: 'ai/wechat', redirect: '/tools/wechat-service' },
 

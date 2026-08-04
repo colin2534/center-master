@@ -22,6 +22,7 @@ import {
   Trash2,
   Wand2,
 } from 'lucide-vue-next';
+import CopywritingLibraryImporter, { type CopywritingLibraryItem } from '../../components/CopywritingLibraryImporter.vue';
 
 type StageKey = 'brief' | 'script' | 'style' | 'shots' | 'studio' | 'video' | 'audio' | 'package';
 type ShotStatus = 'draft' | 'reviewed' | 'generated';
@@ -97,6 +98,8 @@ const videoModelOptions = ['HappyHorse 1.1 R2V', 'Seedance / 自填', 'Wan / 自
 const activeStage = ref<StageKey>('brief');
 const selectedShotId = ref('');
 const notice = ref('');
+const copywritingImporterOpen = ref(false);
+const importedCopywriting = ref<CopywritingLibraryItem | null>(null);
 
 const brief = ref<PromoBrief>({
   title: '教育服务品牌宣传片',
@@ -293,6 +296,16 @@ function fillFromBrief() {
   ].join('\n');
   activeStage.value = 'script';
   showNotice('已按 Brief 生成旁白草稿');
+}
+
+function importCopywriting(item: CopywritingLibraryItem) {
+  narrationText.value = item.content.trim();
+  importedCopywriting.value = item;
+  shots.value = [];
+  selectedShotId.value = '';
+  activeStage.value = 'script';
+  saveDraft(false);
+  showNotice(`已从文案库导入“${item.title || '未命名文案'}”`);
 }
 
 function splitToShots() {
@@ -604,12 +617,13 @@ onMounted(loadDraft);
                   <p class="mt-1 text-xs text-slate-400">每一句旁白会拆成一个或多个镜头，后续可逐镜头调整。</p>
                 </div>
               </div>
-              <button class="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-black text-white" @click="splitToShots">
-                <ListChecks :size="16" />
-                拆分分镜
-              </button>
+              <div class="flex flex-wrap gap-2">
+                <button class="inline-flex items-center gap-2 rounded-xl border border-emerald-200 bg-white px-4 py-3 text-sm font-black text-emerald-700" @click="copywritingImporterOpen = true"><FileText :size="16" />从文案库导入</button>
+                <button class="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-black text-white" @click="splitToShots"><ListChecks :size="16" />拆分分镜</button>
+              </div>
             </div>
             <textarea v-model="narrationText" rows="14" class="w-full resize-none rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm leading-7 outline-none focus:border-emerald-300 focus:bg-white"></textarea>
+            <p v-if="importedCopywriting" class="mt-3 text-xs font-bold text-emerald-700">已引用文案：{{ importedCopywriting.title }}</p>
           </section>
 
           <section v-if="activeStage === 'style'" class="rounded-[2rem] border border-slate-100 bg-white p-5 shadow-sm">
@@ -875,6 +889,7 @@ onMounted(loadDraft);
           </section>
         </main>
       </div>
+      <CopywritingLibraryImporter :open="copywritingImporterOpen" destructive @close="copywritingImporterOpen = false" @import="importCopywriting" />
     </div>
   </div>
 </template>

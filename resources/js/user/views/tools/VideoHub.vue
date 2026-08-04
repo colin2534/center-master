@@ -43,12 +43,12 @@ const videoTypes = [
   },
   {
     title: '线索类短视频',
-    status: '待接入',
+    status: '已接入',
     icon: Clapperboard,
-    route: '',
-    desc: '用于同行对标、爆款结构拆解、产品卖点口播、封面标题、评论区转化和投流素材生产。',
-    points: ['对标采集', '钩子拆解', '口播脚本', '转化动作'],
-    enabled: false,
+    route: '/tools/lead-video',
+    desc: '一条项目对应一条竖屏短视频，复用短剧的脚本拆解、资产一致性、分镜工作室、任务中心和剪辑输出流程。',
+    points: ['文案库导入', '钩子拆解', '分镜与资产', '转化动作'],
+    enabled: true,
   },
 ];
 

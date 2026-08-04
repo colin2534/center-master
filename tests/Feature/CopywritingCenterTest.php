@@ -82,6 +82,33 @@ class CopywritingCenterTest extends TestCase
         ]);
     }
 
+    public function test_library_index_can_be_limited_to_ready_copywriting(): void
+    {
+        $user = User::query()->create(['phone' => '13800990608']);
+        CopywritingDocument::query()->create([
+            'user_id' => $user->id,
+            'title' => '可用于视频创作的文案',
+            'content' => '已经人工审核的正文',
+            'generation_mode' => 'manual',
+            'status' => 'library',
+        ]);
+        CopywritingDocument::query()->create([
+            'user_id' => $user->id,
+            'title' => '尚未审核的草稿',
+            'content' => '仍需修改的正文',
+            'generation_mode' => 'manual',
+            'status' => 'draft',
+        ]);
+
+        $response = $this->actingAs($user, 'web')
+            ->getJson('/user/copywriting-documents?status=library&per_page=100');
+
+        $response->assertOk()
+            ->assertJsonCount(1, 'data.items')
+            ->assertJsonPath('data.items.0.title', '可用于视频创作的文案')
+            ->assertJsonPath('data.items.0.status', 'library');
+    }
+
     public function test_options_include_only_owned_library_materials_assets_and_active_products(): void
     {
         $user = User::query()->create(['phone' => '13800990603']);

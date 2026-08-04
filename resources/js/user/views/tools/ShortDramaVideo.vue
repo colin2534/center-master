@@ -10,6 +10,7 @@ import {
   FolderOpen,
   Image as ImageIcon,
   LayoutDashboard,
+  LibraryBig,
   ListChecks,
   Loader2,
   PackageCheck,
@@ -23,6 +24,7 @@ import {
   Upload,
   Wand2,
 } from 'lucide-vue-next';
+import CopywritingLibraryImporter, { type CopywritingLibraryItem } from '../../components/CopywritingLibraryImporter.vue';
 
 type StageKey = 'project' | 'chapter' | 'prep' | 'assets' | 'studio' | 'tasks' | 'models' | 'editor';
 type AssetKind = 'character' | 'scene' | 'prop' | 'costume';
@@ -84,7 +86,11 @@ type RuntimeTask = {
   result: string;
 };
 
-const storageKey = 'jingbei_short_drama_studio_draft_v1';
+const workbenchProps = withDefaults(defineProps<{
+  mode?: 'short-drama' | 'lead-video';
+}>(), { mode: 'short-drama' });
+const isLeadVideo = computed(() => workbenchProps.mode === 'lead-video');
+const storageKey = workbenchProps.mode === 'lead-video' ? 'jingbei_lead_video_studio_draft_v1' : 'jingbei_short_drama_studio_draft_v1';
 
 const textModelOptions = [
   { label: 'GPT 5.5（默认）', value: 'gpt-5.5' },
@@ -96,8 +102,8 @@ const imageModelOptions = [{ label: 'GPT Image 2', value: 'gpt-image-2' }] as co
 const videoModelOptions = [{ label: 'HappyHorse 1.0（实验中）', value: 'happyhorse-1.0-video-edit' }] as const;
 
 const project = ref<StudioProject>({
-  name: '英语外教线索短剧',
-  description: '用短剧情节承接家长焦虑、孩子开口难、选课纠结等场景，最终服务于鲸贝英语线索获取。',
+  name: isLeadVideo.value ? '英语外教线索视频' : '英语外教线索短剧',
+  description: isLeadVideo.value ? '用一条竖屏短视频承接明确需求，完成钩子、痛点、可信证据和行动引导。' : '用短剧情节承接家长焦虑、孩子开口难、选课纠结等场景，最终服务于鲸贝英语线索获取。',
   visualStyle: '真人/写实',
   style: '家庭教育轻剧情',
   seed: 2534,
@@ -105,7 +111,7 @@ const project = ref<StudioProject>({
   defaultVideoRatio: '9:16',
 });
 
-const chapterTitle = ref('第一集：孩子不是不会英语，是不敢开口');
+const chapterTitle = ref(isLeadVideo.value ? '孩子不是不会英语，是不敢开口' : '第一集：孩子不是不会英语，是不敢开口');
 const rawScript = ref(`妈妈刷到一堆外教课推荐，越看越焦虑。
 孩子明明单词会背，可一到真人外教面前就只会笑。
 爸爸说：别又报个课，最后还是你盯着。
@@ -118,6 +124,8 @@ const assetTab = ref<AssetKind>('character');
 const selectedShotId = ref('');
 const selectedTaskStatus = ref<'all' | TaskStatus>('all');
 const notice = ref('');
+const copywritingImporterOpen = ref(false);
+const importedCopywriting = ref<CopywritingLibraryItem | null>(null);
 
 const characters = ref<AssetItem[]>([
   {
@@ -207,16 +215,16 @@ const promptTemplates = ref([
   },
 ]);
 
-const stageItems = [
+const stageItems = computed(() => ([
   { key: 'project', label: '项目总览', icon: LayoutDashboard },
-  { key: 'chapter', label: '章节脚本', icon: FolderOpen },
+  { key: 'chapter', label: isLeadVideo.value ? '单条视频脚本' : '章节脚本', icon: FolderOpen },
   { key: 'prep', label: '分镜准备', icon: ListChecks },
   { key: 'assets', label: '资产管理', icon: Boxes },
   { key: 'studio', label: '分镜工作室', icon: Clapperboard },
   { key: 'tasks', label: '任务中心', icon: PackageCheck },
   { key: 'models', label: '模型与提示词', icon: Settings2 },
   { key: 'editor', label: '后期剪辑', icon: Scissors },
-] as const;
+] as const));
 
 const assetTabs = [
   { key: 'character', label: '角色' },
@@ -305,7 +313,7 @@ function buildVideoPrompt(line: string, index: number) {
 function runBreakdown() {
   const lines = splitScript(rawScript.value);
   if (lines.length === 0) {
-    showNotice('请先输入章节正文');
+    showNotice(isLeadVideo.value ? '请先输入单条视频脚本' : '请先输入章节正文');
     return;
   }
 
@@ -341,6 +349,18 @@ function runBreakdown() {
   activeStage.value = 'prep';
   saveDraft(false);
   showNotice(`已提取 ${shots.value.length} 个分镜`);
+}
+
+function importCopywriting(item: CopywritingLibraryItem) {
+  rawScript.value = item.content.trim();
+  chapterTitle.value = item.title || chapterTitle.value;
+  importedCopywriting.value = item;
+  condensedScript.value = '';
+  shots.value = [];
+  tasks.value = [];
+  selectedShotId.value = '';
+  showNotice(`已从文案库导入“${item.title || '未命名文案'}”，请提取分镜与资产`);
+  saveDraft(false);
 }
 
 function acceptCandidate(shot: ShotItem, candidate: string) {
@@ -464,7 +484,7 @@ function productionPackage() {
     `视觉风格：${project.value.visualStyle} / ${project.value.style}`,
     `比例：${project.value.defaultVideoRatio}`,
     '',
-    '## 章节脚本',
+    isLeadVideo.value ? '## 单条视频脚本' : '## 章节脚本',
     `标题：${chapterTitle.value}`,
     rawScript.value,
     '',
@@ -505,6 +525,7 @@ function saveDraft(withNotice = true) {
       tasks: tasks.value,
       modelSettings: modelSettings.value,
       promptTemplates: promptTemplates.value,
+      importedCopywriting: importedCopywriting.value,
     }),
   );
   if (withNotice) showNotice('草稿已保存');
@@ -554,6 +575,7 @@ function loadDraft() {
     tasks.value = Array.isArray(data.tasks) ? data.tasks : tasks.value;
     modelSettings.value = normalizeModelSettings(data.modelSettings);
     promptTemplates.value = Array.isArray(data.promptTemplates) ? data.promptTemplates : promptTemplates.value;
+    importedCopywriting.value = data.importedCopywriting && typeof data.importedCopywriting === 'object' ? data.importedCopywriting : null;
     if (!selectedShotId.value && shots.value[0]) selectedShotId.value = shots.value[0].id;
   } catch {
     runBreakdown();
@@ -580,11 +602,11 @@ onMounted(loadDraft);
         <div>
           <div class="inline-flex items-center gap-2 rounded-full bg-violet-50 px-3 py-1 text-xs font-black text-violet-700">
             <Film :size="14" />
-            AI 短剧生产工作台
+            {{ isLeadVideo ? 'AI 线索视频工作台' : 'AI 短剧生产工作台' }}
           </div>
-          <h1 class="mt-3 text-3xl font-black tracking-tight">短剧生成</h1>
+          <h1 class="mt-3 text-3xl font-black tracking-tight">{{ isLeadVideo ? '线索类视频' : '短剧生成' }}</h1>
           <p class="mt-2 max-w-4xl text-sm leading-7 text-slate-500">
-            按完整短剧生产流程组织：项目与章节、脚本理解、分镜准备、资产一致性、分镜工作室、任务中心、模型提示词和剪辑输出。
+            {{ isLeadVideo ? '按完整生产流程组织一条短视频：文案输入、脚本理解、分镜准备、资产一致性、分镜工作室、任务中心和剪辑输出；每个项目只对应一条视频，不拆成多集。' : '按完整短剧生产流程组织：项目与章节、脚本理解、分镜准备、资产一致性、分镜工作室、任务中心、模型提示词和剪辑输出。' }}
           </p>
         </div>
         <div class="flex flex-wrap gap-2">
@@ -681,23 +703,24 @@ onMounted(loadDraft);
               <div class="flex items-center gap-3">
                 <FolderOpen class="text-cyan-600" :size="22" />
                 <div>
-                  <h2 class="font-black text-slate-950">章节脚本</h2>
-                  <p class="mt-1 text-xs text-slate-400">输入章节原文，提取分镜、角色、场景、道具和对白候选。</p>
+                  <h2 class="font-black text-slate-950">{{ isLeadVideo ? '单条视频脚本' : '章节脚本' }}</h2>
+                  <p class="mt-1 text-xs text-slate-400">{{ isLeadVideo ? '一条项目对应一条短视频，输入完整脚本后提取分镜、角色、场景、道具和对白候选。' : '输入章节原文，提取分镜、角色、场景、道具和对白候选。' }}</p>
                 </div>
               </div>
-              <button class="inline-flex items-center gap-2 rounded-xl bg-cyan-600 px-4 py-3 text-sm font-black text-white" @click="runBreakdown">
-                <Wand2 :size="16" />
-                提取分镜与资产
-              </button>
+              <div class="flex flex-wrap gap-2">
+                <button class="inline-flex items-center gap-2 rounded-xl border border-cyan-200 bg-white px-4 py-3 text-sm font-black text-cyan-700" @click="copywritingImporterOpen = true"><LibraryBig :size="16" />从文案库导入</button>
+                <button class="inline-flex items-center gap-2 rounded-xl bg-cyan-600 px-4 py-3 text-sm font-black text-white" @click="runBreakdown"><Wand2 :size="16" />提取分镜与资产</button>
+              </div>
             </div>
             <label>
-              <span class="text-xs font-black text-slate-400">章节标题</span>
+              <span class="text-xs font-black text-slate-400">{{ isLeadVideo ? '视频标题' : '章节标题' }}</span>
               <input v-model="chapterTitle" class="mt-2 w-full rounded-2xl border border-slate-200 px-4 py-3 text-sm font-bold outline-none focus:border-cyan-300" />
             </label>
             <label class="mt-4 block">
-              <span class="text-xs font-black text-slate-400">章节原文</span>
+              <span class="text-xs font-black text-slate-400">{{ isLeadVideo ? '完整视频脚本' : '章节原文' }}</span>
               <textarea v-model="rawScript" rows="10" class="mt-2 w-full resize-none rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm leading-7 outline-none focus:border-cyan-300 focus:bg-white"></textarea>
             </label>
+            <p v-if="importedCopywriting" class="mt-3 inline-flex items-center gap-2 rounded-lg bg-cyan-50 px-3 py-2 text-xs font-bold text-cyan-700"><LibraryBig :size="14" />已引用文案：{{ importedCopywriting.title }}</p>
             <label class="mt-4 block">
               <span class="text-xs font-black text-slate-400">精简稿 / 结构稿</span>
               <textarea v-model="condensedScript" rows="5" class="mt-2 w-full resize-none rounded-2xl border border-slate-200 p-4 text-sm leading-7 outline-none focus:border-cyan-300"></textarea>
@@ -720,7 +743,7 @@ onMounted(loadDraft);
             </div>
 
             <div v-if="shots.length === 0" class="rounded-2xl border border-dashed border-slate-200 p-8 text-center text-sm font-bold text-slate-400">
-              还没有分镜。请先到“章节脚本”提取分镜。
+              还没有分镜。请先到“{{ isLeadVideo ? '单条视频脚本' : '章节脚本' }}”提取分镜。
             </div>
 
             <div v-else class="grid gap-4 xl:grid-cols-[330px_1fr]">
@@ -1001,6 +1024,7 @@ onMounted(loadDraft);
           </section>
         </main>
       </div>
+      <CopywritingLibraryImporter :open="copywritingImporterOpen" destructive @close="copywritingImporterOpen = false" @import="importCopywriting" />
     </div>
   </div>
 </template>

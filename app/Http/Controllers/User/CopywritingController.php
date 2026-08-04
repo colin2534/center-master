@@ -28,6 +28,10 @@ class CopywritingController extends Controller
         if ($platform = $request->string('platform')->trim()->value()) $query->where('platform', $platform);
         if ($category = $request->string('category')->trim()->value()) $query->where('category', $category);
         if ($mode = $request->string('generation_mode')->trim()->value()) $query->where('generation_mode', $mode);
+        if ($status = $request->string('status')->trim()->value()) {
+            abort_unless(in_array($status, ['draft', 'library'], true), 422, '文案状态参数无效。');
+            $query->where('status', $status);
+        }
 
         $items = $query->latest('id')->paginate(min(max((int) $request->input('per_page', 20), 1), 100));
         $base = CopywritingDocument::query()->where('user_id', (int) $request->user('web')->id);

@@ -32,6 +32,7 @@ import {
   resolveStorybookStyleAnchor,
 } from '../../lib/storybook-image-defaults.mjs';
 import { shouldStartStoryPlan } from '../../lib/story-plan-trigger.mjs';
+import CopywritingLibraryImporter, { type CopywritingLibraryItem } from '../../components/CopywritingLibraryImporter.vue';
 import {
   animationModelLabel,
   animationModelCost,
@@ -108,19 +109,6 @@ type Shot = {
   storyFactEdited?: boolean;
   animationBeats: string;
   animationBeatsEdited?: boolean;
-};
-
-type ImportedContentMaterial = {
-  id: number;
-  title?: string;
-  source_platform: string;
-  source_url?: string;
-  author_name?: string;
-  tags?: string[];
-  original_text?: string;
-  transcript?: string;
-  cleaned_text?: string;
-  status: string;
 };
 
 type AiStoryPlanShot = {
@@ -251,11 +239,7 @@ const productionMode = ref(workbenchProps.staticMode ? '静态竖版分镜图' :
 const outputPlatform = ref('抖音 / 小红书');
 const scriptText = ref(defaultScript);
 const materialImporterOpen = ref(false);
-const materialImporterLoading = ref(false);
-const materialImporterError = ref('');
-const materialImporterKeyword = ref('');
-const materialImporterItems = ref<ImportedContentMaterial[]>([]);
-const importedMaterial = ref<ImportedContentMaterial | null>(null);
+const importedMaterial = ref<CopywritingLibraryItem | null>(null);
 const openingTitleEn = ref('Little Fox Learns to Say No');
 const openingTitleCn = ref('小狐狸学会说“不”');
 const endingLineEn = ref('Can you be brave enough to say "no"?');
@@ -1815,44 +1799,16 @@ function resetForNewScript(showMessage = true, preserveImportedMaterial = false)
   if (showMessage) showNotice('检测到新脚本，已清空旧分镜和素材；请重新生成完整故事计划。');
 }
 
-async function loadMaterialImporter(preselectId?: string | null) {
-  materialImporterLoading.value = true;
-  materialImporterError.value = '';
-  try {
-    const params = new URLSearchParams({ status: 'library', per_page: '50' });
-    if (materialImporterKeyword.value.trim()) params.set('q', materialImporterKeyword.value.trim());
-    const response = await fetch(`/user/content-materials?${params.toString()}`, { headers: { Accept: 'application/json' } });
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok || payload?.status !== 'success') throw new Error(payload?.message || '素材库读取失败');
-    materialImporterItems.value = Array.isArray(payload?.data?.items) ? payload.data.items : [];
-    if (preselectId) {
-      const selected = materialImporterItems.value.find((item) => String(item.id) === String(preselectId));
-      if (selected) importedMaterial.value = selected;
-    }
-  } catch (error: any) {
-    materialImporterError.value = error?.message || '素材库读取失败，请稍后重试。';
-  } finally {
-    materialImporterLoading.value = false;
-  }
-}
-
-async function openMaterialImporter(preselectId?: string | null) {
+function openMaterialImporter() {
   materialImporterOpen.value = true;
-  await loadMaterialImporter(preselectId);
 }
 
-function importMaterialAsScript(material: ImportedContentMaterial) {
-  const sourceText = String(material.cleaned_text || material.transcript || material.original_text || '').trim();
-  if (!sourceText) {
-    materialImporterError.value = '这条素材还没有正文或字幕。请先补充转录内容后再导入。';
-    return;
-  }
-
-  scriptText.value = sourceText;
-  importedMaterial.value = material;
+function importMaterialAsScript(document: CopywritingLibraryItem) {
+  scriptText.value = document.content.trim();
+  importedMaterial.value = document;
   resetForNewScript(false, true);
   materialImporterOpen.value = false;
-  showNotice(`已从素材库导入“${material.title || '未命名素材'}”，请生成完整故事计划后再进入后续步骤。`);
+  showNotice(`已从文案库导入“${document.title || '未命名文案'}”，请生成完整故事计划后再进入后续步骤。`);
   saveDraft(false);
 }
 
@@ -2369,7 +2325,7 @@ async function refreshShotVideoStatus(shot: Shot, showResult = true) {
     return shot.videoStatus === 'completed' && Boolean(shot.videoUrl);
   } catch (error: any) {
     shot.videoError = error?.message || '动画任务查询失败';
-    if (showResult) showNotice(shot.videoError);
+    if (showResult) showNotice(shot.videoError || '动画任务查询失败');
     return false;
   } finally {
     shot.videoRefreshing = false;
@@ -2385,9 +2341,9 @@ async function refreshSubmittedShotVideos(showResult = true) {
 
   batchRefreshingVideos.value = true;
   try {
-    const results = await Promise.allSettled(pending.map((shot) => refreshShotVideoStatus(shot, false)));
-    const completed = results.filter((item) => item.status === 'fulfilled' && item.value).length;
-    const failed = results.filter((item) => item.status === 'rejected').length + pending.filter((shot) => shot.videoError).length;
+    const results = await Promise.all(pending.map((shot) => refreshShotVideoStatus(shot, false).catch(() => false)));
+    const completed = results.filter(Boolean).length;
+    const failed = pending.filter((shot) => shot.videoError).length;
     if (showResult) {
       showNotice(`已刷新 ${pending.length} 个任务，取回 ${completed} 个视频${failed ? `，${failed} 个查询失败` : ''}`);
     }
@@ -3031,8 +2987,7 @@ function loadDraft() {
 
 onMounted(async () => {
   await loadDraft();
-  const materialId = new URLSearchParams(window.location.search).get('material');
-  if (materialId) await openMaterialImporter(materialId);
+  if (new URLSearchParams(window.location.search).get('copywriting')) openMaterialImporter();
   window.setTimeout(() => {
     refreshSubmittedShotVideos(false);
   }, 800);
@@ -3196,12 +3151,12 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                 <span class="flex items-center justify-between gap-3 text-xs font-black text-slate-400">
                   正文脚本
                   <button type="button" class="inline-flex items-center gap-1 rounded-lg border border-cyan-200 bg-white px-2.5 py-1.5 text-xs font-black text-cyan-700 transition hover:bg-cyan-50" @click="openMaterialImporter()">
-                    <LibraryBig :size="14" /> 从素材库导入
+                    <LibraryBig :size="14" /> 从文案库导入
                   </button>
                 </span>
                 <textarea v-model="scriptText" rows="12" class="mt-2 w-full resize-none rounded-2xl border border-slate-200 bg-slate-50 p-4 text-sm leading-7 outline-none focus:border-cyan-300 focus:bg-white" @change="() => resetForNewScript()"></textarea>
                 <p v-if="importedMaterial" class="mt-2 inline-flex items-center gap-1 rounded-lg bg-cyan-50 px-2.5 py-1.5 text-xs font-bold text-cyan-700">
-                  <LibraryBig :size="13" /> 已引用素材：{{ importedMaterial.title || '未命名素材' }}
+                  <LibraryBig :size="13" /> 已引用文案：{{ importedMaterial.title || '未命名文案' }}
                 </p>
               </label>
               <div class="space-y-3">
@@ -4119,47 +4074,8 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
         </aside>
       </div>
 
-      <Teleport to="body">
-        <div v-if="materialImporterOpen" class="fixed inset-0 z-[100] flex items-end bg-slate-950/45 sm:items-center sm:justify-center sm:p-6" @click.self="materialImporterOpen = false">
-          <section class="max-h-[90vh] w-full overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:max-w-3xl sm:rounded-3xl">
-            <header class="flex items-start justify-between border-b border-slate-100 px-5 py-4">
-              <div>
-                <div class="flex items-center gap-2 text-xs font-black text-cyan-700"><LibraryBig :size="15" /> 素材中心</div>
-                <h2 class="mt-1 text-lg font-black text-slate-950">从素材库导入</h2>
-                <p class="mt-1 text-xs leading-5 text-slate-400">仅显示已审核入库的素材。导入后会替换当前正文，并清空旧分镜、图片和动画草稿。</p>
-              </div>
-              <button class="rounded-xl p-2 text-slate-400 transition hover:bg-slate-100" @click="materialImporterOpen = false">关闭</button>
-            </header>
-            <div class="border-b border-slate-100 p-4">
-              <div class="flex gap-2">
-                <input v-model="materialImporterKeyword" class="min-w-0 flex-1 rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-cyan-300" placeholder="搜索已入库素材" @keyup.enter="loadMaterialImporter()" />
-                <button class="rounded-xl border border-slate-200 px-3 py-2 text-xs font-black text-slate-600 hover:bg-slate-50" @click="loadMaterialImporter()">搜索</button>
-              </div>
-              <p v-if="materialImporterError" class="mt-2 text-xs font-bold text-rose-600">{{ materialImporterError }}</p>
-            </div>
-            <div class="max-h-[56vh] overflow-y-auto p-4">
-              <div v-if="materialImporterLoading" class="flex min-h-40 items-center justify-center text-sm font-bold text-slate-400"><Loader2 :size="17" class="mr-2 animate-spin" />正在读取素材库</div>
-              <div v-else-if="materialImporterItems.length === 0" class="flex min-h-40 flex-col items-center justify-center text-center"><LibraryBig :size="28" class="text-slate-300" /><p class="mt-3 text-sm font-bold text-slate-500">没有符合条件的已入库素材</p><a href="#/assets/materials" class="mt-2 text-xs font-black text-cyan-700 hover:underline" @click="materialImporterOpen = false">去素材中心收录或审核素材</a></div>
-              <div v-else class="space-y-3">
-                <article v-for="item in materialImporterItems" :key="item.id" class="rounded-2xl border border-slate-100 p-4 transition hover:border-cyan-200 hover:bg-cyan-50/30">
-                  <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                    <div class="min-w-0">
-                      <div class="flex flex-wrap items-center gap-2"><span class="rounded bg-cyan-50 px-2 py-1 text-[10px] font-black text-cyan-700">{{ item.source_platform }}</span><span v-for="tag in (item.tags || []).slice(0, 3)" :key="tag" class="rounded bg-slate-100 px-2 py-1 text-[10px] font-black text-slate-500">{{ tag }}</span></div>
-                      <h3 class="mt-2 truncate text-sm font-black text-slate-950">{{ item.title || '未命名素材' }}</h3>
-                      <p class="mt-1 text-xs text-slate-400">{{ item.author_name || '未记录作者' }} · {{ item.cleaned_text || item.transcript || item.original_text ? '可导入文案' : '尚无文案或字幕' }}</p>
-                    </div>
-                    <button class="shrink-0 rounded-xl bg-slate-950 px-3 py-2 text-xs font-black text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300" :disabled="!(item.cleaned_text || item.transcript || item.original_text)" @click="importMaterialAsScript(item)">导入为脚本草稿</button>
-                  </div>
-                </article>
-              </div>
-            </div>
-          </section>
-        </div>
-      </Teleport>
+      <CopywritingLibraryImporter :open="materialImporterOpen" destructive @close="materialImporterOpen = false" @import="importMaterialAsScript" />
     </div>
   </div>
 </template>
-
-
-
 
