@@ -50,6 +50,9 @@ class VideoCopyExtractorController extends Controller
 
             if ($material->transcription_status === 'pending' && $shouldSchedule) {
                 app(BackgroundArtisan::class)->run('content-materials:prepare-media', [
+                    (string) $material->id, (string) $userId,
+                ]);
+                app(BackgroundArtisan::class)->run('content-materials:prepare-media', [
                     (string) $material->id, (string) $userId, '--transcribe',
                 ]);
             }

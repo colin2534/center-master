@@ -154,6 +154,7 @@ Route::group([
     $router->post('/content-materials/{id}/preview-cache', 'ContentMaterialController@preparePreview')->where('id', '[0-9]+');
     $router->get('/content-materials/{id}/preview-status', 'ContentMaterialController@previewStatus')->where('id', '[0-9]+');
     $router->get('/content-materials/{id}/preview', 'ContentMaterialController@preview')->where('id', '[0-9]+');
+    $router->get('/content-materials/{id}/download', 'ContentMaterialController@download')->where('id', '[0-9]+');
     $router->get('/content-materials/{id}', 'ContentMaterialController@show')->where('id', '[0-9]+');
     $router->put('/content-materials/{id}', 'ContentMaterialController@update')->where('id', '[0-9]+');
     $router->post('/content-materials/{id}/review', 'ContentMaterialController@review')->where('id', '[0-9]+');

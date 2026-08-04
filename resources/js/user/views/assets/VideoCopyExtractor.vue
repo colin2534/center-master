@@ -31,7 +31,11 @@ const retrying = ref(false);
 const historyLoading = ref(false);
 const history = ref<Material[]>([]);
 const reviewingIds = ref<number[]>([]);
+const previewStatus = ref<'missing' | 'processing' | 'ready' | 'failed'>('missing');
+const previewUrl = ref('');
+const previewMessage = ref('');
 let pollTimer: ReturnType<typeof setTimeout> | null = null;
+let previewPollTimer: ReturnType<typeof setTimeout> | null = null;
 
 const transcript = computed(() => material.value?.cleaned_text || material.value?.transcript || '');
 const isTranscribing = computed(() => ['pending', 'processing'].includes(material.value?.transcription_status || ''));
@@ -73,6 +77,7 @@ async function extractVideo() {
     if (response.data?.status !== 'success') throw new Error(response.data?.message || '视频解析失败。');
     material.value = response.data?.data?.material || null;
     if (material.value) upsertHistory(material.value);
+    void preparePreview();
     notice.value = response.data?.message || '视频已解析。';
     if (isTranscribing.value) schedulePolling(1500);
   } catch (error: any) {
@@ -82,8 +87,52 @@ async function extractVideo() {
   }
 }
 
+function schedulePreviewPolling(delay = 2000) {
+  if (previewPollTimer) clearTimeout(previewPollTimer);
+  previewPollTimer = setTimeout(refreshPreview, delay);
+}
+
+async function preparePreview() {
+  if (!material.value) return;
+  previewStatus.value = 'processing';
+  previewMessage.value = '视频正在缓存，完成后即可站内播放和下载。';
+  try {
+    const response = await axios.post(`/user/content-materials/${material.value.id}/preview-cache`);
+    const data = response.data?.data || {};
+    previewStatus.value = data.status || 'processing';
+    previewMessage.value = data.message || previewMessage.value;
+    if (previewStatus.value === 'ready') {
+      previewUrl.value = `/user/content-materials/${material.value.id}/preview`;
+    } else {
+      schedulePreviewPolling();
+    }
+  } catch (error: any) {
+    previewStatus.value = 'failed';
+    previewMessage.value = error?.response?.data?.message || '视频缓存暂时失败，可以点击重新缓存。';
+  }
+}
+
+async function refreshPreview() {
+  if (!material.value) return;
+  try {
+    const response = await axios.get(`/user/content-materials/${material.value.id}/preview-status`);
+    const data = response.data?.data || {};
+    previewStatus.value = data.status || 'missing';
+    previewMessage.value = data.message || '';
+    if (previewStatus.value === 'ready') {
+      previewUrl.value = data.preview_url || `/user/content-materials/${material.value.id}/preview`;
+      previewFailed.value = false;
+    } else if (previewStatus.value === 'processing') {
+      schedulePreviewPolling();
+    }
+  } catch (error: any) {
+    previewStatus.value = 'failed';
+    previewMessage.value = error?.response?.data?.message || '视频缓存状态读取失败。';
+  }
+}
+
 function schedulePolling(delay = 3000) {
-  stopPolling();
+  if (pollTimer) clearTimeout(pollTimer);
   pollTimer = setTimeout(refreshTranscription, delay);
 }
 
@@ -134,6 +183,9 @@ function openHistory(item: Material) {
   stopPolling();
   material.value = item;
   previewFailed.value = false;
+  previewStatus.value = 'missing';
+  previewUrl.value = '';
+  void preparePreview();
   if (isTranscribing.value) schedulePolling(800);
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
@@ -169,11 +221,16 @@ function reset() {
   errorMessage.value = '';
   notice.value = '';
   previewFailed.value = false;
+  previewStatus.value = 'missing';
+  previewUrl.value = '';
+  previewMessage.value = '';
 }
 
 function stopPolling() {
   if (pollTimer) clearTimeout(pollTimer);
   pollTimer = null;
+  if (previewPollTimer) clearTimeout(previewPollTimer);
+  previewPollTimer = null;
 }
 
 onBeforeUnmount(stopPolling);
@@ -248,11 +305,19 @@ onMounted(loadHistory);
             <div class="border-b border-slate-200 p-5 sm:p-6 xl:border-b-0 xl:border-r">
               <div class="flex items-center justify-between"><h3 class="flex items-center gap-2 text-sm font-black"><Play :size="16" />视频预览</h3><a v-if="material.source_url" :href="material.source_url" target="_blank" class="flex items-center gap-1 text-xs font-bold text-cyan-700">原作品<ExternalLink :size="13" /></a></div>
               <div class="relative mt-3 aspect-video overflow-hidden bg-slate-950">
-                <video v-if="material.media_url && !previewFailed" :src="material.media_url" :poster="material.cover_url" controls preload="metadata" class="h-full w-full object-contain" @error="previewFailed = true" />
-                <div v-else class="absolute inset-0 grid place-items-center px-6 text-center text-sm font-bold text-white"><div><AlertCircle class="mx-auto mb-2" :size="24" /><p>当前临时地址无法直接播放，可打开原作品或下载视频。</p></div></div>
+                <video v-if="previewStatus === 'ready' && previewUrl && !previewFailed" :src="previewUrl" :poster="material.cover_url" controls preload="metadata" class="h-full w-full object-contain" @error="previewFailed = true" />
+                <div v-else class="absolute inset-0 grid place-items-center px-6 text-center text-sm font-bold text-white">
+                  <div>
+                    <LoaderCircle v-if="previewStatus === 'processing'" class="mx-auto mb-2 animate-spin" :size="24" />
+                    <AlertCircle v-else class="mx-auto mb-2" :size="24" />
+                    <p>{{ previewMessage || '视频正在准备，完成后即可站内播放和下载。' }}</p>
+                    <button v-if="previewStatus === 'failed' || previewStatus === 'missing'" class="mt-3 border border-white/40 px-3 py-2 text-xs" @click="preparePreview">重新缓存</button>
+                  </div>
+                </div>
               </div>
               <div class="mt-3 grid grid-cols-2 gap-2">
-                <a v-if="material.media_url" :href="material.media_url" target="_blank" class="flex h-10 items-center justify-center gap-2 border border-slate-200 text-xs font-black text-slate-700 hover:bg-slate-50"><Download :size="15" />下载视频</a>
+                <a v-if="previewStatus === 'ready'" :href="`/user/content-materials/${material.id}/download`" class="flex h-10 items-center justify-center gap-2 border border-slate-200 text-xs font-black text-slate-700 hover:bg-slate-50"><Download :size="15" />下载视频</a>
+                <button v-else class="flex h-10 cursor-wait items-center justify-center gap-2 border border-slate-200 text-xs font-black text-slate-400" disabled><LoaderCircle class="animate-spin" :size="15" />视频缓存中</button>
                 <button class="flex h-10 items-center justify-center gap-2 border border-slate-200 text-xs font-black text-slate-700 hover:bg-slate-50" :disabled="material.status === 'library' || saving" @click="saveToLibrary"><LibraryBig :size="15" />{{ material.status === 'library' ? '已在素材库' : '审核入库' }}</button>
               </div>
             </div>

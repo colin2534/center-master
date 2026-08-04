@@ -58,9 +58,11 @@ class VideoCopyExtractorTest extends TestCase
             'source_method' => 'link',
             'media_url' => 'https://cdn.test/video.mp4',
         ]);
-        $this->assertCount(1, $background->calls);
+        $this->assertCount(2, $background->calls);
         $this->assertSame('content-materials:prepare-media', $background->calls[0][0]);
-        $this->assertContains('--transcribe', $background->calls[0][1]);
+        $this->assertNotContains('--transcribe', $background->calls[0][1]);
+        $this->assertSame('content-materials:prepare-media', $background->calls[1][0]);
+        $this->assertContains('--transcribe', $background->calls[1][1]);
         $this->assertDatabaseHas('user_transactions', [
             'user_id' => $user->id,
             'transaction_type' => UserTransaction::TransactionType_ContentMaterial,
@@ -96,12 +98,46 @@ class VideoCopyExtractorTest extends TestCase
         $second = $this->actingAs($user, 'web')->postJson('/user/video-copy-extractor', $payload)->assertOk();
 
         $second->assertJsonPath('data.reused', true);
-        $this->assertSame(1, $background->callCount);
+        $this->assertSame(2, $background->callCount);
         $this->assertSame(1, ContentMaterial::query()->where('user_id', $user->id)->count());
         $this->assertSame(1, UserTransaction::query()
             ->where('user_id', $user->id)
             ->where('price', '0.0200')
             ->count());
+    }
+
+    public function test_it_downloads_a_cached_video_through_the_site(): void
+    {
+        $user = User::query()->create(['phone' => '13800990505', 'nick_name' => 'Download User']);
+        $material = ContentMaterial::query()->create([
+            'user_id' => $user->id,
+            'source_platform' => 'douyin',
+            'source_method' => 'link',
+            'source_url' => 'https://v.douyin.com/download-test/',
+            'content_type' => 'video',
+            'status' => 'inbox',
+            'title' => 'Download material',
+        ]);
+
+        $directory = storage_path('app/content-material-preview');
+        if (!is_dir($directory)) {
+            mkdir($directory, 0775, true);
+        }
+        $path = $directory.'/'.$material->id.'.mp4';
+        file_put_contents($path, str_repeat('video-data', 200));
+
+        try {
+            $response = $this->actingAs($user, 'web')
+                ->get('/user/content-materials/'.$material->id.'/download');
+
+            $response->assertOk();
+            $this->assertStringContainsString(
+                'attachment; filename=material-'.$material->id.'.mp4',
+                (string) $response->headers->get('content-disposition')
+            );
+        } finally {
+            @unlink($path);
+        }
     }
 
     public function test_it_lists_only_the_current_users_link_extraction_history(): void

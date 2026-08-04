@@ -103,6 +103,19 @@ class ContentMaterialController extends Controller
         ]);
     }
 
+    public function download(Request $request, int $id)
+    {
+        $material = $this->ownedMaterial($request, $id);
+        $cache = app(ContentMaterialMediaCacheService::class);
+        abort_unless($cache->isCached($material), 404, '视频尚未缓存完成。');
+
+        return response()->download(
+            $cache->path($material),
+            'material-'.$material->id.'.mp4',
+            ['Content-Type' => 'video/mp4']
+        );
+    }
+
     public function previewStatus(Request $request, int $id): JsonResponse
     {
         $material = $this->ownedMaterial($request, $id);
