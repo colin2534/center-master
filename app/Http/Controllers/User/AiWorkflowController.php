@@ -18,6 +18,7 @@ use App\Services\Workflow\XiaohongshuContentPrompt;
 use App\Services\Workflow\XianyuRewritePrompt;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
+use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -301,7 +302,10 @@ class AiWorkflowController extends Controller
                     'provider' => $provider,
                 ]);
 
-                return response()->json(['code' => 500, 'msg' => 'AI 服务暂时繁忙，请稍后重试']);
+                return response()->json([
+                    'code' => 500,
+                    'msg' => $this->workflowFailureMessage($e),
+                ], 500);
             }
         }
 
@@ -577,9 +581,7 @@ class AiWorkflowController extends Controller
         $model = (string) ($workflowConfig['model'] ?? config('center.workflow.yunwu.chat_model', 'gpt-5.5'));
         $rawInput = $this->extractProductAssetRawInput($normalizedInput);
 
-        $response = Http::connectTimeout((int) config('center.workflow.yunwu.connect_timeout', 20))
-            ->timeout((int) config('center.workflow.yunwu.chat_timeout', 300))
-            ->withToken($apiKey)
+        $response = $this->workflowChatRequest($apiKey)
             ->withHeaders(['Content-Type' => 'application/json'])
             ->post($endpoint, [
                 'model' => $model,
@@ -874,9 +876,7 @@ PROMPT;
 
         $endpoint = $this->workflowApiUrl(AiApiIntegration::CATEGORY_CHAT, '/chat/completions', (string) config('center.workflow.yunwu.base_url'));
 
-        $response = Http::connectTimeout((int) config('center.workflow.yunwu.connect_timeout', 20))
-            ->timeout((int) config('center.workflow.yunwu.chat_timeout', 300))
-            ->withToken($apiKey)
+        $response = $this->workflowChatRequest($apiKey)
             ->withHeaders(['Content-Type' => 'application/json'])
             ->post($endpoint, [
                 'model' => $model,
@@ -896,6 +896,33 @@ PROMPT;
             'usage' => $data['usage'] ?? [],
             'billing' => $this->yunwuBilling()->chat($model, $data['usage'] ?? [], $data),
         ];
+    }
+
+    private function workflowChatRequest(string $apiKey): PendingRequest
+    {
+        $request = Http::connectTimeout((int) config('center.workflow.yunwu.connect_timeout', 20))
+            ->timeout((int) config('center.workflow.yunwu.chat_timeout', 300))
+            ->withToken($apiKey);
+
+        $proxy = trim((string) config('ai_gateway.proxy', ''));
+        if ($proxy !== '') {
+            $request = $request->withOptions([
+                'proxy' => $proxy,
+                'curl' => [CURLOPT_NOPROXY => ''],
+            ]);
+        }
+
+        return $request;
+    }
+
+    private function workflowFailureMessage(Throwable $exception): string
+    {
+        $message = strtolower($exception->getMessage());
+        if (str_contains($message, 'timed out') || str_contains($message, 'connection')) {
+            return 'AI 服务连接超时，请稍后重试；本次不会扣费。';
+        }
+
+        return 'AI 服务暂时繁忙，请稍后重试；本次不会扣费。';
     }
 
     private function callYunwuImage(string $prompt, string $model): ?array
