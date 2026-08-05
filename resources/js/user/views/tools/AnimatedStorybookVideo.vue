@@ -1490,7 +1490,7 @@ function visibleAnimationSubject(shot: Partial<Pick<Shot, 'linkedAssets' | 'engl
 }
 
 function buildAnimationPrompt(shot: Pick<Shot, 'english' | 'scene' | 'emotion' | 'kind' | 'duration'> & Partial<Pick<Shot, 'prompt' | 'linkedAssets' | 'storyFact' | 'animationBeats'>>) {
-  const imagePrompt = currentShotVisualSource(shot);
+  const imagePrompt = stripGlobalAssetBlocks(currentShotVisualSource(shot));
   const effectiveScene = imagePrompt || shot.scene;
   const storyFact = String(shot.storyFact || '').trim();
   const risk = animationRiskForShot(shot);
@@ -2842,7 +2842,7 @@ function hydrateShot(item: any): Shot {
     scene: String(item.scene || ''),
     emotion: String(item.emotion || ''),
     linkedAssets: String(item.linkedAssets || ''),
-    prompt: String(item.prompt || ''),
+    prompt: stripGlobalAssetBlocks(String(item.prompt || '')),
     imageUrl: String(item.imageUrl || ''),
     prepared: Boolean(item.prepared),
     imageApproved: Boolean(item.imageApproved),
@@ -2857,7 +2857,7 @@ function hydrateShot(item: any): Shot {
     storyFactEdited: Boolean(item.storyFactEdited),
     animationBeats: String(item.animationBeats || ''),
     animationBeatsEdited: Boolean(item.animationBeatsEdited),
-    animationPrompt: String(item.animationPrompt || ''),
+    animationPrompt: stripGlobalAssetBlocks(String(item.animationPrompt || '')),
     animationPromptEdited: Boolean(item.animationPromptEdited),
     animationPromptApproved: Boolean(item.animationPromptApproved),
     videoUrl: String(item.videoUrl || ''),
