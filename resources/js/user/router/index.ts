@@ -42,6 +42,7 @@ const router = createRouter({
           component: () => import('../views/assets/BenchmarkAccounts.vue'),
           meta: { title: '对标公众号', platform: 'wechat' },
         },
+        { path: 'materials/topic-radar', name: 'TopicRadar', component: () => import('../views/assets/TopicRadar.vue'), meta: { title: '选题雷达' } },
         { path: 'materials/trends', name: 'TrendDiscovery', component: () => import('../views/assets/TrendDiscovery.vue'), meta: { title: '热点发现' } },
         { path: 'copywriting/library', name: 'CopywritingLibrary', component: () => import('../views/copywriting/CopywritingLibrary.vue'), meta: { title: '文案库' } },
         { path: 'copywriting/create', name: 'CopywritingCreate', component: () => import('../views/copywriting/CopywritingCreate.vue'), meta: { title: '创建文案' } },

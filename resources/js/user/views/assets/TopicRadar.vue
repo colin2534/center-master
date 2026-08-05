@@ -1,0 +1,359 @@
+<script setup lang="ts">
+import axios from 'axios';
+import {
+  Activity,
+  ArrowUpRight,
+  Check,
+  CircleDot,
+  Crosshair,
+  Eye,
+  Flame,
+  Plus,
+  RefreshCw,
+  Search,
+  Settings2,
+  Sparkles,
+  Target,
+  Trash2,
+  TrendingUp,
+  X,
+} from 'lucide-vue-next';
+import { computed, onMounted, reactive, ref } from 'vue';
+
+type RadarRule = {
+  id: number;
+  name: string;
+  keywords: string[];
+  excluded_keywords: string[];
+  platforms: string[];
+  recommended_formats: string[];
+  minimum_interactions: number;
+  lookback_days: number;
+  enabled: boolean;
+  candidates_count: number;
+  last_run_at: string | null;
+};
+
+type Candidate = {
+  id: number;
+  rule_id: number;
+  rule_name: string;
+  content_material_id: number | null;
+  source_type: 'material' | 'trend';
+  source_platform: string;
+  title: string;
+  summary: string;
+  source_url: string;
+  author_name: string;
+  total_score: number;
+  relative_ratio: number | null;
+  growth_rate: number | null;
+  tier: 'T0' | 'T1' | 'T2' | 'T3';
+  evidence: Record<string, any>;
+  recommendation_reason: string;
+  adaptation_direction: string;
+  recommended_formats: string[];
+  status: 'pending' | 'worth_following' | 'watching' | 'irrelevant' | 'adopted';
+  last_seen_at: string;
+};
+
+const rules = ref<RadarRule[]>([]);
+const candidates = ref<Candidate[]>([]);
+const stats = ref({ today_candidates: 0, priority_candidates: 0, abnormal_posts: 0, adopted_candidates: 0 });
+const loading = ref(false);
+const scanning = ref(false);
+const saving = ref(false);
+const errorMessage = ref('');
+const scanSummary = ref('');
+const showAdvanced = ref(false);
+const dataStats = ref({ materials: 0, sources: 0, trend_topics: 0 });
+const query = ref('');
+const activeTab = ref<'recommended' | 'abnormal' | 'adopted'>('recommended');
+const selectedRuleId = ref<number | null>(null);
+const ruleDialogOpen = ref(false);
+const editingRuleId = ref<number | null>(null);
+
+const form = reactive({
+  name: '',
+  keywords: '',
+  excluded_keywords: '',
+  platforms: ['douyin', 'xiaohongshu'] as string[],
+  recommended_formats: ['短视频口播', '小红书图文'] as string[],
+  minimum_interactions: 0,
+  lookback_days: 30,
+  enabled: true,
+});
+
+const statCards = computed(() => [
+  { label: '今日候选', value: stats.value.today_candidates, icon: Sparkles, tone: 'bg-cyan-50 text-cyan-700' },
+  { label: '重点推荐', value: stats.value.priority_candidates, icon: Flame, tone: 'bg-rose-50 text-rose-700' },
+  { label: '异常作品', value: stats.value.abnormal_posts, icon: TrendingUp, tone: 'bg-emerald-50 text-emerald-700' },
+  { label: '已采用', value: stats.value.adopted_candidates, icon: Check, tone: 'bg-amber-50 text-amber-700' },
+]);
+
+const filteredCandidates = computed(() => {
+  const needle = query.value.trim().toLowerCase();
+  return candidates.value.filter((item) => {
+    if (selectedRuleId.value && item.rule_id !== selectedRuleId.value) return false;
+    if (activeTab.value === 'abnormal' && (item.relative_ratio === null || item.relative_ratio < 2)) return false;
+    if (activeTab.value === 'adopted' && item.status !== 'adopted') return false;
+    if (activeTab.value === 'recommended' && (item.status === 'irrelevant' || item.status === 'adopted')) return false;
+    return !needle || `${item.title} ${item.rule_name} ${item.author_name}`.toLowerCase().includes(needle);
+  });
+});
+
+async function loadDashboard() {
+  loading.value = true;
+  errorMessage.value = '';
+  try {
+    const response = await axios.get('/user/topic-radar');
+    const data = response.data?.data || {};
+    rules.value = data.rules || [];
+    candidates.value = data.candidates || [];
+    stats.value = data.stats || stats.value;
+    dataStats.value = data.data_stats || dataStats.value;
+  } catch (error: any) {
+    errorMessage.value = error?.response?.data?.message || '选题雷达暂时无法读取，请稍后重试。';
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function scan(ruleId?: number) {
+  scanning.value = true;
+  errorMessage.value = '';
+  scanSummary.value = '';
+  try {
+    const response = await axios.post('/user/topic-radar/scan', ruleId ? { rule_id: ruleId } : {});
+    const result = response.data?.data || {};
+    const diagnostics = result.diagnostics || {};
+    scanSummary.value = result.selected > 0
+      ? `本次扫描 ${result.scanned || 0} 条相关数据，生成 ${result.selected} 个候选选题。`
+      : `本次没有生成候选：素材关键词命中 ${diagnostics.materials_keyword_matched || 0} 条，时间范围排除 ${diagnostics.materials_outside_window || 0} 条，热榜命中 ${diagnostics.trends_selected || 0} 条。可扩大时间范围或补充关键词。`;
+    await loadDashboard();
+  } catch (error: any) {
+    errorMessage.value = error?.response?.data?.message || '扫描失败，请检查监控主题后重试。';
+  } finally {
+    scanning.value = false;
+  }
+}
+
+function openCreateRule() {
+  editingRuleId.value = null;
+  showAdvanced.value = false;
+  Object.assign(form, {
+    name: '', keywords: '', excluded_keywords: '', platforms: ['douyin', 'xiaohongshu'],
+    recommended_formats: ['短视频口播', '小红书图文'], minimum_interactions: 0, lookback_days: 30, enabled: true,
+  });
+  ruleDialogOpen.value = true;
+}
+
+function openEditRule(rule: RadarRule) {
+  editingRuleId.value = rule.id;
+  Object.assign(form, {
+    name: rule.name,
+    keywords: rule.keywords.join('，'),
+    excluded_keywords: (rule.excluded_keywords || []).join('，'),
+    platforms: [...(rule.platforms || [])],
+    recommended_formats: [...(rule.recommended_formats || [])],
+    minimum_interactions: rule.minimum_interactions,
+    lookback_days: rule.lookback_days,
+    enabled: rule.enabled,
+  });
+  ruleDialogOpen.value = true;
+}
+
+function splitWords(value: string) {
+  return value.split(/[，,\n]/).map(item => item.trim()).filter(Boolean);
+}
+
+async function saveRule() {
+  if (!form.name.trim() || splitWords(form.keywords).length === 0) {
+    errorMessage.value = '请填写主题名称和至少一个关键词。';
+    return;
+  }
+  saving.value = true;
+  try {
+    const payload = {
+      ...form,
+      name: form.name.trim(),
+      keywords: splitWords(form.keywords),
+      excluded_keywords: splitWords(form.excluded_keywords),
+    };
+    if (editingRuleId.value) await axios.put(`/user/topic-radar/rules/${editingRuleId.value}`, payload);
+    else await axios.post('/user/topic-radar/rules', payload);
+    ruleDialogOpen.value = false;
+    await loadDashboard();
+  } catch (error: any) {
+    errorMessage.value = error?.response?.data?.message || '监控主题保存失败。';
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function deleteRule(rule: RadarRule) {
+  if (!window.confirm(`确定删除监控主题“${rule.name}”吗？`)) return;
+  await axios.delete(`/user/topic-radar/rules/${rule.id}`);
+  if (selectedRuleId.value === rule.id) selectedRuleId.value = null;
+  await loadDashboard();
+}
+
+async function updateStatus(candidate: Candidate, status: Candidate['status']) {
+  await axios.put(`/user/topic-radar/candidates/${candidate.id}/status`, { status });
+  candidate.status = status;
+  await loadDashboard();
+}
+
+function toggleChoice(list: string[], value: string) {
+  const index = list.indexOf(value);
+  if (index >= 0) list.splice(index, 1);
+  else list.push(value);
+}
+
+function tierClass(tier: string) {
+  return tier === 'T3' ? 'bg-rose-600 text-white' : tier === 'T2' ? 'bg-orange-100 text-orange-700' : tier === 'T1' ? 'bg-cyan-100 text-cyan-700' : 'bg-slate-100 text-slate-500';
+}
+
+function platformName(platform: string) {
+  return ({ douyin: '抖音', xiaohongshu: '小红书', wechat: '公众号', weibo: '微博', zhihu: '知乎' } as Record<string, string>)[platform] || platform || '多平台';
+}
+
+function formatTime(value: string | null) {
+  if (!value) return '尚未扫描';
+  const date = new Date(value.replace(' ', 'T'));
+  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(date);
+}
+
+onMounted(loadDashboard);
+</script>
+
+<template>
+  <main class="min-h-full w-full bg-slate-50/70 px-3 py-4 sm:px-4 lg:px-5">
+    <header class="border-b border-slate-200 pb-4">
+      <div class="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
+        <div>
+          <p class="flex items-center gap-2 text-xs font-black text-cyan-700"><Crosshair :size="15" /> 素材中心</p>
+          <h1 class="mt-1 text-2xl font-black text-slate-950">选题雷达</h1>
+          <p class="mt-1.5 max-w-3xl text-sm leading-6 text-slate-500">从已采集素材、对标账号和热榜中识别异常作品与趋势交集，用可解释证据筛出下一批值得创作的选题。</p>
+        </div>
+        <div class="flex flex-col gap-2 sm:flex-row">
+          <button class="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700" @click="openCreateRule">
+            <Plus :size="16" /> 新建监控主题
+          </button>
+          <button class="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-slate-950 px-4 text-sm font-bold text-white disabled:bg-slate-300" :disabled="scanning || !rules.length" @click="scan()">
+            <RefreshCw :size="16" :class="scanning ? 'animate-spin' : ''" /> {{ scanning ? '正在扫描' : '扫描全部主题' }}
+          </button>
+        </div>
+      </div>
+      <div class="mt-4 grid gap-2 sm:grid-cols-3">
+        <div class="flex items-center gap-3 rounded-md border border-slate-200 bg-white px-3 py-2.5"><span class="grid size-7 place-items-center rounded bg-slate-100 text-xs font-black text-slate-700">01</span><div><div class="text-xs font-black text-slate-800">数据准备</div><div class="text-[11px] text-slate-400">{{ dataStats.sources }} 个来源 · {{ dataStats.materials }} 条素材</div></div></div>
+        <div class="flex items-center gap-3 rounded-md border border-cyan-200 bg-cyan-50/60 px-3 py-2.5"><span class="grid size-7 place-items-center rounded bg-cyan-600 text-xs font-black text-white">02</span><div><div class="text-xs font-black text-cyan-900">监控主题</div><div class="text-[11px] text-cyan-700">{{ rules.length }} 个方向持续扫描</div></div></div>
+        <div class="flex items-center gap-3 rounded-md border border-slate-200 bg-white px-3 py-2.5"><span class="grid size-7 place-items-center rounded bg-slate-100 text-xs font-black text-slate-700">03</span><div><div class="text-xs font-black text-slate-800">候选复盘</div><div class="text-[11px] text-slate-400">判断跟进、观察或采用</div></div></div>
+      </div>
+      <div class="mt-4 grid grid-cols-2 gap-2 md:grid-cols-4">
+        <div v-for="item in statCards" :key="item.label" class="flex items-center gap-3 rounded-md border border-slate-200 bg-white px-3 py-2.5">
+          <span class="grid size-8 place-items-center rounded-md" :class="item.tone"><component :is="item.icon" :size="16" /></span>
+          <div><div class="text-lg font-black leading-none text-slate-950">{{ item.value }}</div><div class="mt-1 text-[11px] text-slate-500">{{ item.label }}</div></div>
+        </div>
+      </div>
+    </header>
+
+    <div v-if="errorMessage" class="mt-4 rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-bold text-rose-700">{{ errorMessage }}</div>
+    <div v-if="scanSummary" class="mt-4 flex items-start gap-2 rounded-md border border-cyan-200 bg-cyan-50 px-4 py-3 text-sm font-bold leading-6 text-cyan-800"><Check :size="16" class="mt-1 shrink-0" /> {{ scanSummary }}</div>
+
+    <section class="mt-4 grid gap-4 xl:grid-cols-[280px_minmax(0,1fr)]">
+      <aside class="self-start rounded-md border border-slate-200 bg-white">
+        <div class="flex h-12 items-center justify-between border-b border-slate-100 px-3.5">
+          <div class="flex items-center gap-2 text-sm font-black text-slate-900"><Target :size="16" /> 监控主题</div>
+          <button class="grid size-8 place-items-center rounded-md text-slate-500 hover:bg-slate-100" title="新建监控主题" @click="openCreateRule"><Plus :size="16" /></button>
+        </div>
+        <button class="flex w-full items-center justify-between border-b border-slate-100 px-3.5 py-3 text-left" :class="selectedRuleId === null ? 'bg-cyan-50 text-cyan-800' : 'text-slate-700'" @click="selectedRuleId = null">
+          <span class="text-sm font-bold">全部主题</span><span class="text-xs">{{ candidates.length }}</span>
+        </button>
+        <div v-if="!rules.length" class="px-4 py-8 text-center text-sm text-slate-400">先创建一个监控主题，雷达才知道该寻找什么。</div>
+        <div v-for="rule in rules" :key="rule.id" class="group border-b border-slate-100 last:border-0" :class="selectedRuleId === rule.id ? 'bg-cyan-50/70' : ''">
+          <button class="w-full px-3.5 py-3 text-left" @click="selectedRuleId = rule.id">
+            <div class="flex items-start justify-between gap-2">
+              <span class="text-sm font-black text-slate-900">{{ rule.name }}</span>
+              <span class="text-[11px] font-bold text-slate-400">{{ rule.candidates_count || 0 }}</span>
+            </div>
+            <p class="mt-1 line-clamp-2 text-xs leading-5 text-slate-500">{{ rule.keywords.join(' · ') }}</p>
+            <div class="mt-2 flex items-center justify-between text-[11px] text-slate-400">
+              <span>{{ formatTime(rule.last_run_at) }}</span>
+              <span class="flex gap-1 opacity-100 xl:opacity-0 xl:group-hover:opacity-100">
+                <span class="grid size-6 place-items-center rounded hover:bg-white" title="编辑" @click.stop="openEditRule(rule)"><Settings2 :size="13" /></span>
+                <span class="grid size-6 place-items-center rounded hover:bg-white" title="删除" @click.stop="deleteRule(rule)"><Trash2 :size="13" /></span>
+              </span>
+            </div>
+          </button>
+        </div>
+      </aside>
+
+      <div class="min-w-0">
+        <div class="flex flex-col gap-3 border-b border-slate-200 pb-3 lg:flex-row lg:items-center lg:justify-between">
+          <div class="flex gap-1 overflow-x-auto">
+            <button v-for="tab in [{ key: 'recommended', label: '今日推荐' }, { key: 'abnormal', label: '异常作品' }, { key: 'adopted', label: '已采用' }]" :key="tab.key" class="h-9 shrink-0 rounded-md px-3 text-sm font-bold" :class="activeTab === tab.key ? 'bg-slate-950 text-white' : 'text-slate-600 hover:bg-white'" @click="activeTab = tab.key as any">{{ tab.label }}</button>
+          </div>
+          <label class="relative block w-full lg:w-72">
+            <Search :size="15" class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input v-model="query" class="h-9 w-full rounded-md border border-slate-200 bg-white pl-9 pr-3 text-sm outline-none focus:border-cyan-500 focus:ring-2 focus:ring-cyan-100" placeholder="搜索候选选题" />
+          </label>
+        </div>
+
+        <div v-if="loading" class="mt-3 space-y-2"><div v-for="n in 5" :key="n" class="h-36 animate-pulse rounded-md border border-slate-200 bg-white" /></div>
+        <div v-else-if="!filteredCandidates.length" class="mt-3 grid min-h-72 place-items-center rounded-md border border-dashed border-slate-300 bg-white px-6 text-center">
+          <div><CircleDot :size="30" class="mx-auto text-slate-300" /><p class="mt-3 text-sm font-black text-slate-700">当前筛选下暂无候选</p><p class="mt-1 text-xs text-slate-400">创建主题并扫描，或换一个筛选条件。</p></div>
+        </div>
+        <div v-else class="mt-3 space-y-2">
+          <article v-for="item in filteredCandidates" :key="item.id" class="rounded-md border border-slate-200 bg-white px-3.5 py-3 shadow-sm">
+            <div class="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="rounded px-2 py-1 text-[11px] font-black" :class="tierClass(item.tier)">{{ item.tier }} · {{ Math.round(item.total_score) }}分</span>
+                  <span class="text-xs font-bold text-slate-500">{{ platformName(item.source_platform) }}</span>
+                  <span class="text-xs text-slate-400">{{ item.rule_name }}</span>
+                  <span v-if="item.source_type === 'trend'" class="rounded bg-violet-50 px-2 py-1 text-[11px] font-bold text-violet-700">热榜信号</span>
+                </div>
+                <h2 class="mt-2 text-base font-black leading-6 text-slate-950">{{ item.title }}</h2>
+                <p class="mt-1 text-sm leading-6 text-slate-600">{{ item.recommendation_reason }}</p>
+                <div class="mt-2 flex flex-wrap gap-2 text-xs">
+                  <span v-if="item.relative_ratio !== null" class="inline-flex items-center gap-1 rounded bg-emerald-50 px-2 py-1 font-bold text-emerald-700"><Activity :size="13" /> 账号常态 {{ item.relative_ratio }}×</span>
+                  <span v-if="item.growth_rate !== null" class="inline-flex items-center gap-1 rounded bg-cyan-50 px-2 py-1 font-bold text-cyan-700"><TrendingUp :size="13" /> +{{ Math.round(item.growth_rate) }}/小时</span>
+                  <span v-for="keyword in item.evidence?.keyword_hits || []" :key="keyword" class="rounded bg-slate-100 px-2 py-1 text-slate-600"># {{ keyword }}</span>
+                </div>
+                <p class="mt-2 border-l-2 border-cyan-500 pl-2 text-xs leading-5 text-slate-500">{{ item.adaptation_direction }}</p>
+              </div>
+              <div class="flex shrink-0 flex-wrap gap-1.5 lg:w-48 lg:justify-end">
+                <button class="inline-flex h-8 items-center gap-1 rounded-md border border-slate-200 px-2.5 text-xs font-bold text-slate-600" @click="updateStatus(item, 'watching')"><Eye :size="13" /> 继续观察</button>
+                <button class="inline-flex h-8 items-center gap-1 rounded-md border border-cyan-200 bg-cyan-50 px-2.5 text-xs font-bold text-cyan-700" @click="updateStatus(item, 'worth_following')"><Target :size="13" /> 值得跟进</button>
+                <button class="inline-flex h-8 items-center gap-1 rounded-md bg-slate-950 px-2.5 text-xs font-bold text-white" @click="updateStatus(item, 'adopted')"><Check :size="13" /> 已采用</button>
+                <a v-if="item.source_url" :href="item.source_url" target="_blank" class="inline-flex h-8 items-center gap-1 rounded-md px-2.5 text-xs font-bold text-slate-500"><ArrowUpRight :size="13" /> 查看原文</a>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <div v-if="ruleDialogOpen" class="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/40 p-0 sm:items-center sm:p-4" role="dialog" aria-modal="true">
+      <section class="max-h-[92vh] w-full overflow-y-auto rounded-t-lg bg-white shadow-2xl sm:max-w-2xl sm:rounded-lg">
+        <header class="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3">
+          <div><h2 class="text-base font-black text-slate-950">{{ editingRuleId ? '编辑监控主题' : '新建监控主题' }}</h2><p class="mt-0.5 text-xs text-slate-400">雷达扫描站内已有素材、对标作品和热榜数据，不会自动联网采集。</p></div>
+          <button class="grid size-8 place-items-center rounded-md text-slate-500 hover:bg-slate-100" @click="ruleDialogOpen = false"><X :size="17" /></button>
+        </header>
+        <div class="space-y-4 p-4">
+          <label class="block"><span class="text-xs font-black text-slate-700">你想持续寻找什么内容？</span><input v-model="form.name" class="mt-1.5 h-10 w-full rounded-md border border-slate-200 px-3 text-sm outline-none focus:border-cyan-500" placeholder="例如：儿童英语绘本" /></label>
+          <label class="block"><span class="text-xs font-black text-slate-700">可能出现在标题或文案里的词</span><textarea v-model="form.keywords" rows="3" class="mt-1.5 w-full rounded-md border border-slate-200 px-3 py-2 text-sm outline-none focus:border-cyan-500" placeholder="英语绘本，小狐狸，儿童情绪教育" /><span class="mt-1 block text-[11px] text-slate-400">多个词用逗号分开。只要命中其中一个即可进入评分，不需要同时出现。</span></label>
+          <div><span class="text-xs font-black text-slate-700">去哪些数据里找？</span><div class="mt-1.5 flex flex-wrap gap-2"><button v-for="platform in [{ value: 'douyin', label: '抖音' }, { value: 'xiaohongshu', label: '小红书' }, { value: 'wechat', label: '公众号' }]" :key="platform.value" class="h-9 rounded-md border px-3 text-xs font-bold" :class="form.platforms.includes(platform.value) ? 'border-cyan-500 bg-cyan-50 text-cyan-700' : 'border-slate-200 text-slate-500'" @click="toggleChoice(form.platforms, platform.value)">{{ platform.label }}</button></div></div>
+          <div><span class="text-xs font-black text-slate-700">推荐创作形式</span><div class="mt-1.5 flex flex-wrap gap-2"><button v-for="format in ['短视频口播', '小红书图文', '动画绘本', '公众号文章']" :key="format" class="h-9 rounded-md border px-3 text-xs font-bold" :class="form.recommended_formats.includes(format) ? 'border-cyan-500 bg-cyan-50 text-cyan-700' : 'border-slate-200 text-slate-500'" @click="toggleChoice(form.recommended_formats, format)">{{ format }}</button></div></div>
+          <button class="flex w-full items-center justify-between rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 text-left text-xs font-black text-slate-700" @click="showAdvanced = !showAdvanced"><span>高级设置</span><span class="text-slate-400">{{ showAdvanced ? '收起' : '展开' }}</span></button>
+          <div v-if="showAdvanced" class="grid gap-4 rounded-md border border-slate-200 bg-slate-50/60 p-3 sm:grid-cols-2">
+            <label class="block"><span class="text-xs font-black text-slate-700">排除词</span><input v-model="form.excluded_keywords" class="mt-1.5 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm outline-none focus:border-cyan-500" placeholder="成人，搬运，影视剪辑" /></label>
+            <label class="block"><span class="text-xs font-black text-slate-700">回看范围</span><select v-model="form.lookback_days" class="mt-1.5 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"><option :value="7">最近 7 天</option><option :value="14">最近 14 天</option><option :value="30">最近 30 天</option><option :value="90">最近 90 天</option></select></label>
+          </div>
+        </div>
+        <footer class="sticky bottom-0 flex items-center justify-end gap-2 border-t border-slate-200 bg-white px-4 py-3"><button class="h-9 rounded-md px-4 text-sm font-bold text-slate-600" @click="ruleDialogOpen = false">取消</button><button class="h-9 rounded-md bg-slate-950 px-4 text-sm font-bold text-white disabled:bg-slate-300" :disabled="saving" @click="saveRule">{{ saving ? '保存中' : '保存主题' }}</button></footer>
+      </section>
+    </div>
+  </main>
+</template>

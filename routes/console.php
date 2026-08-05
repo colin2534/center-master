@@ -24,6 +24,10 @@ Schedule::command('content-trends:sync') // 定时沉淀排名变化、持续时
     ->everyThirtyMinutes()
     ->runInBackground()
     ->withoutOverlapping();
+Schedule::command('topic-radar:scan')
+    ->dailyAt('07:15')
+    ->runInBackground()
+    ->withoutOverlapping();
 
 // 开发环境的任务
 if (config('app.env') == 'local')

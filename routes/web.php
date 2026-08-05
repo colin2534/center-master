@@ -185,6 +185,12 @@ Route::group([
     $router->delete('/content-sources/{id}', 'ContentSourceController@destroy')->where('id', '[0-9]+');
     $router->post('/content-sources/{id}/sync', 'ContentSourceController@sync')->where('id', '[0-9]+');
     $router->get('/content-trends', 'ContentTrendController@index');
+    $router->get('/topic-radar', 'TopicRadarController@index');
+    $router->post('/topic-radar/rules', 'TopicRadarController@storeRule');
+    $router->put('/topic-radar/rules/{id}', 'TopicRadarController@updateRule')->where('id', '[0-9]+');
+    $router->delete('/topic-radar/rules/{id}', 'TopicRadarController@destroyRule')->where('id', '[0-9]+');
+    $router->post('/topic-radar/scan', 'TopicRadarController@scan');
+    $router->put('/topic-radar/candidates/{id}/status', 'TopicRadarController@updateCandidateStatus')->where('id', '[0-9]+');
 
     $router->get('/voice-clone/voices', 'VoiceCloneController@voices');
     $router->post('/voice-clone/voices', 'VoiceCloneController@createVoice');
