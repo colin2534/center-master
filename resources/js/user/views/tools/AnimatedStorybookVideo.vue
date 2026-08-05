@@ -1913,8 +1913,8 @@ async function rebuildShots(trigger = 'manual') {
     }
 
     const planShots = Array.isArray(data.data?.shots) ? data.data.shots : [];
-    if (planShots.length !== storyLines.length) {
-      throw new Error('AI 返回分镜数量与脚本行数不一致');
+    if (planShots.length === 0) {
+      throw new Error('AI 没有返回有效分镜');
     }
 
     applyAiStoryAssets(data.data?.assets);

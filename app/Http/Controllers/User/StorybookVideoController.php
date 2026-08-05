@@ -713,7 +713,8 @@ class StorybookVideoController extends Controller
                     'role' => 'system',
                     'content' => implode("\n", [
                         '你是儿童英语动画绘本的分镜导演。请在完整故事和全局资产约束下，只生成 requested_range 指定的镜头。',
-                        '每句脚本对应一个镜头，english 原文逐字保留；chinese、scene、emotion、linked_assets、image_prompt、story_fact、animation_beats 全部使用自然中文。',
+                        '根据画面语义和动作边界规划镜头，不受原文换行或句子数量限制。相邻短句若属于同一场景和连续表演可以合并；同一句若包含场景切换或多个无法在单镜完成的动作可以拆分。',
+                        '所有 requested_lines 必须按原顺序完整覆盖且只出现一次，english 使用对应原文片段，不得遗漏、改写或重复；其余字段全部使用自然中文。',
                         '每个镜头只引用当前真实可见或直接参与剧情的资产，禁止把全剧资产全部塞入提示词。',
                         '必须延续 previous_shot_facts 和 continuity_rules 中仍然有效的状态，并把关键事实明确写入 story_fact 和 image_prompt。',
                         '不得提前演后续剧情。无关键动作时只做眨眼、呼吸、轻微转头等低风险表演。',
@@ -762,16 +763,15 @@ class StorybookVideoController extends Controller
                 min(4200, max(2000, 800 + count($chunk) * 520))
             );
             $batchShots = $batchResult['decoded']['shots'] ?? null;
-            if (! is_array($batchShots) || count($batchShots) !== count($chunk)) {
-                throw new RuntimeException("AI 返回的第 {$start}-{$end} 镜头数量不完整");
+            if (! is_array($batchShots) || count($batchShots) === 0) {
+                throw new RuntimeException("AI 返回的第 {$start}-{$end} 段没有有效分镜");
             }
 
             foreach (array_values($batchShots) as $offset => $shot) {
                 if (! is_array($shot)) {
                     throw new RuntimeException("AI 返回的第 {$start}-{$end} 镜头格式异常");
                 }
-                $shot['id'] = $start + $offset;
-                $shot['english'] = array_values($chunk)[$offset];
+                $shot['id'] = count($allShots) + 1;
                 $allShots[] = $shot;
                 $fact = trim((string) ($shot['story_fact'] ?? $shot['storyFact'] ?? ''));
                 if ($fact !== '') {
@@ -952,10 +952,10 @@ class StorybookVideoController extends Controller
                 'content' => implode("\n", [
                     '新增字段：每个 shots 项必须包含 recommended_edit_duration，且只能是整数 3、4、5。单句对话、轻表情、单一小动作选 3；普通单动作或短互动选 4；连续动作、明显位移、道具状态变化或同镜头多段信息选 5。该值是建议成片剪辑长度，视频源素材仍会生成 5 秒：3 秒镜头必须在前 3 秒完成动作，4 秒镜头必须在前 4 秒完成动作，余下时间只自然停留，绝不补演后续剧情。',
                     '你是儿童英语动画绘本导演、分镜师和图生视频提示词设计师。',
-                    '任务：一次性理解完整脚本，把每一句拆成一个独立分镜，并填充后续制作流程需要的全部字段。',
+                    '任务：一次性理解完整脚本，根据画面语义、场景变化、动作复杂度和叙事节奏规划分镜，并填充后续制作流程需要的全部字段。',
                     '硬性规则：',
-                    '1. shots 数量必须与输入脚本行数完全一致，顺序完全一致。',
-                    '2. english 必须逐字保留原句，不得改写。',
+                    '1. 分镜数量不受输入段落、人工换行或句子数量限制。相邻短句属于同一场景和连续表演时可以合并；一句话包含场景切换或多个无法在单镜完成的动作时可以拆分。',
+                    '2. 全部原文必须按顺序完整覆盖且只出现一次；每个 english 保存该镜头对应的原文片段，不得遗漏、改写、调序或重复。',
                     '3. chinese 必须翻译成自然中文，不允许照抄英文。',
                     '4. scene 必须根据当前句子和全故事上下文具体描述画面，不允许使用“亲切互动”“自然互动”等空泛模板。',
                     '4a. 必须先输出 assets 全局资产包：只提取当前脚本实际出现或持续需要的角色、场景、道具、服装。新脚本中没有出现的小狐狸、森林、小鸟等旧资产绝不能输出。角色为小猫、小女孩等新角色时，必须按照脚本事实建立其专属资产卡。',
@@ -1131,8 +1131,8 @@ class StorybookVideoController extends Controller
     private function normalizeAnimatedStoryPlan(array $decoded, array $lines): array
     {
         $shots = $decoded['shots'] ?? null;
-        if (!is_array($shots) || count($shots) !== count($lines)) {
-            throw new RuntimeException('AI 返回分镜数量与脚本行数不一致');
+        if (!is_array($shots) || count($shots) === 0) {
+            throw new RuntimeException('AI 没有返回有效分镜');
         }
 
         $normalizedShots = [];
@@ -1141,7 +1141,7 @@ class StorybookVideoController extends Controller
                 throw new RuntimeException('AI 返回分镜格式异常');
             }
 
-            $english = trim((string) ($shot['english'] ?? $lines[$index]));
+            $english = trim((string) ($shot['english'] ?? ($lines[$index] ?? '')));
             $chinese = trim((string) ($shot['chinese'] ?? ''));
             $scene = trim((string) ($shot['scene'] ?? ''));
             $emotion = trim((string) ($shot['emotion'] ?? ''));
@@ -1161,7 +1161,7 @@ class StorybookVideoController extends Controller
             $normalizedShots[] = [
                 'id' => $index + 1,
                 'kind' => 'story',
-                'english' => $lines[$index],
+                'english' => $english,
                 'chinese' => $chinese,
                 'scene' => $scene,
                 'emotion' => $emotion,
