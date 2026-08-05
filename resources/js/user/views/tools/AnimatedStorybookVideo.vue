@@ -33,6 +33,7 @@ import {
 } from '../../lib/storybook-image-defaults.mjs';
 import { shouldStartStoryPlan } from '../../lib/story-plan-trigger.mjs';
 import { splitStoryScriptText } from '../../lib/story-script-segmentation.mjs';
+import { isImageGenerationLocked } from '../../lib/image-generation-state.mjs';
 import CopywritingLibraryImporter, { type CopywritingLibraryItem } from '../../components/CopywritingLibraryImporter.vue';
 import {
   animationModelLabel,
@@ -2024,6 +2025,10 @@ function createClientRequestId() {
 
 async function generateShotImage(shot: Shot) {
   if (!shot.prompt.trim()) return;
+  if (shot.imageTaskStatus === 'uncertain') {
+    const confirmed = window.confirm('上一条请求的返回连接已中断，重新生成可能产生一笔新的图片费用。确认继续重新生成吗？');
+    if (!confirmed) return;
+  }
 
   const clientRequestId = createClientRequestId();
   shot.imageTaskId = clientRequestId;
@@ -2137,6 +2142,8 @@ function markShotPlanEdited(shot: Shot, options: { promptChanged?: boolean; text
   }
   if (options.promptChanged) {
     shot.prepared = false;
+    shot.imageTaskStatus = '';
+    shot.imageError = '';
   }
   applyWholeStoryPlan(shots.value, true);
   syncAnimationPromptFromCurrentShot(shot);
@@ -3348,7 +3355,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                         <CheckCircle2 :size="14" />
                         确认提示词
                       </button>
-                      <button class="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-3 py-2 text-xs font-black text-white disabled:cursor-not-allowed disabled:bg-slate-300" :disabled="shot.imageLoading || shot.imageTaskStatus === 'processing' || shot.imageTaskStatus === 'uncertain'" @click="generateShotImage(shot)">
+                      <button class="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-3 py-2 text-xs font-black text-white disabled:cursor-not-allowed disabled:bg-slate-300" :disabled="isImageGenerationLocked(shot)" @click="generateShotImage(shot)">
                         <Loader2 v-if="shot.imageLoading" :size="14" class="animate-spin" />
                         <Sparkles v-else :size="14" />
                         {{ shot.imageUrl ? '重生本图' : '生成图片' }}
@@ -3500,7 +3507,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                     <CheckCircle2 :size="16" />
                     确认提示词
                   </button>
-                  <button class="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-3 text-sm font-black text-white disabled:cursor-not-allowed disabled:bg-slate-300" :disabled="selectedShot.imageLoading || selectedShot.imageTaskStatus === 'processing' || selectedShot.imageTaskStatus === 'uncertain'" @click="generateShotImage(selectedShot)">
+                  <button class="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-3 text-sm font-black text-white disabled:cursor-not-allowed disabled:bg-slate-300" :disabled="isImageGenerationLocked(selectedShot)" @click="generateShotImage(selectedShot)">
                     <Loader2 v-if="selectedShot.imageLoading" :size="16" class="animate-spin" />
                     <Sparkles v-else :size="16" />
                     {{ selectedShot.imageUrl ? '重新生成本图' : '生成本镜头图片' }}
