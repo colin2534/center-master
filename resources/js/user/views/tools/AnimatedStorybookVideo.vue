@@ -34,6 +34,7 @@ import {
 import { shouldStartStoryPlan } from '../../lib/story-plan-trigger.mjs';
 import { splitStoryScriptText } from '../../lib/story-script-segmentation.mjs';
 import { isImageGenerationLocked } from '../../lib/image-generation-state.mjs';
+import { currentShotAssetSource, stripStorybookAssetBlocks } from '../../lib/storybook-asset-blocks.mjs';
 import CopywritingLibraryImporter, { type CopywritingLibraryItem } from '../../components/CopywritingLibraryImporter.vue';
 import {
   animationModelLabel,
@@ -1168,14 +1169,7 @@ function currentAssetGenerationConstraints() {
 }
 
 function shotAssetSource(shot: Partial<Pick<Shot, 'linkedAssets' | 'english' | 'scene' | 'prompt' | 'storyFact' | 'animationBeats'>>) {
-  return [
-    shot.linkedAssets,
-    shot.english,
-    shot.scene,
-    stripGlobalAssetBlocks(String(shot.prompt || '')),
-    shot.storyFact,
-    shot.animationBeats,
-  ].map((item) => String(item || '')).join('\n');
+  return currentShotAssetSource(shot);
 }
 
 function assetAppearsInCurrentShot(item: { id?: string; name?: string; visual?: string }, source: string) {
@@ -1211,13 +1205,7 @@ function currentShotAnimationAssetConstraints(shot: Partial<Pick<Shot, 'linkedAs
 }
 
 function stripGlobalAssetBlocks(prompt: string) {
-  return String(prompt || '')
-    .replace(/\n*角色资产:\n[\s\S]*?(?=\n\n(?:画面风格：|本镜头台词：|生成要求：|当前剧情事实：|动作拆解|当前画面描述|当前情绪：|当前关联资产：|执行规则：)|$)/g, '\n')
-    .replace(/\n*场景资产:\n[\s\S]*?(?=\n\n(?:画面风格：|本镜头台词：|生成要求：|当前剧情事实：|动作拆解|当前画面描述|当前情绪：|当前关联资产：|执行规则：)|$)/g, '\n')
-    .replace(/\n*道具资产:\n[\s\S]*?(?=\n\n(?:画面风格：|本镜头台词：|生成要求：|当前剧情事实：|动作拆解|当前画面描述|当前情绪：|当前关联资产：|执行规则：)|$)/g, '\n')
-    .replace(/\n*服装资产:\n[\s\S]*?(?=\n\n(?:画面风格：|本镜头台词：|生成要求：|当前剧情事实：|动作拆解|当前画面描述|当前情绪：|当前关联资产：|执行规则：)|$)/g, '\n')
-    .replace(/\n{3,}/g, '\n\n')
-    .trim();
+  return stripStorybookAssetBlocks(prompt);
 }
 
 function criticalFactConstraints(shot: Partial<Pick<Shot, 'english' | 'scene' | 'prompt' | 'storyFact' | 'animationBeats'>>) {
