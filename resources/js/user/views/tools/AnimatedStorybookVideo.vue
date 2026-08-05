@@ -32,6 +32,7 @@ import {
   resolveStorybookStyleAnchor,
 } from '../../lib/storybook-image-defaults.mjs';
 import { shouldStartStoryPlan } from '../../lib/story-plan-trigger.mjs';
+import { splitStoryScriptText } from '../../lib/story-script-segmentation.mjs';
 import CopywritingLibraryImporter, { type CopywritingLibraryItem } from '../../components/CopywritingLibraryImporter.vue';
 import {
   animationModelLabel,
@@ -955,17 +956,7 @@ function scheduleAutoSave() {
 }
 
 function splitScript(text: string) {
-  const lines = text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean);
-
-  if (lines.length > 1) return lines;
-
-    return text
-      .split(/(?<=[.!?。！？])\s+/)
-    .map((line) => line.trim())
-    .filter(Boolean);
+  return splitStoryScriptText(text);
 }
 
 function inferChineseSubtitle(line: string) {
@@ -4078,4 +4069,3 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
     </div>
   </div>
 </template>
-

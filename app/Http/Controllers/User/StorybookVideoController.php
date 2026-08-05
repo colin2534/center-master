@@ -816,11 +816,8 @@ class StorybookVideoController extends Controller
 
     private function requestAnimatedStoryPlanJson(array $api, array $messages, int $maxTokens): array
     {
-        $response = Http::connectTimeout((int) config('ai_gateway.storybook_plan_connect_timeout', 20))
-            ->timeout((int) config('ai_gateway.storybook_plan_timeout', 240))
+        $response = $this->animatedStoryPlanRequest($api['api_key'])
             ->retry(3, 1200, static fn (Throwable $exception): bool => $exception instanceof ConnectionException)
-            ->withToken($api['api_key'])
-            ->withHeaders(['Content-Type' => 'application/json'])
             ->post(rtrim($api['base_url'], '/').'/'.ltrim($api['path'] ?: '/chat/completions', '/'), [
                 'model' => $api['model'],
                 'messages' => $messages,
@@ -851,6 +848,24 @@ class StorybookVideoController extends Controller
                 $response->json()
             ),
         ];
+    }
+
+    private function animatedStoryPlanRequest(string $apiKey): PendingRequest
+    {
+        $request = Http::connectTimeout((int) config('ai_gateway.storybook_plan_connect_timeout', 20))
+            ->timeout((int) config('ai_gateway.storybook_plan_timeout', 240))
+            ->withToken($apiKey)
+            ->withHeaders(['Content-Type' => 'application/json']);
+
+        $proxy = trim((string) config('ai_gateway.proxy', ''));
+        if ($proxy !== '') {
+            $request = $request->withOptions([
+                'proxy' => $proxy,
+                'curl' => [CURLOPT_NOPROXY => ''],
+            ]);
+        }
+
+        return $request;
     }
 
     private function generateSingleRequestAnimatedStoryPlan(string $script, string $styleAnchor, string $assetSummary): array
@@ -971,11 +986,8 @@ class StorybookVideoController extends Controller
             ],
         ];
 
-        $response = Http::connectTimeout((int) config('ai_gateway.storybook_plan_connect_timeout', 20))
-            ->timeout((int) config('ai_gateway.storybook_plan_timeout', 240))
+        $response = $this->animatedStoryPlanRequest($apiKey)
             ->retry(2, 1200, static fn (Throwable $exception): bool => $exception instanceof ConnectionException)
-            ->withToken($apiKey)
-            ->withHeaders(['Content-Type' => 'application/json'])
             ->post(rtrim($baseUrl, '/').'/'.ltrim($path ?: '/chat/completions', '/'), [
                 'model' => $model,
                 'messages' => $messages,
@@ -1067,17 +1079,19 @@ class StorybookVideoController extends Controller
 
     private function splitStoryScript(string $script): array
     {
-        $lines = collect(preg_split('/\r?\n/', $script) ?: [])
-            ->map(fn ($line) => trim((string) $line))
-            ->filter()
-            ->values()
-            ->all();
+        $normalized = preg_replace(
+            '/\s+/u',
+            ' ',
+            str_replace(["\r\n", "\r", "\n"], ' ', trim($script))
+        ) ?? trim($script);
 
-        if (count($lines) > 1) {
-            return $lines;
-        }
+        preg_match_all(
+            '/[^.!?。！？]+[.!?。！？]+(?:["”’」』】)]+)?|[^.!?。！？]+$/u',
+            $normalized,
+            $matches
+        );
 
-        return collect(preg_split('/(?<=[.!?。！？])\s+/u', $script) ?: [])
+        return collect($matches[0] ?? [])
             ->map(fn ($line) => trim((string) $line))
             ->filter()
             ->values()
