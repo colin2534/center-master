@@ -25,6 +25,16 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        $proxy = trim((string) config('ai_gateway.proxy', ''));
+        if ($proxy !== '') {
+            Http::globalOptions([
+                'proxy' => $proxy,
+                'curl' => [CURLOPT_NOPROXY => ''],
+            ]);
+
+            return;
+        }
+
         $yunwuNoProxy = trim((string) config('ai_gateway.yunwu_no_proxy', 'yunwu.ai,.yunwu.ai'));
         if ($yunwuNoProxy !== '') {
             Http::globalOptions([

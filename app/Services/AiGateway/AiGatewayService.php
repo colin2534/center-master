@@ -132,26 +132,9 @@ class AiGatewayService
                 }
 
                 $timeoutSeconds = min(210, $remainingSeconds);
-                $curlOptions = [
-                    CURLOPT_CONNECTTIMEOUT => 15,
-                    CURLOPT_TIMEOUT => $timeoutSeconds,
-                ];
-                $imageHost = (string) parse_url($url, PHP_URL_HOST);
-                if (
-                    strtolower(trim((string) ($integration?->provider ?? ''))) === 'yunwu'
-                    || $imageHost === 'yunwu.ai'
-                    || str_ends_with($imageHost, '.yunwu.ai')
-                ) {
-                    $curlOptions[CURLOPT_NOPROXY] = $imageHost;
-                }
-
                 $client = Http::timeout(min(210, $remainingSeconds))
                     ->connectTimeout(15)
-                    ->withOptions([
-                        'connect_timeout' => 15,
-                        'timeout' => $timeoutSeconds,
-                        'curl' => $curlOptions,
-                    ])
+                    ->withOptions($this->imageRequestOptions($url, $integration, $timeoutSeconds))
                     ->withToken($token)
                     ->withHeaders(['Content-Type' => 'application/json']);
 
@@ -555,6 +538,36 @@ class AiGatewayService
             'toapis' => (string) config('ai_gateway.toapis_api_key', ''),
             default => (string) config('ai_gateway.yunwu_api_key', ''),
         };
+    }
+
+    private function imageRequestOptions(string $url, ?AiApiIntegration $integration, int $timeoutSeconds): array
+    {
+        $options = [
+            'connect_timeout' => 15,
+            'timeout' => $timeoutSeconds,
+            'curl' => [
+                CURLOPT_CONNECTTIMEOUT => 15,
+                CURLOPT_TIMEOUT => $timeoutSeconds,
+            ],
+        ];
+        $imageHost = strtolower((string) parse_url($url, PHP_URL_HOST));
+        $isYunwu = strtolower(trim((string) ($integration?->provider ?? ''))) === 'yunwu'
+            || $imageHost === 'yunwu.ai'
+            || str_ends_with($imageHost, '.yunwu.ai');
+
+        if (! $isYunwu) {
+            return $options;
+        }
+
+        $proxy = trim((string) config('ai_gateway.proxy', ''));
+        if ($proxy !== '') {
+            $options['proxy'] = $proxy;
+            $options['curl'][CURLOPT_NOPROXY] = '';
+        } else {
+            $options['curl'][CURLOPT_NOPROXY] = $imageHost;
+        }
+
+        return $options;
     }
 
     private function integrationApiKey(?AiApiIntegration $integration, string $fallback): string
