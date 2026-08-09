@@ -7,12 +7,20 @@ use App\Models\ContentTrendTopic;
 use App\Models\TopicRadarCandidate;
 use App\Models\TopicRadarRule;
 use App\Models\TopicRadarRun;
+use App\Services\TopicRadar\StoredTopicRadarDiscoveryProvider;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
 class TopicRadarService
 {
+    public function __construct(private readonly StoredTopicRadarDiscoveryProvider $storedDiscoveryProvider) {}
+
+    public function storedDiscoveries(TopicRadarRule $rule): array
+    {
+        return $this->storedDiscoveryProvider->discover($rule);
+    }
+
     public function scan(TopicRadarRule $rule, string $trigger = 'manual'): array
     {
         $run = TopicRadarRun::query()->create([

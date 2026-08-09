@@ -2,11 +2,16 @@
 
 use App\Models\ContentMaterial;
 use App\Models\ContentSource;
+use App\Models\ContentTrendEntry;
+use App\Models\ContentTrendSnapshot;
+use App\Models\ContentTrendTopic;
 use App\Models\TopicRadarDiscovery;
 use App\Models\TopicRadarKeyword;
 use App\Models\TopicRadarRule;
 use App\Models\TopicRadarTopic;
 use App\Models\User;
+use App\Services\ContentSources\MooreWechatContentSourceService;
+use App\Services\TopicRadar\StoredTopicRadarDiscoveryProvider;
 use App\Services\TopicRadar\TikHubTopicRadarDiscoveryProvider;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -32,6 +37,152 @@ function radarRuleData(User $user): array
         'keywords' => ['children'],
     ];
 }
+
+function seedTrendTopic(string $title): ContentTrendTopic
+{
+    $topic = ContentTrendTopic::query()->create([
+        'canonical_key' => 'trend:'.md5($title),
+        'title' => $title,
+        'first_seen_at' => now(),
+        'last_seen_at' => now(),
+        'appearance_count' => 1,
+        'platform_count' => 1,
+        'best_rank' => 3,
+    ]);
+    $snapshot = ContentTrendSnapshot::query()->create([
+        'provider' => 'test',
+        'source_key' => 'test:'.md5($title),
+        'source_title' => 'Test hot list',
+        'platform' => 'wechat',
+        'list_type' => 'hot',
+        'status' => 'completed',
+        'item_count' => 1,
+        'captured_at' => now(),
+    ]);
+    ContentTrendEntry::query()->create([
+        'content_trend_snapshot_id' => $snapshot->id,
+        'content_trend_topic_id' => $topic->id,
+        'platform' => 'wechat',
+        'list_type' => 'hot',
+        'external_id' => 'hot-'.$topic->id,
+        'title' => $title,
+        'rank' => 3,
+        'heat_value' => 98765,
+        'captured_at' => now(),
+    ]);
+
+    return $topic;
+}
+
+function seedWechatMaterial(User $user, ContentSource $source, string $title, string $status = 'library'): ContentMaterial
+{
+    return ContentMaterial::query()->create([
+        'user_id' => $user->id,
+        'content_source_id' => $source->id,
+        'source_platform' => 'wechat',
+        'source_method' => 'benchmark_account',
+        'external_id' => 'article-'.md5($title),
+        'source_url' => 'https://mp.weixin.qq.com/s/'.md5($title),
+        'content_type' => 'image_text',
+        'status' => $status,
+        'title' => $title,
+        'original_text' => 'Article body for '.$title,
+        'author_name' => $source->name,
+        'author_external_id' => $source->external_id,
+        'metrics' => ['reads' => 1200],
+        'published_at' => now(),
+        'first_collected_at' => now(),
+    ]);
+}
+
+it('finds hot lists and approved subscribed articles without treating them as required inputs', function () {
+    $user = topicRadarUser();
+    $rule = TopicRadarRule::query()->create(radarRuleData($user));
+    $source = ContentSource::query()->create([
+        'user_id' => $user->id,
+        'platform' => 'wechat',
+        'source_type' => 'account',
+        'name' => 'Parenting account',
+        'external_id' => 'wx-parenting',
+        'sync_frequency' => 'manual',
+    ]);
+    seedTrendTopic('Children do not dare to speak up');
+    seedWechatMaterial($user, $source, 'Three ways to encourage children to speak English');
+    seedWechatMaterial($user, $source, 'Unreviewed article', 'inbox');
+
+    $result = app(StoredTopicRadarDiscoveryProvider::class)->discover($rule);
+
+    expect(collect($result['discoveries'])->pluck('source_type'))
+        ->toContain('hot_list', 'tracked_account')
+        ->and(collect($result['discoveries'])->pluck('title'))->not->toContain('Unreviewed article')
+        ->and($result['diagnostics'])->toBe([]);
+});
+
+it('keeps stored evidence when a due tracked source cannot synchronize', function () {
+    app()->instance(MooreWechatContentSourceService::class, new class extends MooreWechatContentSourceService
+    {
+        public function sync(ContentSource $source, int $limit = 12): array
+        {
+            throw new RuntimeException('collector unavailable');
+        }
+    });
+    $user = topicRadarUser();
+    $rule = TopicRadarRule::query()->create(radarRuleData($user));
+    $source = ContentSource::query()->create([
+        'user_id' => $user->id,
+        'platform' => 'wechat',
+        'source_type' => 'account',
+        'name' => 'Due account',
+        'external_id' => 'wx-due',
+        'sync_frequency' => 'daily',
+        'last_synced_at' => now()->subDays(2),
+    ]);
+    seedTrendTopic('Children need confidence');
+    seedWechatMaterial($user, $source, 'Existing approved article');
+
+    $result = app(StoredTopicRadarDiscoveryProvider::class)->discover($rule);
+
+    expect(collect($result['discoveries'])->pluck('source_type'))
+        ->toContain('hot_list', 'tracked_account')
+        ->and($result['diagnostics'])->toBe([[
+            'source' => 'tracked_account',
+            'content_source_id' => $source->id,
+            'message' => 'collector unavailable',
+        ]]);
+});
+
+it('does not synchronize a tracked source before its configured frequency is due', function () {
+    $syncService = new class extends MooreWechatContentSourceService
+    {
+        public int $calls = 0;
+
+        public function sync(ContentSource $source, int $limit = 12): array
+        {
+            $this->calls++;
+
+            return [];
+        }
+    };
+    app()->instance(MooreWechatContentSourceService::class, $syncService);
+    $user = topicRadarUser();
+    $rule = TopicRadarRule::query()->create(radarRuleData($user));
+    $source = ContentSource::query()->create([
+        'user_id' => $user->id,
+        'platform' => 'wechat',
+        'source_type' => 'account',
+        'name' => 'Fresh account',
+        'external_id' => 'wx-fresh',
+        'sync_frequency' => 'daily',
+        'last_synced_at' => now()->subHours(2),
+    ]);
+    seedWechatMaterial($user, $source, 'Fresh approved article');
+
+    $result = app(StoredTopicRadarDiscoveryProvider::class)->discover($rule);
+
+    expect($syncService->calls)->toBe(0)
+        ->and(collect($result['discoveries'])->pluck('source_type'))->toContain('tracked_account')
+        ->and($result['diagnostics'])->toBe([]);
+});
 
 it('searches every supported platform by keyword without any benchmark account', function () {
     config()->set('services.tikhub.api_key', 'server-only-test-token');
