@@ -3,12 +3,15 @@
 use App\Models\ContentMaterial;
 use App\Models\ContentSource;
 use App\Models\TopicRadarDiscovery;
+use App\Models\TopicRadarKeyword;
 use App\Models\TopicRadarRule;
 use App\Models\TopicRadarTopic;
 use App\Models\User;
+use App\Services\TopicRadar\TikHubTopicRadarDiscoveryProvider;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 
 uses(RefreshDatabase::class);
@@ -29,6 +32,89 @@ function radarRuleData(User $user): array
         'keywords' => ['children'],
     ];
 }
+
+it('searches every supported platform by keyword without any benchmark account', function () {
+    config()->set('services.tikhub.api_key', 'server-only-test-token');
+    config()->set('services.tikhub.base_url', 'https://example.test');
+    Http::fake([
+        'example.test/api/v1/xiaohongshu/app_v2/search_notes*' => Http::response([
+            'code' => 200,
+            'data' => ['data' => ['notes' => [[
+                'note_id' => 'xhs-search-1',
+                'display_title' => 'XHS keyword result',
+                'desc' => 'A note found by a keyword search',
+                'tag_list' => ['new keyword'],
+            ]]]],
+        ]),
+        'example.test/api/v1/douyin/search/fetch_video_search_v2' => Http::response([
+            'code' => 200,
+            'data' => ['data' => ['aweme_list' => [[
+                'aweme_id' => 'dy-search-1',
+                'desc' => 'Douyin keyword result',
+                'text_extra' => [['hashtag_name' => 'new keyword']],
+            ]]]],
+        ]),
+        'example.test/api/v1/wechat_search/v2/fetch_search' => Http::response([
+            'code' => 200,
+            'data' => ['data' => ['items' => [[
+                'appmsgid' => 'wx-search-1',
+                'itemidx' => 1,
+                'title' => 'WeChat keyword result',
+                'digest' => 'An article found by a keyword search',
+                'keywords' => ['new keyword'],
+            ]]]],
+        ]),
+    ]);
+    $user = topicRadarUser();
+    $rule = TopicRadarRule::query()->create(radarRuleData($user) + ['lookback_days' => 7]);
+    $keyword = TopicRadarKeyword::query()->create([
+        'user_id' => $user->id,
+        'topic_radar_rule_id' => $rule->id,
+        'keyword' => 'parenting',
+    ]);
+
+    expect(ContentSource::query()->where('user_id', $user->id)->count())->toBe(0);
+
+    foreach (['douyin', 'xiaohongshu', 'wechat'] as $platform) {
+        $result = app(TikHubTopicRadarDiscoveryProvider::class)->search($rule, $keyword, $platform);
+
+        expect($result['discoveries'])->toHaveCount(1)
+            ->and($result['discoveries'][0]['platform'])->toBe($platform)
+            ->and($result['suggested_keywords'])->toBe(['new keyword']);
+    }
+
+    Http::assertSentCount(3);
+    Http::assertSent(fn ($request) => $request->hasHeader('Authorization', 'Bearer server-only-test-token'));
+    Http::assertSent(fn ($request) => $request->url() === 'https://example.test/api/v1/xiaohongshu/app_v2/search_notes?keyword=parenting&page=1&sort=general&time_filter=all'
+        && $request->method() === 'GET');
+    Http::assertSent(fn ($request) => $request->url() === 'https://example.test/api/v1/douyin/search/fetch_video_search_v2'
+        && $request['cursor'] === 0
+        && $request['sort_type'] === 0
+        && $request['publish_time'] === 7
+        && $request['search_id'] === '');
+    Http::assertSent(fn ($request) => $request->url() === 'https://example.test/api/v1/wechat_search/v2/fetch_search'
+        && $request['business_type'] === 'article'
+        && $request['offset'] === 0
+        && $request['cursor'] === '');
+});
+
+it('redacts upstream keyword search errors', function () {
+    config()->set('services.tikhub.api_key', 'server-only-test-token');
+    config()->set('services.tikhub.base_url', 'https://example.test');
+    Http::fake([
+        '*' => Http::response(['code' => 500, 'message' => 'raw upstream failure token=leak'], 500),
+    ]);
+    $user = topicRadarUser();
+    $rule = TopicRadarRule::query()->create(radarRuleData($user));
+    $keyword = TopicRadarKeyword::query()->create([
+        'user_id' => $user->id,
+        'topic_radar_rule_id' => $rule->id,
+        'keyword' => 'parenting',
+    ]);
+
+    expect(fn () => app(TikHubTopicRadarDiscoveryProvider::class)->search($rule, $keyword, 'douyin'))
+        ->toThrow(RuntimeException::class, 'Topic discovery search is temporarily unavailable.');
+});
 
 it('stores one discovery as evidence for a semantic topic', function () {
     $user = topicRadarUser();
