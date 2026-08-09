@@ -47,13 +47,14 @@ it('rewards relevant cross-platform rising small-account evidence with the desig
     ])->and($score['total'])->toBe(100.0)
         ->and($score['tier'])->toBe('T3')
         ->and($score['reason'])->toContain(
-            'Relevance 25/25',
-            'Freshness and growth 15/15',
-            'Interaction 15/15',
-            'Relative performance 15/15',
-            'Cross-platform 10/10',
-            'Keyword hits 10/10',
-            'Data quality 10/10',
+            'Relevance 25/25 (matched: children, english)',
+            'Freshness and growth 15/15 (published_age_hours=6; growth_rate=120)',
+            'Interaction 15/15 (weighted_interactions=',
+            'threshold=100',
+            'Relative performance 15/15 (relative_ratio=8.2)',
+            'Cross-platform 10/10 (platform_count=3)',
+            'Keyword hits 10/10 (count=2; hits: children, english)',
+            'Data quality 10/10 (present:',
         );
 });
 
@@ -71,15 +72,46 @@ it('keeps unavailable evidence distinguishable from a measured zero', function (
 
     $score = app(TopicRadarScorer::class)->score($discovery, $rule);
 
-    expect($score['components']['freshness_growth'])->toBe(6.0)
+    expect($score['components']['freshness_growth'])->toBe(12.0)
         ->and($score['components']['interaction'])->toBeNull()
         ->and($score['components']['relative'])->toBeNull()
         ->and($score['components']['cross_platform'])->toBeNull()
+        ->and($score['total'])->toBe(75.0)
         ->and($score['reason'])->toContain(
             'Interaction unavailable',
             'Relative performance unavailable',
             'Cross-platform unavailable',
         );
+});
+
+it('normalizes freshness growth when only growth evidence is available', function () {
+    $rule = new TopicRadarRule(['keywords' => ['children']]);
+    $discovery = new TopicRadarDiscovery([
+        'source_platform' => 'douyin',
+        'title' => 'Unrelated title',
+        'metrics' => ['growth_rate' => 20],
+    ]);
+
+    $score = app(TopicRadarScorer::class)->score($discovery, $rule);
+
+    expect($score['components']['freshness_growth'])->toBe(12.0)
+        ->and($score['components']['interaction'])->toBeNull()
+        ->and($score['reason'])->toContain('growth_rate=20')
+        ->and($score['reason'])->not->toContain('published_age_hours=');
+});
+
+it('keeps keyword components unavailable when a rule has no keywords', function () {
+    $rule = new TopicRadarRule(['keywords' => []]);
+    $discovery = new TopicRadarDiscovery([
+        'source_platform' => 'wechat',
+        'title' => 'General reading notes',
+    ]);
+
+    $score = app(TopicRadarScorer::class)->score($discovery, $rule);
+
+    expect($score['components']['relevance'])->toBeNull()
+        ->and($score['components']['keyword_hits'])->toBeNull()
+        ->and($score['total'])->toBe(20.0);
 });
 
 it('does not treat unrelated metric fields as measured interaction', function () {

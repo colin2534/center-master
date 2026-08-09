@@ -344,6 +344,31 @@ it('stores one discovery as evidence for a semantic topic', function () {
         ->and($topic->discoveries->first()->pivot->evidence_role)->toBe('original_hit');
 });
 
+it('enforces canonical topic uniqueness for scoped and unscoped rules', function () {
+    $user = topicRadarUser();
+    $rule = TopicRadarRule::query()->create(radarRuleData($user));
+    $base = [
+        'user_id' => $user->id,
+        'title' => 'Canonical topic',
+        'canonical_key' => 'canonical-topic-key',
+        'first_seen_at' => now(),
+        'last_seen_at' => now(),
+    ];
+
+    TopicRadarTopic::query()->create($base + ['topic_radar_rule_id' => $rule->id]);
+    expect(fn () => TopicRadarTopic::query()->create($base + ['topic_radar_rule_id' => $rule->id]))
+        ->toThrow(QueryException::class);
+
+    TopicRadarTopic::query()->create($base + [
+        'topic_radar_rule_id' => null,
+        'canonical_key' => 'unscoped-topic-key',
+    ]);
+    expect(fn () => TopicRadarTopic::query()->create($base + [
+        'topic_radar_rule_id' => null,
+        'canonical_key' => 'unscoped-topic-key',
+    ]))->toThrow(QueryException::class);
+});
+
 it('creates a monitor rule and returns it only to its owner', function () {
     $user = topicRadarUser();
     $other = topicRadarUser('13800138112');
@@ -752,6 +777,46 @@ it('retains deterministic topics as analysis pending without a chat charge when 
         ->and(UserTransaction::query()->where('user_id', $user->id)->count())->toBe(0);
 });
 
+it('builds order-independent connected components for bridge titles', function () {
+    config()->set('ai_gateway.yunwu_api_key', '');
+    $user = topicRadarUser();
+    $rule = TopicRadarRule::query()->create(radarRuleData($user));
+    AiApiIntegration::query()->where('category', AiApiIntegration::CATEGORY_CHAT)->delete();
+    AiApiIntegration::query()->create([
+        'category' => AiApiIntegration::CATEGORY_CHAT,
+        'name' => 'Disabled topic chat',
+        'provider' => 'test',
+        'base_url' => 'https://chat.example.test/v1',
+        'api_key' => '',
+        'model' => 'topic-test-model',
+        'endpoint_path' => '/chat/completions',
+        'enabled' => true,
+        'is_default' => true,
+    ]);
+    $discoveries = collect([
+        ['bridge-c', 'gamma delta epsilon zeta'],
+        ['bridge-a', 'alpha beta gamma delta'],
+        ['bridge-b', 'alpha beta gamma delta epsilon zeta'],
+    ])->map(fn (array $item) => TopicRadarDiscovery::query()->create([
+        'user_id' => $user->id,
+        'topic_radar_rule_id' => $rule->id,
+        'source_platform' => 'wechat',
+        'source_type' => 'keyword',
+        'external_id' => $item[0],
+        'identity_hash' => hash('sha256', 'wechat:'.$item[0]),
+        'title' => $item[1],
+        'first_seen_at' => now(),
+        'last_seen_at' => now(),
+    ]));
+
+    $topics = app(TopicRadarClusterer::class)->cluster($rule, $discoveries);
+
+    expect($topics)->toHaveCount(1)
+        ->and($topics->sole()->discoveries)->toHaveCount(3)
+        ->and($topics->sole()->total_score)->toBe(4.44)
+        ->and($topics->sole()->scores['reason'])->toContain('evidence_count=3', 'platform_count=1');
+});
+
 it('appends stronger evidence without changing the deterministic topic identity', function () {
     config()->set('ai_gateway.yunwu_api_key', '');
     $user = topicRadarUser();
@@ -812,7 +877,7 @@ it('appends stronger evidence without changing the deterministic topic identity'
         'first_seen_at' => now(),
         'last_seen_at' => now(),
     ]);
-    $topic = app(TopicRadarClusterer::class)->cluster($rule, collect([$first, $stronger]))->sole();
+    $topic = app(TopicRadarClusterer::class)->cluster($rule, collect([$stronger]))->sole();
 
     expect(TopicRadarTopic::query()->where('topic_radar_rule_id', $rule->id)->count())->toBe(1)
         ->and($topic->discovery_count)->toBe(2)
@@ -841,19 +906,30 @@ it('records dynamic suggestions and learns only on matched expanded keywords', f
 
     $service->applyFeedback($topic, 'worth_following');
     $afterFollowing = $confidence->fresh();
+    $service->applyFeedback($topic, 'worth_following');
+    $afterFollowingAgain = $confidence->fresh();
     $service->applyFeedback($topic, 'adopted');
     $afterAdopted = $confidence->fresh();
+    $service->applyFeedback($topic, 'adopted');
+    $afterAdoptedAgain = $confidence->fresh();
     $service->applyFeedback($topic, 'irrelevant');
     $afterIrrelevant = $confidence->fresh();
+    $service->applyFeedback($topic, 'irrelevant');
+    $afterIrrelevantAgain = $confidence->fresh();
 
     expect($seed->source)->toBe('seed')
         ->and($seed->weight)->toBe(2.0)
         ->and($seed->fresh()->weight)->toBe(2.0)
         ->and($confidence->source)->toBe('platform_suggestion')
         ->and($confidence->hit_count)->toBe(2)
+        ->and(TopicRadarKeyword::query()->where('topic_radar_rule_id', $rule->id)->where('keyword', 'confidence')->count())->toBe(1)
         ->and($afterFollowing->weight)->toBeGreaterThan(1.0)
+        ->and($afterFollowingAgain->weight)->toBe($afterFollowing->weight)
         ->and($afterAdopted->weight)->toBeGreaterThan($afterFollowing->weight)
+        ->and($afterAdoptedAgain->weight)->toBe($afterAdopted->weight)
         ->and($afterIrrelevant->weight)->toBeLessThan($afterAdopted->weight)
+        ->and($afterIrrelevantAgain->weight)->toBe($afterIrrelevant->weight)
         ->and($afterIrrelevant->source_metadata['failure_count'])->toBe(1)
+        ->and($topic->fresh()->scores['feedback']['last_applied_status'])->toBe('irrelevant')
         ->and(TopicRadarKeyword::query()->where('topic_radar_rule_id', $rule->id)->where('keyword', 'boundaries')->value('weight'))->toBe(1.0);
 });

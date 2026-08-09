@@ -5,6 +5,7 @@ namespace App\Services\TopicRadar;
 use App\Models\TopicRadarKeyword;
 use App\Models\TopicRadarRule;
 use App\Models\TopicRadarTopic;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -29,11 +30,35 @@ class TopicRadarKeywordService
             return collect($suggestions)
                 ->reject(fn (string $keyword) => in_array($keyword, $seeds, true) || in_array($keyword, $excluded, true))
                 ->map(function (string $keyword) use ($rule, $source, $sourceMetadata): TopicRadarKeyword {
-                    $record = TopicRadarKeyword::query()->firstOrNew([
+                    $identity = [
                         'user_id' => $rule->user_id,
                         'topic_radar_rule_id' => $rule->id,
                         'keyword' => $keyword,
-                    ]);
+                    ];
+                    $now = now();
+                    try {
+                        TopicRadarKeyword::query()->upsert([[
+                            ...$identity,
+                            'source' => $source,
+                            'source_metadata' => json_encode(['failure_count' => 0], JSON_UNESCAPED_UNICODE),
+                            'status' => 'pending',
+                            'weight' => 1,
+                            'hit_count' => 0,
+                            'first_hit_at' => $now,
+                            'last_hit_at' => $now,
+                            'created_at' => $now,
+                            'updated_at' => $now,
+                        ]], ['user_id', 'topic_radar_rule_id', 'keyword'], ['last_hit_at', 'updated_at']);
+                    } catch (QueryException $exception) {
+                        if (! $this->isUniqueViolation($exception)) {
+                            throw $exception;
+                        }
+                    }
+
+                    $record = TopicRadarKeyword::query()
+                        ->where($identity)
+                        ->lockForUpdate()
+                        ->firstOrFail();
                     $metadata = array_replace($record->source_metadata ?: [], $sourceMetadata);
                     $metadata['failure_count'] = (int) ($metadata['failure_count'] ?? 0);
                     $metadata['suggestion_sources'] = collect($metadata['suggestion_sources'] ?? [])
@@ -42,13 +67,10 @@ class TopicRadarKeywordService
                         ->values()
                         ->all();
                     $record->fill([
-                        'source' => $record->exists ? $record->source : $source,
                         'source_metadata' => $metadata,
-                        'status' => $record->exists ? $record->status : 'pending',
-                        'weight' => $record->exists ? $record->weight : 1,
                         'hit_count' => (int) $record->hit_count + 1,
-                        'first_hit_at' => $record->first_hit_at ?: now(),
-                        'last_hit_at' => now(),
+                        'first_hit_at' => $record->first_hit_at ?: $now,
+                        'last_hit_at' => $now,
                     ])->save();
 
                     return $record;
@@ -64,17 +86,27 @@ class TopicRadarKeywordService
         }
 
         DB::transaction(function () use ($topic, $status): void {
-            $rule = $topic->rule()->first();
+            $lockedTopic = TopicRadarTopic::query()->whereKey($topic->id)->lockForUpdate()->first();
+            if ($lockedTopic === null) {
+                return;
+            }
+            $scores = $lockedTopic->scores ?: [];
+            if (data_get($scores, 'feedback.last_applied_status') === $status) {
+                return;
+            }
+
+            $rule = $lockedTopic->rule()->first();
             if ($rule === null) {
                 return;
             }
 
             $seeds = $this->ensureSeeds($rule);
-            $matched = $this->normalizeMany($topic->keywords ?: []);
+            $matched = $this->normalizeMany($lockedTopic->keywords ?: []);
             TopicRadarKeyword::query()
-                ->where('user_id', $topic->user_id)
+                ->where('user_id', $lockedTopic->user_id)
                 ->where('topic_radar_rule_id', $rule->id)
                 ->whereIn('keyword', $matched)
+                ->lockForUpdate()
                 ->get()
                 ->reject(fn (TopicRadarKeyword $keyword) => $keyword->source === 'seed' || in_array($keyword->keyword, $seeds, true))
                 ->each(function (TopicRadarKeyword $keyword) use ($status): void {
@@ -100,10 +132,16 @@ class TopicRadarKeywordService
                     ])->save();
                 });
 
-            $topic->forceFill([
+            data_set($scores, 'feedback', [
+                'last_applied_status' => $status,
+                'applied_at' => now()->toDateTimeString(),
+            ]);
+            $lockedTopic->forceFill([
                 'status' => $status,
                 'reviewed_at' => now(),
+                'scores' => $scores,
             ])->save();
+            $topic->setRawAttributes($lockedTopic->getAttributes(), true)->syncOriginal();
         });
     }
 
@@ -113,18 +151,20 @@ class TopicRadarKeywordService
     private function ensureSeeds(TopicRadarRule $rule): array
     {
         $seeds = $this->normalizeMany($rule->keywords ?: []);
+        $now = now();
 
         foreach ($seeds as $seed) {
-            $keyword = TopicRadarKeyword::query()->firstOrNew([
+            TopicRadarKeyword::query()->upsert([[
                 'user_id' => $rule->user_id,
                 'topic_radar_rule_id' => $rule->id,
                 'keyword' => $seed,
-            ]);
-            $keyword->fill([
                 'source' => 'seed',
                 'status' => 'active',
-                'weight' => $keyword->exists ? $keyword->weight : 1,
-            ])->save();
+                'weight' => 1,
+                'hit_count' => 0,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]], ['user_id', 'topic_radar_rule_id', 'keyword'], ['source', 'status', 'updated_at']);
         }
 
         return $seeds;
@@ -142,5 +182,10 @@ class TopicRadarKeywordService
             ->unique()
             ->values()
             ->all();
+    }
+
+    private function isUniqueViolation(QueryException $exception): bool
+    {
+        return in_array((string) ($exception->errorInfo[0] ?? $exception->getCode()), ['23000', '23505'], true);
     }
 }

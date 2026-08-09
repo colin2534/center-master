@@ -29,27 +29,33 @@ class TopicRadarScorer
             'interaction' => $this->interaction($discovery, $rule),
             'relative' => $this->relative($discovery),
             'cross_platform' => $this->crossPlatform($discovery),
-            'keyword_hits' => $this->keywordHitScore($hits),
+            'keyword_hits' => $this->keywordHitScore($hits, $rule),
             'data_quality' => $this->dataQuality($discovery),
         ];
-        $total = round(min(100, array_sum(array_filter($components, is_numeric(...)))), 2);
+        $availableWeight = collect($components)
+            ->filter(fn (?float $score) => $score !== null)
+            ->keys()
+            ->sum(fn (string $key) => self::WEIGHTS[$key]);
+        $total = $availableWeight > 0
+            ? round(min(100, array_sum(array_filter($components, is_numeric(...))) / $availableWeight * 100), 2)
+            : 0.0;
 
         return [
             'total' => $total,
             'tier' => $this->tier($total),
             'components' => $components,
-            'reason' => $this->reason($components),
+            'reason' => $this->reason($components, $discovery, $rule, $hits),
         ];
     }
 
     /**
      * @param  array<int, string>  $hits
      */
-    private function relevance(array $hits, TopicRadarRule $rule): float
+    private function relevance(array $hits, TopicRadarRule $rule): ?float
     {
         $keywords = $this->normalizedKeywords($rule->keywords ?: []);
 
-        return $keywords === [] ? 0.0 : round(25 * count($hits) / count($keywords), 2);
+        return $keywords === [] ? null : round(25 * count($hits) / count($keywords), 2);
     }
 
     private function freshnessGrowth(TopicRadarDiscovery $discovery): ?float
@@ -79,31 +85,19 @@ class TopicRadarScorer
             return null;
         }
 
-        return round(min(15, ($freshness ?? 0) + ($growth ?? 0)), 2);
+        $availableWeight = ($freshness === null ? 0 : 7.5) + ($growth === null ? 0 : 7.5);
+
+        return round(min(15, (($freshness ?? 0) + ($growth ?? 0)) / $availableWeight * 15), 2);
     }
 
     private function interaction(TopicRadarDiscovery $discovery, TopicRadarRule $rule): ?float
     {
-        $metrics = $discovery->metrics ?: [];
-        $interactionKeys = [
-            'likes', 'like_count', 'liked_count', 'digg_count',
-            'collects', 'collect_count', 'collected_count', 'favorite_count',
-            'comments', 'comment_count', 'shares', 'share_count',
-            'reads', 'read_count', 'plays', 'play_count',
-        ];
-        if (! collect($interactionKeys)->contains(fn (string $key) => isset($metrics[$key]) && is_numeric($metrics[$key]))) {
+        $evidence = $this->interactionEvidence($discovery, $rule);
+        if ($evidence === null) {
             return null;
         }
-
-        $likes = $this->metric($metrics, ['likes', 'like_count', 'liked_count', 'digg_count']);
-        $collects = $this->metric($metrics, ['collects', 'collect_count', 'collected_count', 'favorite_count']);
-        $comments = $this->metric($metrics, ['comments', 'comment_count']);
-        $shares = $this->metric($metrics, ['shares', 'share_count']);
-        $reads = $this->metric($metrics, ['reads', 'read_count', 'plays', 'play_count']);
-        $engagement = $discovery->source_platform === 'douyin'
-            ? $likes + 2 * $collects + 3 * $comments + 4 * $shares + 0.01 * $reads
-            : $likes + 2 * $collects + 2 * $comments + 3 * $shares + 0.01 * $reads;
-        $minimum = max(0, (float) $rule->minimum_interactions);
+        $engagement = $evidence['weighted_interactions'];
+        $minimum = $evidence['threshold'];
 
         if ($minimum > 0) {
             $ratio = $engagement / $minimum;
@@ -153,8 +147,12 @@ class TopicRadarScorer
     /**
      * @param  array<int, string>  $hits
      */
-    private function keywordHitScore(array $hits): float
+    private function keywordHitScore(array $hits, TopicRadarRule $rule): ?float
     {
+        if ($this->normalizedKeywords($rule->keywords ?: []) === []) {
+            return null;
+        }
+
         return match (true) {
             count($hits) >= 2 => 10.0,
             count($hits) === 1 => 6.0,
@@ -164,14 +162,7 @@ class TopicRadarScorer
 
     private function dataQuality(TopicRadarDiscovery $discovery): float
     {
-        $score = 0;
-        $score += filled($discovery->title) ? 2 : 0;
-        $score += filled($discovery->summary) || filled($discovery->content) ? 2 : 0;
-        $score += filled($discovery->source_url) ? 2 : 0;
-        $score += filled($discovery->author_name) || filled($discovery->author_external_id) ? 2 : 0;
-        $score += $discovery->published_at !== null && ($discovery->metrics ?: []) !== [] ? 2 : 0;
-
-        return (float) min(10, $score);
+        return (float) min(10, count($this->dataQualityFields($discovery)) * 2);
     }
 
     /**
@@ -251,8 +242,12 @@ class TopicRadarScorer
     /**
      * @param  array<string, float|null>  $components
      */
-    private function reason(array $components): string
-    {
+    private function reason(
+        array $components,
+        TopicRadarDiscovery $discovery,
+        TopicRadarRule $rule,
+        array $hits,
+    ): string {
         $labels = [
             'relevance' => 'Relevance',
             'freshness_growth' => 'Freshness and growth',
@@ -263,13 +258,113 @@ class TopicRadarScorer
             'data_quality' => 'Data quality',
         ];
 
-        return collect($components)->map(function (?float $score, string $key) use ($labels): string {
+        return collect($components)->map(function (?float $score, string $key) use ($labels, $discovery, $rule, $hits): string {
             if ($score === null) {
                 return $labels[$key].' unavailable';
             }
 
-            return $labels[$key].' '.$this->format($score).'/'.self::WEIGHTS[$key];
+            $evidence = $this->reasonEvidence($key, $discovery, $rule, $hits);
+
+            return $labels[$key].' '.$this->format($score).'/'.self::WEIGHTS[$key]
+                .($evidence === '' ? '' : ' ('.$evidence.')');
         })->implode('; ');
+    }
+
+    /**
+     * @param  array<int, string>  $hits
+     */
+    private function reasonEvidence(
+        string $key,
+        TopicRadarDiscovery $discovery,
+        TopicRadarRule $rule,
+        array $hits,
+    ): string {
+        if ($key === 'relevance') {
+            return 'matched: '.($hits === [] ? 'none' : implode(', ', $hits));
+        }
+        if ($key === 'freshness_growth') {
+            $parts = [];
+            if ($discovery->published_at !== null) {
+                $parts[] = 'published_age_hours='.$this->format(max(0, $discovery->published_at->floatDiffInHours(now())));
+            }
+            $growth = $this->numericEvidence($discovery, ['growth_rate', 'interactions_per_hour']);
+            if ($growth !== null) {
+                $parts[] = 'growth_rate='.$this->format($growth);
+            }
+
+            return implode('; ', $parts);
+        }
+        if ($key === 'interaction') {
+            $evidence = $this->interactionEvidence($discovery, $rule);
+            if ($evidence === null) {
+                return '';
+            }
+            $parts = ['weighted_interactions='.$this->format($evidence['weighted_interactions'])];
+            if ($evidence['threshold'] > 0) {
+                $parts[] = 'threshold='.$this->format($evidence['threshold']);
+                $parts[] = 'ratio='.$this->format($evidence['weighted_interactions'] / $evidence['threshold']);
+            }
+
+            return implode('; ', $parts);
+        }
+        if ($key === 'relative') {
+            return 'relative_ratio='.$this->format((float) $this->numericEvidence($discovery, ['relative_ratio', 'account_relative_ratio']));
+        }
+        if ($key === 'cross_platform') {
+            return 'platform_count='.$this->format((float) $this->numericEvidence($discovery, ['platform_count', 'source_count']));
+        }
+        if ($key === 'keyword_hits') {
+            return 'count='.count($hits).'; hits: '.($hits === [] ? 'none' : implode(', ', $hits));
+        }
+        if ($key === 'data_quality') {
+            return 'present: '.implode(', ', $this->dataQualityFields($discovery));
+        }
+
+        return '';
+    }
+
+    /**
+     * @return array{weighted_interactions: float, threshold: float}|null
+     */
+    private function interactionEvidence(TopicRadarDiscovery $discovery, TopicRadarRule $rule): ?array
+    {
+        $metrics = $discovery->metrics ?: [];
+        $interactionKeys = [
+            'likes', 'like_count', 'liked_count', 'digg_count',
+            'collects', 'collect_count', 'collected_count', 'favorite_count',
+            'comments', 'comment_count', 'shares', 'share_count',
+            'reads', 'read_count', 'plays', 'play_count',
+        ];
+        if (! collect($interactionKeys)->contains(fn (string $key) => isset($metrics[$key]) && is_numeric($metrics[$key]))) {
+            return null;
+        }
+
+        $likes = $this->metric($metrics, ['likes', 'like_count', 'liked_count', 'digg_count']);
+        $collects = $this->metric($metrics, ['collects', 'collect_count', 'collected_count', 'favorite_count']);
+        $comments = $this->metric($metrics, ['comments', 'comment_count']);
+        $shares = $this->metric($metrics, ['shares', 'share_count']);
+        $reads = $this->metric($metrics, ['reads', 'read_count', 'plays', 'play_count']);
+
+        return [
+            'weighted_interactions' => $discovery->source_platform === 'douyin'
+                ? $likes + 2 * $collects + 3 * $comments + 4 * $shares + 0.01 * $reads
+                : $likes + 2 * $collects + 2 * $comments + 3 * $shares + 0.01 * $reads,
+            'threshold' => max(0, (float) $rule->minimum_interactions),
+        ];
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function dataQualityFields(TopicRadarDiscovery $discovery): array
+    {
+        return collect([
+            'title' => filled($discovery->title),
+            'summary_or_content' => filled($discovery->summary) || filled($discovery->content),
+            'source_url' => filled($discovery->source_url),
+            'author' => filled($discovery->author_name) || filled($discovery->author_external_id),
+            'published_metrics' => $discovery->published_at !== null && ($discovery->metrics ?: []) !== [],
+        ])->filter()->keys()->all();
     }
 
     private function format(float $value): string
