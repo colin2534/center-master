@@ -33,9 +33,9 @@ test('candidate evidence and human feedback are visible actions', () => {
 });
 
 test('scan results and the three-stage SOP are explicit', () => {
-  assert.match(page, /数据准备/);
-  assert.match(page, /监控主题/);
-  assert.match(page, /候选复盘/);
+  assert.match(page, /多平台主动发现/);
+  assert.match(page, /动态关键词与聚类/);
+  assert.match(page, /人工复盘与采用/);
   assert.match(page, /scanSummary/);
   assert.match(page, /本次扫描/);
   assert.match(page, /高级设置/);
