@@ -39,6 +39,7 @@ class StoredTopicRadarDiscoveryProvider
     {
         return ContentTrendEntry::query()
             ->with('topic:id,canonical_key,title')
+            ->whereHas('snapshot', fn ($query) => $query->where('status', 'completed'))
             ->where('captured_at', '>=', now()->subDays($rule->lookback_days))
             ->latest('captured_at')
             ->limit(300)

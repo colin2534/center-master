@@ -118,6 +118,42 @@ it('finds hot lists and approved subscribed articles without treating them as re
         ->and($result['diagnostics'])->toBe([]);
 });
 
+it('excludes entries from incomplete and failed hot-list snapshots', function () {
+    $user = topicRadarUser();
+    $rule = TopicRadarRule::query()->create(radarRuleData($user));
+    seedTrendTopic('Completed hot topic');
+    seedTrendTopic('Incomplete hot topic');
+    seedTrendTopic('Failed hot topic');
+    ContentTrendSnapshot::query()->where('source_key', 'test:'.md5('Incomplete hot topic'))->update(['status' => 'running']);
+    ContentTrendSnapshot::query()->where('source_key', 'test:'.md5('Failed hot topic'))->update(['status' => 'failed']);
+
+    $items = app(StoredTopicRadarDiscoveryProvider::class)->hotLists($rule);
+
+    expect(collect($items)->pluck('title'))
+        ->toContain('Completed hot topic')
+        ->not->toContain('Incomplete hot topic', 'Failed hot topic');
+});
+
+it('preserves standardized metrics from approved tracked materials', function () {
+    $user = topicRadarUser();
+    $rule = TopicRadarRule::query()->create(radarRuleData($user));
+    $source = ContentSource::query()->create([
+        'user_id' => $user->id,
+        'platform' => 'wechat',
+        'source_type' => 'account',
+        'name' => 'Metrics account',
+        'external_id' => 'wx-metrics',
+        'sync_frequency' => 'manual',
+    ]);
+    $material = seedWechatMaterial($user, $source, 'Metrics article');
+    $material->update(['metrics' => ['reads' => 1200, 'likes' => 36, 'comments' => 4]]);
+
+    $items = app(StoredTopicRadarDiscoveryProvider::class)->trackedSources($rule);
+
+    expect($items)->toHaveCount(1)
+        ->and($items[0]['metrics'])->toBe(['reads' => 1200, 'likes' => 36, 'comments' => 4]);
+});
+
 it('keeps stored evidence when a due tracked source cannot synchronize', function () {
     app()->instance(MooreWechatContentSourceService::class, new class extends MooreWechatContentSourceService
     {

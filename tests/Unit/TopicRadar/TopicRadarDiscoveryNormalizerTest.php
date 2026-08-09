@@ -71,6 +71,17 @@ it('derives keyword suggestions from Douyin challenge names without adding them 
         ->and($item['suggested_keywords'])->toBe(['parenting', 'bedtime routine']);
 });
 
+it('keeps native platform metrics ahead of standardized metric fallbacks', function () {
+    $item = app(TopicRadarDiscoveryNormalizer::class)->normalize('wechat', 'tracked_account', [
+        'appmsgid' => 'wx-metrics',
+        'title' => 'Metric priority',
+        'read_num' => 99,
+        'metrics' => ['reads' => 1200, 'likes' => 36],
+    ]);
+
+    expect($item['metrics'])->toBe(['reads' => 99, 'likes' => 36]);
+});
+
 it('keeps fallback identity stable when volatile metrics change', function () {
     $first = app(TopicRadarDiscoveryNormalizer::class)->normalize('douyin', 'keyword', [
         'desc' => '  Stable fallback title  ',

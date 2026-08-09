@@ -185,6 +185,12 @@ class TopicRadarDiscoveryNormalizer
             }
         }
 
+        foreach (data_get($payload, 'metrics', []) as $metric => $value) {
+            if (is_string($metric) && ! array_key_exists($metric, $metrics) && is_numeric($value)) {
+                $metrics[$metric] = (int) $value;
+            }
+        }
+
         return $metrics;
     }
 
