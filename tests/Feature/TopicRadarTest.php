@@ -6,8 +6,10 @@ use App\Models\TopicRadarDiscovery;
 use App\Models\TopicRadarRule;
 use App\Models\TopicRadarTopic;
 use App\Models\User;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 uses(RefreshDatabase::class);
 
@@ -224,4 +226,119 @@ it('includes older posts that were newly collected into the workspace', function
         ->assertJsonPath('data.selected', 1)
         ->assertJsonPath('data.diagnostics.materials_keyword_matched', 1)
         ->assertJsonPath('data.diagnostics.materials_selected', 1);
+});
+
+it('backfills a stable legacy-candidate snapshot and preserves legacy rows after rollback', function () {
+    $migration = require database_path('migrations/2026_08_09_000001_expand_topic_radar_external_loop.php');
+    $migration->down();
+
+    $user = topicRadarUser();
+    $rule = TopicRadarRule::query()->create(radarRuleData($user));
+    $now = now();
+    $initialCandidates = collect(range(1, 1001))->map(function (int $index) use ($user, $rule, $now): array {
+        return [
+            'user_id' => $user->id,
+            'topic_radar_rule_id' => $rule->id,
+            'candidate_key' => 'legacy-'.$index,
+            'source_type' => 'keyword',
+            'source_platform' => 'douyin',
+            'title' => $index === 1 ? 'Legacy topic' : 'Legacy topic '.$index,
+            'summary' => $index === 1 ? 'Legacy summary' : null,
+            'total_score' => $index === 1 ? 88.5 : 50,
+            'scores' => $index === 1 ? json_encode(['keyword_fit' => 25]) : null,
+            'evidence' => $index === 1 ? json_encode(['keyword_hits' => ['children']]) : null,
+            'status' => 'pending',
+            'first_seen_at' => $now,
+            'last_seen_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ];
+    });
+    DB::table('topic_radar_candidates')->insert($initialCandidates->all());
+
+    $firstCandidateId = (int) DB::table('topic_radar_candidates')->min('id');
+    $deletedCandidateId = (int) DB::table('topic_radar_candidates')->orderBy('id')->skip(1)->value('id');
+    $lastCandidateId = (int) DB::table('topic_radar_candidates')->max('id');
+    $lateCandidateId = null;
+    $mutated = false;
+
+    DB::listen(function ($query) use (&$mutated, &$lateCandidateId, $deletedCandidateId, $user, $rule, $now): void {
+        if ($mutated || ! str_contains($query->sql, 'from "topic_radar_candidates"')) {
+            return;
+        }
+
+        $mutated = true;
+        DB::table('topic_radar_candidates')->where('id', $deletedCandidateId)->delete();
+        $lateCandidateId = DB::table('topic_radar_candidates')->insertGetId([
+            'user_id' => $user->id,
+            'topic_radar_rule_id' => $rule->id,
+            'candidate_key' => 'legacy-late',
+            'source_type' => 'keyword',
+            'source_platform' => 'douyin',
+            'title' => 'Late legacy topic',
+            'total_score' => 50,
+            'status' => 'pending',
+            'first_seen_at' => $now,
+            'last_seen_at' => $now,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+    });
+
+    $migration->up();
+
+    $topic = DB::table('topic_radar_topics')
+        ->where('canonical_key', 'legacy-candidate:'.$firstCandidateId)
+        ->first();
+    $discovery = DB::table('topic_radar_discoveries')
+        ->where('identity_hash', hash('sha256', 'legacy:candidate:'.$firstCandidateId))
+        ->first();
+
+    expect($mutated)->toBeTrue()
+        ->and(DB::table('topic_radar_topics')->count())->toBe(1000)
+        ->and(DB::table('topic_radar_discoveries')->count())->toBe(1000)
+        ->and(DB::table('topic_radar_discovery_topic')->count())->toBe(1000)
+        ->and(DB::table('topic_radar_topics')->where('canonical_key', 'legacy-candidate:'.$lastCandidateId)->exists())->toBeTrue()
+        ->and(DB::table('topic_radar_topics')->where('canonical_key', 'legacy-candidate:'.$lateCandidateId)->exists())->toBeFalse()
+        ->and(json_decode($topic->scores, true))->toBe(['keyword_fit' => 25])
+        ->and(json_decode($discovery->raw_snapshot, true))->toBe(['keyword_hits' => ['children']])
+        ->and(DB::table('topic_radar_discovery_topic')
+            ->where('topic_radar_topic_id', $topic->id)
+            ->where('topic_radar_discovery_id', $discovery->id)
+            ->where('evidence_role', 'legacy_candidate')
+            ->exists())->toBeTrue();
+
+    $duplicateExternalId = [
+        'user_id' => $user->id,
+        'source_platform' => 'douyin',
+        'source_type' => 'keyword',
+        'external_id' => 'same-external-id',
+        'identity_hash' => hash('sha256', 'external:first'),
+        'title' => 'First duplicate check',
+        'first_seen_at' => $now,
+        'last_seen_at' => $now,
+    ];
+    TopicRadarDiscovery::query()->create($duplicateExternalId);
+    expect(fn () => TopicRadarDiscovery::query()->create([
+        ...$duplicateExternalId,
+        'identity_hash' => hash('sha256', 'external:second'),
+    ]))->toThrow(QueryException::class);
+
+    $identityOnly = [
+        'user_id' => $user->id,
+        'source_platform' => 'douyin',
+        'source_type' => 'keyword',
+        'external_id' => null,
+        'identity_hash' => hash('sha256', 'identity-only'),
+        'title' => 'Identity-only duplicate check',
+        'first_seen_at' => $now,
+        'last_seen_at' => $now,
+    ];
+    TopicRadarDiscovery::query()->create($identityOnly);
+    expect(fn () => TopicRadarDiscovery::query()->create($identityOnly))->toThrow(QueryException::class);
+
+    $migration->down();
+
+    expect(Schema::hasTable('topic_radar_candidates'))->toBeTrue()
+        ->and(DB::table('topic_radar_candidates')->where('id', $lastCandidateId)->exists())->toBeTrue();
 });

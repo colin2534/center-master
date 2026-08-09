@@ -120,62 +120,72 @@ return new class extends Migration
 
     private function migrateLegacyCandidates(): void
     {
-        DB::table('topic_radar_candidates')->orderBy('id')->each(function (object $candidate): void {
-            $now = now();
-            $firstSeenAt = $candidate->first_seen_at ?? $candidate->created_at ?? $now;
-            $lastSeenAt = $candidate->last_seen_at ?? $candidate->updated_at ?? $firstSeenAt;
-            $sourcePlatform = $candidate->source_platform ?: 'legacy';
-            $sourceType = $candidate->source_type ?: 'legacy_candidate';
-            $identityHash = hash('sha256', 'legacy:candidate:'.$candidate->id);
+        $maxCandidateId = DB::table('topic_radar_candidates')->max('id');
 
-            $topicId = DB::table('topic_radar_topics')->insertGetId([
-                'user_id' => $candidate->user_id,
-                'topic_radar_rule_id' => $candidate->topic_radar_rule_id,
-                'canonical_key' => 'legacy-candidate:'.$candidate->id,
-                'title' => $candidate->title,
-                'summary' => $candidate->summary,
-                'keywords' => json_encode([], JSON_UNESCAPED_UNICODE),
-                'scores' => $candidate->scores,
-                'total_score' => $candidate->total_score,
-                'discovery_count' => 1,
-                'evidence_count' => 1,
-                'source_count' => 1,
-                'status' => $candidate->status ?: 'pending',
-                'first_seen_at' => $firstSeenAt,
-                'last_seen_at' => $lastSeenAt,
-                'reviewed_at' => $candidate->reviewed_at,
-                'created_at' => $candidate->created_at ?? $now,
-                'updated_at' => $candidate->updated_at ?? $now,
-            ]);
+        if ($maxCandidateId === null) {
+            return;
+        }
 
-            $discoveryId = DB::table('topic_radar_discoveries')->insertGetId([
-                'user_id' => $candidate->user_id,
-                'topic_radar_rule_id' => $candidate->topic_radar_rule_id,
-                'content_material_id' => $candidate->content_material_id,
-                'source_platform' => $sourcePlatform,
-                'source_type' => $sourceType,
-                'external_id' => 'legacy-candidate:'.$candidate->id,
-                'identity_hash' => $identityHash,
-                'title' => $candidate->title,
-                'summary' => $candidate->summary,
-                'source_url' => $candidate->source_url,
-                'author_name' => $candidate->author_name,
-                'raw_snapshot' => $candidate->evidence,
-                'status' => $candidate->status ?: 'pending',
-                'first_seen_at' => $firstSeenAt,
-                'last_seen_at' => $lastSeenAt,
-                'created_at' => $candidate->created_at ?? $now,
-                'updated_at' => $candidate->updated_at ?? $now,
-            ]);
+        DB::table('topic_radar_candidates')
+            ->where('id', '<=', $maxCandidateId)
+            ->chunkById(1000, function ($candidates): void {
+                foreach ($candidates as $candidate) {
+                    $now = now();
+                    $firstSeenAt = $candidate->first_seen_at ?? $candidate->created_at ?? $now;
+                    $lastSeenAt = $candidate->last_seen_at ?? $candidate->updated_at ?? $firstSeenAt;
+                    $sourcePlatform = $candidate->source_platform ?: 'legacy';
+                    $sourceType = $candidate->source_type ?: 'legacy_candidate';
+                    $identityHash = hash('sha256', 'legacy:candidate:'.$candidate->id);
 
-            DB::table('topic_radar_discovery_topic')->insert([
-                'topic_radar_topic_id' => $topicId,
-                'topic_radar_discovery_id' => $discoveryId,
-                'relevance_score' => $candidate->total_score,
-                'evidence_role' => 'legacy_candidate',
-                'created_at' => $candidate->created_at ?? $now,
-                'updated_at' => $candidate->updated_at ?? $now,
-            ]);
-        });
+                    $topicId = DB::table('topic_radar_topics')->insertGetId([
+                        'user_id' => $candidate->user_id,
+                        'topic_radar_rule_id' => $candidate->topic_radar_rule_id,
+                        'canonical_key' => 'legacy-candidate:'.$candidate->id,
+                        'title' => $candidate->title,
+                        'summary' => $candidate->summary,
+                        'keywords' => json_encode([], JSON_UNESCAPED_UNICODE),
+                        'scores' => $candidate->scores,
+                        'total_score' => $candidate->total_score,
+                        'discovery_count' => 1,
+                        'evidence_count' => 1,
+                        'source_count' => 1,
+                        'status' => $candidate->status ?: 'pending',
+                        'first_seen_at' => $firstSeenAt,
+                        'last_seen_at' => $lastSeenAt,
+                        'reviewed_at' => $candidate->reviewed_at,
+                        'created_at' => $candidate->created_at ?? $now,
+                        'updated_at' => $candidate->updated_at ?? $now,
+                    ]);
+
+                    $discoveryId = DB::table('topic_radar_discoveries')->insertGetId([
+                        'user_id' => $candidate->user_id,
+                        'topic_radar_rule_id' => $candidate->topic_radar_rule_id,
+                        'content_material_id' => $candidate->content_material_id,
+                        'source_platform' => $sourcePlatform,
+                        'source_type' => $sourceType,
+                        'external_id' => 'legacy-candidate:'.$candidate->id,
+                        'identity_hash' => $identityHash,
+                        'title' => $candidate->title,
+                        'summary' => $candidate->summary,
+                        'source_url' => $candidate->source_url,
+                        'author_name' => $candidate->author_name,
+                        'raw_snapshot' => $candidate->evidence,
+                        'status' => $candidate->status ?: 'pending',
+                        'first_seen_at' => $firstSeenAt,
+                        'last_seen_at' => $lastSeenAt,
+                        'created_at' => $candidate->created_at ?? $now,
+                        'updated_at' => $candidate->updated_at ?? $now,
+                    ]);
+
+                    DB::table('topic_radar_discovery_topic')->insert([
+                        'topic_radar_topic_id' => $topicId,
+                        'topic_radar_discovery_id' => $discoveryId,
+                        'relevance_score' => $candidate->total_score,
+                        'evidence_role' => 'legacy_candidate',
+                        'created_at' => $candidate->created_at ?? $now,
+                        'updated_at' => $candidate->updated_at ?? $now,
+                    ]);
+                }
+            });
     }
 };
