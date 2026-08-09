@@ -193,6 +193,7 @@ Route::group([
     $router->get('/topic-radar/runs/{id}', 'TopicRadarController@showRun')->where('id', '[0-9]+');
     $router->post('/topic-radar/runs/{id}/retry', 'TopicRadarController@retryRun')->where('id', '[0-9]+');
     $router->put('/topic-radar/candidates/{id}/status', 'TopicRadarController@updateCandidateStatus')->where('id', '[0-9]+');
+    $router->put('/topic-radar/topics/{id}/status', 'TopicRadarController@updateTopicStatus')->where('id', '[0-9]+');
 
     $router->get('/voice-clone/voices', 'VoiceCloneController@voices');
     $router->post('/voice-clone/voices', 'VoiceCloneController@createVoice');

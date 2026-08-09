@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\TopicRadarCandidate;
 use App\Models\TopicRadarRule;
 use App\Models\TopicRadarRun;
+use App\Models\TopicRadarTopic;
 use App\Services\TopicRadarService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -115,6 +116,22 @@ class TopicRadarController extends Controller
         });
 
         return $this->Success($service->candidateArray($candidate->load('rule:id,name')), '候选状态已更新。');
+    }
+
+    public function updateTopicStatus(Request $request, int $id, TopicRadarService $service): JsonResponse
+    {
+        $data = $request->validate([
+            'status' => 'required|in:pending,worth_following,watching,irrelevant,adopted',
+        ]);
+        $topic = TopicRadarTopic::query()
+            ->where('user_id', (int) $request->user('web')->id)
+            ->findOrFail($id);
+        $topic->forceFill([
+            'status' => $data['status'],
+            'reviewed_at' => now(),
+        ])->save();
+
+        return $this->Success($service->topicArray($topic->load(['rule:id,name,recommended_formats', 'discoveries'])), '选题状态已更新。');
     }
 
     private function ownedRule(Request $request, int $id): TopicRadarRule

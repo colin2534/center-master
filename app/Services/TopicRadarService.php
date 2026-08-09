@@ -11,6 +11,7 @@ use App\Models\TopicRadarDiscovery;
 use App\Models\TopicRadarKeyword;
 use App\Models\TopicRadarRule;
 use App\Models\TopicRadarRun;
+use App\Models\TopicRadarTopic;
 use App\Models\TopicRadarRunStep;
 use App\Models\User;
 use App\Services\TopicRadar\StoredTopicRadarDiscoveryProvider;
@@ -671,31 +672,48 @@ class TopicRadarService
 
     public function dashboard(int $userId, ?string $status = null): array
     {
-        $query = TopicRadarCandidate::query()
+        $topicQuery = TopicRadarTopic::query()
             ->where('user_id', $userId)
-            ->with('rule:id,name')
+            ->with(['rule:id,name,recommended_formats', 'discoveries' => fn ($query) => $query->orderByDesc('topic_radar_discoveries.last_seen_at')])
             ->latest('total_score')
             ->latest('last_seen_at');
 
         if ($status) {
-            $query->where('status', $status);
+            $topicQuery->whereIn('status', $status === 'pending' ? ['pending', 'analysis_pending'] : [$status]);
         }
 
-        $candidates = $query->limit(100)->get();
+        $topics = $topicQuery->limit(300)->get();
+        $legacyQuery = TopicRadarCandidate::query()
+            ->where('user_id', $userId)
+            ->with('rule:id,name')
+            ->latest('total_score')
+            ->latest('last_seen_at');
+        if ($status) {
+            $legacyQuery->where('status', $status);
+        }
+        $legacyCandidates = $legacyQuery->limit(100)->get();
+        $legacyMaterialIds = $legacyCandidates->pluck('content_material_id')->filter()->all();
+        $visibleCandidates = $legacyCandidates
+            ->map(fn (TopicRadarCandidate $candidate) => $this->candidateArray($candidate))
+            ->concat($topics
+                ->filter(fn (TopicRadarTopic $topic) => ! in_array($topic->discoveries->first()?->content_material_id, $legacyMaterialIds, true))
+                ->map(fn (TopicRadarTopic $topic) => $this->topicArray($topic)))
+            ->sortByDesc('total_score')
+            ->values();
         $today = now()->startOfDay();
 
         return [
             'rules' => TopicRadarRule::query()
                 ->where('user_id', $userId)
-                ->withCount('candidates')
+                ->withCount(['topics as candidates_count'])
                 ->latest('id')
                 ->get(),
-            'candidates' => $candidates->map(fn (TopicRadarCandidate $candidate) => $this->candidateArray($candidate))->all(),
+            'candidates' => $visibleCandidates->all(),
             'stats' => [
-                'today_candidates' => TopicRadarCandidate::query()->where('user_id', $userId)->where('last_seen_at', '>=', $today)->count(),
-                'priority_candidates' => TopicRadarCandidate::query()->where('user_id', $userId)->whereIn('tier', ['T2', 'T3'])->whereNotIn('status', ['irrelevant'])->count(),
-                'abnormal_posts' => TopicRadarCandidate::query()->where('user_id', $userId)->where('relative_ratio', '>=', 2)->count(),
-                'adopted_candidates' => TopicRadarCandidate::query()->where('user_id', $userId)->where('status', 'adopted')->count(),
+                'today_candidates' => TopicRadarTopic::query()->where('user_id', $userId)->where('last_seen_at', '>=', $today)->count(),
+                'priority_candidates' => TopicRadarTopic::query()->where('user_id', $userId)->where('total_score', '>=', 55)->whereNotIn('status', ['irrelevant'])->count(),
+                'abnormal_posts' => TopicRadarTopic::query()->where('user_id', $userId)->where('scores->components->relative', '>=', 8)->count(),
+                'adopted_candidates' => TopicRadarTopic::query()->where('user_id', $userId)->where('status', 'adopted')->count(),
             ],
             'latest_run' => TopicRadarRun::query()->where('user_id', $userId)->latest('id')->first(),
             'runs' => TopicRadarRun::query()
@@ -710,6 +728,45 @@ class TopicRadarService
                 'sources' => ContentSource::query()->where('user_id', $userId)->where('enabled', true)->count(),
                 'trend_topics' => ContentTrendTopic::query()->count(),
             ],
+        ];
+    }
+
+    public function topicArray(TopicRadarTopic $topic): array
+    {
+        $representative = $topic->discoveries->sortByDesc('last_seen_at')->first();
+        $scores = $topic->scores ?: [];
+        $components = $scores['components'] ?? [];
+        $platforms = $topic->discoveries->pluck('source_platform')->filter()->unique()->values();
+
+        return [
+            'id' => $topic->id,
+            'entity_type' => 'topic',
+            'rule_id' => $topic->topic_radar_rule_id,
+            'rule_name' => $topic->rule?->name,
+            'content_material_id' => $representative?->content_material_id,
+            'source_type' => 'topic',
+            'source_platform' => $platforms->count() === 1 ? $platforms->first() : 'multi',
+            'title' => $topic->title,
+            'summary' => $topic->summary,
+            'source_url' => $representative?->source_url,
+            'author_name' => $representative?->author_name,
+            'total_score' => (float) $topic->total_score,
+            'relative_ratio' => null,
+            'growth_rate' => null,
+            'tier' => $scores['tier'] ?? ($topic->total_score >= 70 ? 'T3' : ($topic->total_score >= 55 ? 'T2' : ($topic->total_score >= 40 ? 'T1' : 'T0'))),
+            'scores' => $scores,
+            'evidence' => [
+                'keyword_hits' => $topic->keywords ?: [],
+                'evidence_count' => (int) $topic->evidence_count,
+                'source_count' => (int) $topic->source_count,
+                'platforms' => $platforms->all(),
+            ],
+            'recommendation_reason' => $topic->summary ?: ($scores['reason'] ?? '根据采集证据聚类形成的候选选题。'),
+            'adaptation_direction' => collect($topic->rule?->recommended_formats ?: [])->filter()->implode('、'),
+            'recommended_formats' => $topic->rule?->recommended_formats ?: [],
+            'status' => $topic->status === 'analysis_pending' ? 'pending' : $topic->status,
+            'first_seen_at' => $topic->first_seen_at?->toDateTimeString(),
+            'last_seen_at' => $topic->last_seen_at?->toDateTimeString(),
         ];
     }
 

@@ -36,6 +36,7 @@ type RadarRule = {
 
 type Candidate = {
   id: number;
+  entity_type?: 'candidate' | 'topic';
   rule_id: number;
   rule_name: string;
   content_material_id: number | null;
@@ -285,7 +286,8 @@ async function deleteRule(rule: RadarRule) {
 }
 
 async function updateStatus(candidate: Candidate, status: Candidate['status']) {
-  await axios.put(`/user/topic-radar/candidates/${candidate.id}/status`, { status });
+  const collection = candidate.entity_type === 'topic' ? 'topics' : 'candidates';
+  await axios.put(`/user/topic-radar/${collection}/${candidate.id}/status`, { status });
   candidate.status = status;
   await loadDashboard();
 }
