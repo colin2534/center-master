@@ -1,0 +1,146 @@
+<?php
+
+namespace App\Services\TopicRadar;
+
+use App\Models\TopicRadarKeyword;
+use App\Models\TopicRadarRule;
+use App\Models\TopicRadarTopic;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+
+class TopicRadarKeywordService
+{
+    /**
+     * @param  iterable<int, mixed>  $suggestions
+     * @param  array<string, mixed>  $sourceMetadata
+     * @return Collection<int, TopicRadarKeyword>
+     */
+    public function recordSuggestions(
+        TopicRadarRule $rule,
+        iterable $suggestions,
+        string $source = 'platform_suggestion',
+        array $sourceMetadata = [],
+    ): Collection {
+        return DB::transaction(function () use ($rule, $suggestions, $source, $sourceMetadata): Collection {
+            $seeds = $this->ensureSeeds($rule);
+            $excluded = $this->normalizeMany($rule->excluded_keywords ?: []);
+            $suggestions = $this->normalizeMany(is_array($suggestions) ? $suggestions : iterator_to_array($suggestions));
+
+            return collect($suggestions)
+                ->reject(fn (string $keyword) => in_array($keyword, $seeds, true) || in_array($keyword, $excluded, true))
+                ->map(function (string $keyword) use ($rule, $source, $sourceMetadata): TopicRadarKeyword {
+                    $record = TopicRadarKeyword::query()->firstOrNew([
+                        'user_id' => $rule->user_id,
+                        'topic_radar_rule_id' => $rule->id,
+                        'keyword' => $keyword,
+                    ]);
+                    $metadata = array_replace($record->source_metadata ?: [], $sourceMetadata);
+                    $metadata['failure_count'] = (int) ($metadata['failure_count'] ?? 0);
+                    $metadata['suggestion_sources'] = collect($metadata['suggestion_sources'] ?? [])
+                        ->push($source)
+                        ->unique()
+                        ->values()
+                        ->all();
+                    $record->fill([
+                        'source' => $record->exists ? $record->source : $source,
+                        'source_metadata' => $metadata,
+                        'status' => $record->exists ? $record->status : 'pending',
+                        'weight' => $record->exists ? $record->weight : 1,
+                        'hit_count' => (int) $record->hit_count + 1,
+                        'first_hit_at' => $record->first_hit_at ?: now(),
+                        'last_hit_at' => now(),
+                    ])->save();
+
+                    return $record;
+                })
+                ->values();
+        });
+    }
+
+    public function applyFeedback(TopicRadarTopic $topic, string $status): void
+    {
+        if (! in_array($status, ['adopted', 'worth_following', 'irrelevant'], true)) {
+            return;
+        }
+
+        DB::transaction(function () use ($topic, $status): void {
+            $rule = $topic->rule()->first();
+            if ($rule === null) {
+                return;
+            }
+
+            $seeds = $this->ensureSeeds($rule);
+            $matched = $this->normalizeMany($topic->keywords ?: []);
+            TopicRadarKeyword::query()
+                ->where('user_id', $topic->user_id)
+                ->where('topic_radar_rule_id', $rule->id)
+                ->whereIn('keyword', $matched)
+                ->get()
+                ->reject(fn (TopicRadarKeyword $keyword) => $keyword->source === 'seed' || in_array($keyword->keyword, $seeds, true))
+                ->each(function (TopicRadarKeyword $keyword) use ($status): void {
+                    $metadata = $keyword->source_metadata ?: [];
+                    $weight = (float) $keyword->weight;
+
+                    if ($status === 'adopted') {
+                        $weight += 0.5;
+                        $metadata['adopted_count'] = (int) ($metadata['adopted_count'] ?? 0) + 1;
+                        $metadata['high_score_hit_count'] = (int) ($metadata['high_score_hit_count'] ?? 0) + 1;
+                    } elseif ($status === 'worth_following') {
+                        $weight += 0.25;
+                        $metadata['worth_following_count'] = (int) ($metadata['worth_following_count'] ?? 0) + 1;
+                        $metadata['high_score_hit_count'] = (int) ($metadata['high_score_hit_count'] ?? 0) + 1;
+                    } else {
+                        $weight = max(0.1, $weight - 0.25);
+                        $metadata['failure_count'] = (int) ($metadata['failure_count'] ?? 0) + 1;
+                    }
+
+                    $keyword->forceFill([
+                        'weight' => round($weight, 2),
+                        'source_metadata' => $metadata,
+                    ])->save();
+                });
+
+            $topic->forceFill([
+                'status' => $status,
+                'reviewed_at' => now(),
+            ])->save();
+        });
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function ensureSeeds(TopicRadarRule $rule): array
+    {
+        $seeds = $this->normalizeMany($rule->keywords ?: []);
+
+        foreach ($seeds as $seed) {
+            $keyword = TopicRadarKeyword::query()->firstOrNew([
+                'user_id' => $rule->user_id,
+                'topic_radar_rule_id' => $rule->id,
+                'keyword' => $seed,
+            ]);
+            $keyword->fill([
+                'source' => 'seed',
+                'status' => 'active',
+                'weight' => $keyword->exists ? $keyword->weight : 1,
+            ])->save();
+        }
+
+        return $seeds;
+    }
+
+    /**
+     * @param  array<int, mixed>  $keywords
+     * @return array<int, string>
+     */
+    private function normalizeMany(array $keywords): array
+    {
+        return collect($keywords)
+            ->filter(fn (mixed $keyword) => is_string($keyword) && trim($keyword) !== '')
+            ->map(fn (string $keyword) => mb_strtolower(trim(preg_replace('/\s+/u', ' ', $keyword))))
+            ->unique()
+            ->values()
+            ->all();
+    }
+}

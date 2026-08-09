@@ -1,5 +1,6 @@
 <?php
 
+use App\Models\AiApiIntegration;
 use App\Models\ContentMaterial;
 use App\Models\ContentSource;
 use App\Models\ContentTrendEntry;
@@ -10,9 +11,12 @@ use App\Models\TopicRadarKeyword;
 use App\Models\TopicRadarRule;
 use App\Models\TopicRadarTopic;
 use App\Models\User;
+use App\Models\UserTransaction;
 use App\Services\ContentSources\MooreWechatContentSourceService;
 use App\Services\TopicRadar\StoredTopicRadarDiscoveryProvider;
 use App\Services\TopicRadar\TikHubTopicRadarDiscoveryProvider;
+use App\Services\TopicRadar\TopicRadarClusterer;
+use App\Services\TopicRadar\TopicRadarKeywordService;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -619,4 +623,237 @@ it('backfills a stable legacy-candidate snapshot and preserves legacy rows after
 
     expect(Schema::hasTable('topic_radar_candidates'))->toBeTrue()
         ->and(DB::table('topic_radar_candidates')->where('id', $lastCandidateId)->exists())->toBeTrue();
+});
+
+it('clusters normalized and high-overlap titles before analyzing only shortlisted groups', function () {
+    $user = topicRadarUser();
+    $rule = TopicRadarRule::query()->create(radarRuleData($user) + [
+        'keywords' => ['children', 'English'],
+        'minimum_interactions' => 100,
+        'lookback_days' => 7,
+    ]);
+    AiApiIntegration::query()->where('category', AiApiIntegration::CATEGORY_CHAT)->delete();
+    AiApiIntegration::query()->create([
+        'category' => AiApiIntegration::CATEGORY_CHAT,
+        'name' => 'Topic test chat',
+        'provider' => 'test',
+        'base_url' => 'https://chat.example.test/v1',
+        'api_key' => 'chat-test-key',
+        'model' => 'topic-test-model',
+        'endpoint_path' => '/chat/completions',
+        'enabled' => true,
+        'is_default' => true,
+    ]);
+    Http::fake([
+        'chat.example.test/v1/chat/completions' => Http::response([
+            'choices' => [['message' => ['content' => json_encode([
+                'title' => 'Confident English at home',
+                'summary' => 'A repeatable home speaking routine.',
+                'audience' => ['parents of young learners'],
+                'pain_points' => ['children avoid speaking'],
+                'keywords' => ['children', 'English', 'confidence'],
+            ])]]],
+            'usage' => ['prompt_tokens' => 100, 'completion_tokens' => 50],
+        ]),
+    ]);
+
+    $discoveries = collect([
+        ['douyin', 'dy-1', 'Help children speak English with confidence', 1200],
+        ['xiaohongshu', 'xhs-1', 'Help children speak English with confidence!', 950],
+        ['wechat', 'wx-1', 'Children speak English with confidence at home', 800],
+        ['wechat', 'wx-low', 'Remote work tax guide', 0],
+    ])->map(function (array $item) use ($user, $rule) {
+        return TopicRadarDiscovery::query()->create([
+            'user_id' => $user->id,
+            'topic_radar_rule_id' => $rule->id,
+            'source_platform' => $item[0],
+            'source_type' => 'keyword',
+            'external_id' => $item[1],
+            'identity_hash' => hash('sha256', $item[0].':'.$item[1]),
+            'title' => $item[2],
+            'summary' => $item[2],
+            'source_url' => 'https://example.test/'.$item[1],
+            'author_name' => 'Author '.$item[1],
+            'metrics' => $item[3] > 0 ? [
+                'likes' => $item[3],
+                'comments' => 80,
+                'shares' => 30,
+                'growth_rate' => 120,
+                'relative_ratio' => 8,
+                'platform_count' => 3,
+            ] : [],
+            'published_at' => $item[3] > 0 ? now()->subHours(4) : now()->subDays(30),
+            'first_seen_at' => now(),
+            'last_seen_at' => now(),
+        ]);
+    });
+
+    $topics = app(TopicRadarClusterer::class)->cluster($rule, $discoveries);
+
+    expect($topics)->toHaveCount(2)
+        ->and($topics->firstWhere('title', 'Confident English at home'))->not->toBeNull()
+        ->and($topics->firstWhere('title', 'Confident English at home')->discovery_count)->toBe(3)
+        ->and($topics->firstWhere('title', 'Remote work tax guide')->discovery_count)->toBe(1)
+        ->and($topics->firstWhere('title', 'Remote work tax guide')->status)->toBe('pending');
+    Http::assertSentCount(1);
+    Http::assertSent(fn ($request) => $request['model'] === 'topic-test-model'
+        && count(json_decode($request['messages'][1]['content'], true)['evidence']) === 3);
+});
+
+it('retains deterministic topics as analysis pending without a chat charge when AI fails', function () {
+    $user = topicRadarUser();
+    $rule = TopicRadarRule::query()->create(radarRuleData($user) + [
+        'minimum_interactions' => 10,
+        'lookback_days' => 7,
+    ]);
+    AiApiIntegration::query()->where('category', AiApiIntegration::CATEGORY_CHAT)->delete();
+    AiApiIntegration::query()->create([
+        'category' => AiApiIntegration::CATEGORY_CHAT,
+        'name' => 'Failing topic chat',
+        'provider' => 'test',
+        'base_url' => 'https://chat.example.test/v1',
+        'api_key' => 'chat-test-key',
+        'model' => 'topic-test-model',
+        'endpoint_path' => '/chat/completions',
+        'enabled' => true,
+        'is_default' => true,
+    ]);
+    Http::fake([
+        'chat.example.test/v1/chat/completions' => Http::response(['error' => 'upstream detail'], 500),
+    ]);
+    $discovery = TopicRadarDiscovery::query()->create([
+        'user_id' => $user->id,
+        'topic_radar_rule_id' => $rule->id,
+        'source_platform' => 'douyin',
+        'source_type' => 'keyword',
+        'external_id' => 'dy-ai-failure',
+        'identity_hash' => hash('sha256', 'douyin:dy-ai-failure'),
+        'title' => 'Children reading confidence',
+        'summary' => 'Children reading confidence practice',
+        'source_url' => 'https://example.test/dy-ai-failure',
+        'author_name' => 'Small account',
+        'metrics' => [
+            'likes' => 1000,
+            'comments' => 100,
+            'shares' => 30,
+            'growth_rate' => 100,
+            'relative_ratio' => 8,
+        ],
+        'published_at' => now()->subHour(),
+        'first_seen_at' => now(),
+        'last_seen_at' => now(),
+    ]);
+
+    $topic = app(TopicRadarClusterer::class)->cluster($rule, collect([$discovery]))->sole();
+
+    expect($topic->status)->toBe('analysis_pending')
+        ->and($topic->title)->toBe('Children reading confidence')
+        ->and($topic->discoveries)->toHaveCount(1)
+        ->and(UserTransaction::query()->where('user_id', $user->id)->count())->toBe(0);
+});
+
+it('appends stronger evidence without changing the deterministic topic identity', function () {
+    config()->set('ai_gateway.yunwu_api_key', '');
+    $user = topicRadarUser();
+    $rule = TopicRadarRule::query()->create(radarRuleData($user) + [
+        'keywords' => ['children'],
+        'minimum_interactions' => 100,
+        'lookback_days' => 7,
+    ]);
+    AiApiIntegration::query()->where('category', AiApiIntegration::CATEGORY_CHAT)->delete();
+    AiApiIntegration::query()->create([
+        'category' => AiApiIntegration::CATEGORY_CHAT,
+        'name' => 'Disabled topic chat',
+        'provider' => 'test',
+        'base_url' => 'https://chat.example.test/v1',
+        'api_key' => '',
+        'model' => 'topic-test-model',
+        'endpoint_path' => '/chat/completions',
+        'enabled' => true,
+        'is_default' => true,
+    ]);
+    $first = TopicRadarDiscovery::query()->create([
+        'user_id' => $user->id,
+        'topic_radar_rule_id' => $rule->id,
+        'source_platform' => 'douyin',
+        'source_type' => 'keyword',
+        'external_id' => 'dy-stable-1',
+        'identity_hash' => hash('sha256', 'douyin:dy-stable-1'),
+        'title' => 'Help children speak English',
+        'summary' => 'A home routine.',
+        'source_url' => 'https://example.test/dy-stable-1',
+        'author_name' => 'First author',
+        'metrics' => ['likes' => 100, 'growth_rate' => 100],
+        'published_at' => now()->subHour(),
+        'first_seen_at' => now()->subHour(),
+        'last_seen_at' => now()->subHour(),
+    ]);
+    app(TopicRadarClusterer::class)->cluster($rule, collect([$first]));
+
+    $stronger = TopicRadarDiscovery::query()->create([
+        'user_id' => $user->id,
+        'topic_radar_rule_id' => $rule->id,
+        'source_platform' => 'xiaohongshu',
+        'source_type' => 'keyword',
+        'external_id' => 'xhs-stable-2',
+        'identity_hash' => hash('sha256', 'xiaohongshu:xhs-stable-2'),
+        'title' => 'Help children speak English confidently',
+        'summary' => 'A stronger cross-platform signal.',
+        'source_url' => 'https://example.test/xhs-stable-2',
+        'author_name' => 'Second author',
+        'metrics' => [
+            'likes' => 2000,
+            'comments' => 100,
+            'shares' => 50,
+            'growth_rate' => 200,
+            'relative_ratio' => 10,
+        ],
+        'published_at' => now(),
+        'first_seen_at' => now(),
+        'last_seen_at' => now(),
+    ]);
+    $topic = app(TopicRadarClusterer::class)->cluster($rule, collect([$first, $stronger]))->sole();
+
+    expect(TopicRadarTopic::query()->where('topic_radar_rule_id', $rule->id)->count())->toBe(1)
+        ->and($topic->discovery_count)->toBe(2)
+        ->and($topic->discoveries)->toHaveCount(2);
+});
+
+it('records dynamic suggestions and learns only on matched expanded keywords', function () {
+    $user = topicRadarUser();
+    $rule = TopicRadarRule::query()->create(radarRuleData($user));
+    $service = app(TopicRadarKeywordService::class);
+
+    $service->recordSuggestions($rule, [' confidence ', 'Confidence', 'boundaries'], 'platform_suggestion');
+    $service->recordSuggestions($rule, ['confidence'], 'platform_suggestion');
+    $seed = TopicRadarKeyword::query()->where('topic_radar_rule_id', $rule->id)->where('keyword', 'children')->sole();
+    $seed->forceFill(['weight' => 2])->save();
+    $confidence = TopicRadarKeyword::query()->where('topic_radar_rule_id', $rule->id)->where('keyword', 'confidence')->sole();
+    $topic = TopicRadarTopic::query()->create([
+        'user_id' => $user->id,
+        'topic_radar_rule_id' => $rule->id,
+        'title' => 'Confident children',
+        'keywords' => ['children', 'confidence'],
+        'status' => 'pending',
+        'first_seen_at' => now(),
+        'last_seen_at' => now(),
+    ]);
+
+    $service->applyFeedback($topic, 'worth_following');
+    $afterFollowing = $confidence->fresh();
+    $service->applyFeedback($topic, 'adopted');
+    $afterAdopted = $confidence->fresh();
+    $service->applyFeedback($topic, 'irrelevant');
+    $afterIrrelevant = $confidence->fresh();
+
+    expect($seed->source)->toBe('seed')
+        ->and($seed->weight)->toBe(2.0)
+        ->and($seed->fresh()->weight)->toBe(2.0)
+        ->and($confidence->source)->toBe('platform_suggestion')
+        ->and($confidence->hit_count)->toBe(2)
+        ->and($afterFollowing->weight)->toBeGreaterThan(1.0)
+        ->and($afterAdopted->weight)->toBeGreaterThan($afterFollowing->weight)
+        ->and($afterIrrelevant->weight)->toBeLessThan($afterAdopted->weight)
+        ->and($afterIrrelevant->source_metadata['failure_count'])->toBe(1)
+        ->and(TopicRadarKeyword::query()->where('topic_radar_rule_id', $rule->id)->where('keyword', 'boundaries')->value('weight'))->toBe(1.0);
 });
