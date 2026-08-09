@@ -884,6 +884,199 @@ it('appends stronger evidence without changing the deterministic topic identity'
         ->and($topic->discoveries)->toHaveCount(2);
 });
 
+it('rechecks locked topic state and final evidence before saving a cluster', function () {
+    $user = topicRadarUser();
+    $rule = TopicRadarRule::query()->create(radarRuleData($user) + [
+        'minimum_interactions' => 10,
+        'lookback_days' => 7,
+    ]);
+    AiApiIntegration::query()->where('category', AiApiIntegration::CATEGORY_CHAT)->delete();
+    AiApiIntegration::query()->create([
+        'category' => AiApiIntegration::CATEGORY_CHAT,
+        'name' => 'Concurrent state chat',
+        'provider' => 'test',
+        'base_url' => 'https://chat.example.test/v1',
+        'api_key' => 'chat-test-key',
+        'model' => 'topic-test-model',
+        'endpoint_path' => '/chat/completions',
+        'enabled' => true,
+        'is_default' => true,
+    ]);
+    $existing = TopicRadarDiscovery::query()->create([
+        'user_id' => $user->id,
+        'topic_radar_rule_id' => $rule->id,
+        'source_platform' => 'douyin',
+        'source_type' => 'keyword',
+        'external_id' => 'locked-existing',
+        'identity_hash' => hash('sha256', 'douyin:locked-existing'),
+        'title' => 'Children speak English confidently',
+        'metrics' => ['likes' => 500, 'growth_rate' => 100, 'relative_ratio' => 8],
+        'published_at' => now(),
+        'first_seen_at' => now(),
+        'last_seen_at' => now(),
+    ]);
+    $topic = TopicRadarTopic::query()->create([
+        'user_id' => $user->id,
+        'topic_radar_rule_id' => $rule->id,
+        'canonical_key' => 'locked-topic-key',
+        'title' => 'Children speak English confidently',
+        'status' => 'pending',
+        'first_seen_at' => now(),
+        'last_seen_at' => now(),
+    ]);
+    $topic->discoveries()->attach($existing->id);
+    $incoming = TopicRadarDiscovery::query()->create([
+        'user_id' => $user->id,
+        'topic_radar_rule_id' => $rule->id,
+        'source_platform' => 'xiaohongshu',
+        'source_type' => 'keyword',
+        'external_id' => 'locked-incoming',
+        'identity_hash' => hash('sha256', 'xiaohongshu:locked-incoming'),
+        'title' => 'Children speak English confidently at home',
+        'metrics' => ['likes' => 600, 'growth_rate' => 100, 'relative_ratio' => 8],
+        'published_at' => now(),
+        'first_seen_at' => now(),
+        'last_seen_at' => now(),
+    ]);
+    Http::fake(function () use ($topic, $rule, $user) {
+        $topic->newQuery()->whereKey($topic->id)->update(['status' => 'adopted']);
+        $concurrent = TopicRadarDiscovery::query()->create([
+            'user_id' => $user->id,
+            'topic_radar_rule_id' => $rule->id,
+            'source_platform' => 'wechat',
+            'source_type' => 'keyword',
+            'external_id' => 'locked-concurrent',
+            'identity_hash' => hash('sha256', 'wechat:locked-concurrent'),
+            'title' => 'Children speak English confidently every day',
+            'first_seen_at' => now(),
+            'last_seen_at' => now(),
+        ]);
+        $topic->discoveries()->attach($concurrent->id);
+
+        return Http::response(['error' => 'analysis unavailable'], 500);
+    });
+
+    $result = app(TopicRadarClusterer::class)->cluster($rule, collect([$incoming]))->sole();
+
+    expect($result->status)->toBe('adopted')
+        ->and($result->canonical_key)->toBe('locked-topic-key')
+        ->and($result->discovery_count)->toBe(3)
+        ->and($result->evidence_count)->toBe(3)
+        ->and($result->source_count)->toBe(3)
+        ->and($result->discoveries)->toHaveCount(3);
+});
+
+it('reuses a concurrently created similar topic even when its canonical key differs', function () {
+    $user = topicRadarUser();
+    $rule = TopicRadarRule::query()->create(radarRuleData($user) + ['minimum_interactions' => 10]);
+    AiApiIntegration::query()->where('category', AiApiIntegration::CATEGORY_CHAT)->delete();
+    AiApiIntegration::query()->create([
+        'category' => AiApiIntegration::CATEGORY_CHAT,
+        'name' => 'Concurrent topic chat',
+        'provider' => 'test',
+        'base_url' => 'https://chat.example.test/v1',
+        'api_key' => 'chat-test-key',
+        'model' => 'topic-test-model',
+        'endpoint_path' => '/chat/completions',
+        'enabled' => true,
+        'is_default' => true,
+    ]);
+    $incoming = TopicRadarDiscovery::query()->create([
+        'user_id' => $user->id,
+        'topic_radar_rule_id' => $rule->id,
+        'source_platform' => 'douyin',
+        'source_type' => 'keyword',
+        'external_id' => 'concurrent-incoming',
+        'identity_hash' => hash('sha256', 'douyin:concurrent-incoming'),
+        'title' => 'Help children speak English confidently',
+        'metrics' => ['likes' => 1000, 'growth_rate' => 100, 'relative_ratio' => 8],
+        'published_at' => now(),
+        'first_seen_at' => now(),
+        'last_seen_at' => now(),
+    ]);
+    Http::fake(function () use ($rule, $user) {
+        $concurrent = TopicRadarDiscovery::query()->create([
+            'user_id' => $user->id,
+            'topic_radar_rule_id' => $rule->id,
+            'source_platform' => 'xiaohongshu',
+            'source_type' => 'keyword',
+            'external_id' => 'concurrent-existing',
+            'identity_hash' => hash('sha256', 'xiaohongshu:concurrent-existing'),
+            'title' => 'Help children speak English confidently at home',
+            'first_seen_at' => now(),
+            'last_seen_at' => now(),
+        ]);
+        $topic = TopicRadarTopic::query()->create([
+            'user_id' => $user->id,
+            'topic_radar_rule_id' => $rule->id,
+            'canonical_key' => 'different-concurrent-key',
+            'title' => 'Help children speak English confidently at home',
+            'status' => 'worth_following',
+            'first_seen_at' => now(),
+            'last_seen_at' => now(),
+        ]);
+        $topic->discoveries()->attach($concurrent->id);
+
+        return Http::response(['error' => 'analysis unavailable'], 500);
+    });
+
+    $result = app(TopicRadarClusterer::class)->cluster($rule, collect([$incoming]))->sole();
+
+    expect(TopicRadarTopic::query()->where('topic_radar_rule_id', $rule->id)->count())->toBe(1)
+        ->and($result->canonical_key)->toBe('different-concurrent-key')
+        ->and($result->status)->toBe('worth_following')
+        ->and($result->discoveries)->toHaveCount(2);
+});
+
+it('records the discovery that supplied each aggregate component maximum', function () {
+    config()->set('ai_gateway.yunwu_api_key', '');
+    $user = topicRadarUser();
+    $rule = TopicRadarRule::query()->create(radarRuleData($user) + [
+        'keywords' => ['alpha', 'beta'],
+        'minimum_interactions' => 100,
+    ]);
+    AiApiIntegration::query()->where('category', AiApiIntegration::CATEGORY_CHAT)->delete();
+    $relevance = TopicRadarDiscovery::query()->create([
+        'user_id' => $user->id,
+        'topic_radar_rule_id' => $rule->id,
+        'source_platform' => 'douyin',
+        'source_type' => 'keyword',
+        'external_id' => 'component-relevance',
+        'identity_hash' => hash('sha256', 'douyin:component-relevance'),
+        'title' => 'alpha beta gamma delta',
+        'first_seen_at' => now(),
+        'last_seen_at' => now(),
+    ]);
+    $interaction = TopicRadarDiscovery::query()->create([
+        'user_id' => $user->id,
+        'topic_radar_rule_id' => $rule->id,
+        'source_platform' => 'xiaohongshu',
+        'source_type' => 'keyword',
+        'external_id' => 'component-interaction',
+        'identity_hash' => hash('sha256', 'xiaohongshu:component-interaction'),
+        'title' => 'alpha gamma delta epsilon',
+        'summary' => 'High interaction evidence',
+        'source_url' => 'https://example.test/component-interaction',
+        'author_name' => 'Interaction author',
+        'metrics' => ['likes' => 2000, 'comments' => 100, 'shares' => 50, 'relative_ratio' => 8],
+        'published_at' => now(),
+        'first_seen_at' => now(),
+        'last_seen_at' => now(),
+    ]);
+
+    $topic = app(TopicRadarClusterer::class)->cluster($rule, collect([$interaction, $relevance]))->sole();
+    $evidence = $topic->scores['component_evidence'];
+
+    expect($evidence['relevance']['discovery_id'])->toBe($relevance->id)
+        ->and($evidence['interaction']['discovery_id'])->toBe($interaction->id)
+        ->and($evidence['cross_platform']['source'])->toBe('group')
+        ->and($topic->scores['reason'])->toContain(
+            'relevance from discovery_id='.$relevance->id,
+            'interaction from discovery_id='.$interaction->id,
+            'cross_platform from group',
+        );
+});
+
 it('records dynamic suggestions and learns only on matched expanded keywords', function () {
     $user = topicRadarUser();
     $rule = TopicRadarRule::query()->create(radarRuleData($user));

@@ -138,7 +138,6 @@ class TopicRadarClusterer
         $shortlisted = $aggregate['total'] >= 55;
         $analysis = $shortlisted ? $this->analyze($rule, $scored) : null;
         $analysisFailed = $shortlisted && $analysis === null;
-        $canonicalTitle = (string) $representative['discovery']->title;
         $canonicalKey = (string) ($existingTopics->first()?->canonical_key
             ?: hash('sha256', $this->normalizeTitle((string) $group->sortBy('id')->first()->title)));
 
@@ -146,14 +145,9 @@ class TopicRadarClusterer
             return $this->persistGroup(
                 $rule,
                 $group,
-                $scored,
-                $representative,
-                $aggregate,
                 $analysis,
                 $analysisFailed,
-                $canonicalTitle,
                 $canonicalKey,
-                $existingTopics,
             );
         } catch (QueryException $exception) {
             if (! $this->isUniqueViolation($exception)) {
@@ -172,14 +166,9 @@ class TopicRadarClusterer
             return $this->persistGroup(
                 $rule,
                 $group,
-                $scored,
-                $representative,
-                $aggregate,
                 $analysis,
                 $analysisFailed,
-                $canonicalTitle,
                 $canonicalKey,
-                collect([$topic->load('discoveries')]),
             );
         }
     }
@@ -187,41 +176,96 @@ class TopicRadarClusterer
     private function persistGroup(
         TopicRadarRule $rule,
         Collection $group,
-        Collection $scored,
-        array $representative,
-        array $aggregate,
         ?array $analysis,
         bool $analysisFailed,
-        string $canonicalTitle,
         string $canonicalKey,
-        Collection $existingTopics,
     ): TopicRadarTopic {
         return DB::transaction(function () use (
             $rule,
             $group,
-            $scored,
-            $representative,
-            $aggregate,
             $analysis,
             $analysisFailed,
-            $canonicalTitle,
             $canonicalKey,
-            $existingTopics,
         ): TopicRadarTopic {
-            $topicIds = $existingTopics->pluck('id')->all();
+            $lockedTopics = TopicRadarTopic::query()
+                ->where('user_id', $rule->user_id)
+                ->where('topic_radar_rule_id', $rule->id)
+                ->lockForUpdate()
+                ->get();
+            $lockedTopicIds = $lockedTopics->pluck('id')->all();
+            $pivots = $lockedTopicIds === []
+                ? collect()
+                : DB::table('topic_radar_discovery_topic')
+                    ->whereIn('topic_radar_topic_id', $lockedTopicIds)
+                    ->lockForUpdate()
+                    ->get();
+            $relatedDiscoveryIds = $pivots->pluck('topic_radar_discovery_id')->unique()->all();
+            $groupIds = $group->pluck('id')->all();
+            $lockedDiscoveries = TopicRadarDiscovery::query()
+                ->whereIn('id', array_values(array_unique([...$groupIds, ...$relatedDiscoveryIds])))
+                ->lockForUpdate()
+                ->get()
+                ->keyBy('id');
+            $currentGroup = collect($groupIds)
+                ->map(fn (int $id) => $lockedDiscoveries->get($id))
+                ->filter()
+                ->values();
+            $topicDiscoveryIds = $pivots
+                ->groupBy('topic_radar_topic_id')
+                ->map(fn (Collection $rows) => $rows->pluck('topic_radar_discovery_id')->all());
+            $matchedTopics = $lockedTopics->filter(function (TopicRadarTopic $candidate) use (
+                $canonicalKey,
+                $currentGroup,
+                $topicDiscoveryIds,
+                $lockedDiscoveries,
+            ): bool {
+                $candidateDiscoveryIds = $topicDiscoveryIds->get($candidate->id, []);
+                $candidateDiscoveries = collect($candidateDiscoveryIds)
+                    ->map(fn (int $id) => $lockedDiscoveries->get($id))
+                    ->filter();
+
+                return $candidate->canonical_key === $canonicalKey
+                    || $currentGroup->pluck('id')->intersect($candidateDiscoveryIds)->isNotEmpty()
+                    || $currentGroup->contains(fn (TopicRadarDiscovery $discovery) => $this->titlesOverlap($candidate->title, $discovery->title))
+                    || $candidateDiscoveries->contains(fn (TopicRadarDiscovery $existing) => $currentGroup->contains(
+                        fn (TopicRadarDiscovery $incoming) => $this->titlesOverlap($existing->title, $incoming->title)
+                    ));
+            })->sortBy('id')->values();
+
+            if ($matchedTopics->isNotEmpty()) {
+                $matchedDiscoveryIds = $matchedTopics
+                    ->flatMap(fn (TopicRadarTopic $candidate) => $topicDiscoveryIds->get($candidate->id, []));
+                $currentGroup = $currentGroup
+                    ->merge($matchedDiscoveryIds->map(fn (int $id) => $lockedDiscoveries->get($id)))
+                    ->filter()
+                    ->unique('id')
+                    ->sortBy('id')
+                    ->values();
+            }
+
+            $scored = $currentGroup->map(fn (TopicRadarDiscovery $discovery) => [
+                'discovery' => $discovery,
+                'score' => $this->scorer->score($discovery, $rule),
+            ]);
+            $representative = $scored
+                ->sortByDesc(fn (array $item) => [$item['score']['total'], -$item['discovery']->id])
+                ->first();
+            $aggregate = $this->aggregateScores($scored, $currentGroup);
+            $canonicalTitle = (string) $representative['discovery']->title;
+            $topicIds = $matchedTopics->pluck('id')->all();
             $topic = $topicIds === []
                 ? TopicRadarTopic::query()->firstOrNew([
                     'user_id' => $rule->user_id,
                     'topic_radar_rule_id' => $rule->id,
                     'canonical_key' => $canonicalKey,
                 ])
-                : TopicRadarTopic::query()->whereKey($topicIds[0])->lockForUpdate()->firstOrFail();
-            $humanStatus = $existingTopics
+                : $matchedTopics->first();
+            $humanStatus = $matchedTopics
                 ->pluck('status')
                 ->first(fn (?string $status) => in_array($status, ['worth_following', 'watching', 'irrelevant', 'adopted'], true));
-            $fallbackKeywords = $this->fallbackKeywords($rule, $group);
+            $fallbackKeywords = $this->fallbackKeywords($rule, $currentGroup);
             $topicScores = $aggregate;
-            $feedback = data_get($topic->scores, 'feedback') ?: collect($existingTopics)
+            $feedback = data_get($topic->scores, 'feedback') ?: $matchedTopics
                 ->map(fn (TopicRadarTopic $existing) => data_get($existing->scores, 'feedback'))
                 ->first(fn (mixed $value) => is_array($value));
             if ($feedback !== null) {
@@ -235,15 +279,12 @@ class TopicRadarClusterer
                 'keywords' => $analysis['keywords'] ?? ($topic->keywords ?: $fallbackKeywords),
                 'scores' => $topicScores,
                 'total_score' => $aggregate['total'],
-                'discovery_count' => $group->count(),
-                'evidence_count' => $group->count(),
-                'source_count' => $group->pluck('source_platform')->filter()->unique()->count(),
                 'status' => $humanStatus ?: ($analysisFailed ? 'analysis_pending' : 'pending'),
-                'first_seen_at' => $topic->first_seen_at ?: ($group->min('first_seen_at') ?: now()),
-                'last_seen_at' => $group->max('last_seen_at') ?: now(),
+                'first_seen_at' => $topic->first_seen_at ?: ($currentGroup->min('first_seen_at') ?: now()),
+                'last_seen_at' => $currentGroup->max('last_seen_at') ?: now(),
             ])->save();
 
-            $platformCount = $group->pluck('source_platform')->filter()->unique()->count();
+            $platformCount = $currentGroup->pluck('source_platform')->filter()->unique()->count();
             $attachments = $scored->mapWithKeys(function (array $item, int $index) use ($platformCount): array {
                 return [$item['discovery']->id => [
                     'relevance_score' => $item['score']['components']['relevance'] ?? 0,
@@ -255,7 +296,16 @@ class TopicRadarClusterer
                 TopicRadarTopic::query()->whereKey($topicIds)->whereKeyNot($topic->id)->delete();
             }
 
-            return $topic->load('discoveries');
+            $topic->load('discoveries');
+            $topic->forceFill([
+                'discovery_count' => $topic->discoveries->count(),
+                'evidence_count' => $topic->discoveries->count(),
+                'source_count' => $topic->discoveries->pluck('source_platform')->filter()->unique()->count(),
+                'first_seen_at' => $topic->discoveries->min('first_seen_at') ?: $topic->first_seen_at,
+                'last_seen_at' => $topic->discoveries->max('last_seen_at') ?: $topic->last_seen_at,
+            ])->save();
+
+            return $topic;
         });
     }
 
@@ -272,14 +322,38 @@ class TopicRadarClusterer
     private function aggregateScores(Collection $scored, Collection $group): array
     {
         $keys = ['relevance', 'freshness_growth', 'interaction', 'relative', 'cross_platform', 'keyword_hits', 'data_quality'];
-        $components = collect($keys)->mapWithKeys(function (string $key) use ($scored): array {
-            $values = $scored->pluck('score.components.'.$key)->filter(fn (mixed $value) => is_numeric($value));
+        $components = [];
+        $componentEvidence = [];
+        foreach ($keys as $key) {
+            $winner = $scored
+                ->filter(fn (array $item) => is_numeric(data_get($item, 'score.components.'.$key)))
+                ->sort(function (array $left, array $right) use ($key): int {
+                    $scoreComparison = data_get($right, 'score.components.'.$key) <=> data_get($left, 'score.components.'.$key);
 
-            return [$key => $values->isEmpty() ? null : round((float) $values->max(), 2)];
-        })->all();
+                    return $scoreComparison !== 0 ? $scoreComparison : $left['discovery']->id <=> $right['discovery']->id;
+                })
+                ->first();
+            $components[$key] = $winner === null ? null : round((float) data_get($winner, 'score.components.'.$key), 2);
+            $componentEvidence[$key] = $winner === null ? null : [
+                'source' => 'discovery',
+                'discovery_id' => $winner['discovery']->id,
+                'title' => $winner['discovery']->title,
+                'score' => $components[$key],
+                'reason' => data_get($winner, 'score.component_reasons.'.$key),
+            ];
+        }
         $sourceCount = $group->pluck('source_platform')->filter()->unique()->count();
         if ($sourceCount > 1) {
             $components['cross_platform'] = $sourceCount >= 3 ? 10.0 : 7.5;
+            $platforms = $group->pluck('source_platform')->filter()->unique()->sort()->values()->all();
+            $componentEvidence['cross_platform'] = [
+                'source' => 'group',
+                'score' => $components['cross_platform'],
+                'platform_count' => $sourceCount,
+                'platforms' => $platforms,
+                'reason' => 'Cross-platform '.$this->formatScore($components['cross_platform']).'/10'
+                    .' (platform_count='.$sourceCount.'; platforms='.implode(',', $platforms).')',
+            ];
         }
         $weights = [
             'relevance' => 25,
@@ -307,7 +381,8 @@ class TopicRadarClusterer
                 default => 'T0',
             },
             'components' => $components,
-            'reason' => $this->aggregateReason($group, $scored),
+            'component_evidence' => $componentEvidence,
+            'reason' => $this->aggregateReason($group, $componentEvidence),
         ];
     }
 
@@ -458,18 +533,32 @@ class TopicRadarClusterer
 
     /**
      * @param  Collection<int, TopicRadarDiscovery>  $group
-     * @param  Collection<int, array{discovery: TopicRadarDiscovery, score: array}>  $scored
+     * @param  array<string, array<string, mixed>|null>  $componentEvidence
      */
-    private function aggregateReason(Collection $group, Collection $scored): string
+    private function aggregateReason(Collection $group, array $componentEvidence): string
     {
         $platforms = $group->pluck('source_platform')->filter()->unique()->sort()->values();
-        $strongest = $scored->sortByDesc('score.total')->first();
-
-        return 'evidence_count='.$group->count()
+        $prefix = 'evidence_count='.$group->count()
             .'; platform_count='.$platforms->count()
-            .'; platforms='.($platforms->isEmpty() ? 'none' : $platforms->implode(','))
-            .'; strongest_title='.(string) $strongest['discovery']->title
-            .'; '.$strongest['score']['reason'];
+            .'; platforms='.($platforms->isEmpty() ? 'none' : $platforms->implode(','));
+        $parts = collect($componentEvidence)
+            ->filter()
+            ->map(function (array $evidence, string $key): string {
+                $source = $evidence['source'] === 'group'
+                    ? 'group'
+                    : 'discovery_id='.$evidence['discovery_id'].' title='.(string) $evidence['title'];
+
+                return $key.' from '.$source.': '.$evidence['reason'];
+            })
+            ->values()
+            ->all();
+
+        return implode('; ', [$prefix, ...$parts]);
+    }
+
+    private function formatScore(float $score): string
+    {
+        return rtrim(rtrim(number_format($score, 2, '.', ''), '0'), '.');
     }
 
     /**

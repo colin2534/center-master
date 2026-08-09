@@ -18,7 +18,7 @@ class TopicRadarScorer
     ];
 
     /**
-     * @return array{total: float, tier: string, components: array<string, float|null>, reason: string}
+     * @return array{total: float, tier: string, components: array<string, float|null>, reason: string, component_reasons: array<string, string>}
      */
     public function score(TopicRadarDiscovery $discovery, TopicRadarRule $rule): array
     {
@@ -39,12 +39,14 @@ class TopicRadarScorer
         $total = $availableWeight > 0
             ? round(min(100, array_sum(array_filter($components, is_numeric(...))) / $availableWeight * 100), 2)
             : 0.0;
+        $componentReasons = $this->componentReasons($components, $discovery, $rule, $hits);
 
         return [
             'total' => $total,
             'tier' => $this->tier($total),
             'components' => $components,
-            'reason' => $this->reason($components, $discovery, $rule, $hits),
+            'reason' => implode('; ', $componentReasons),
+            'component_reasons' => $componentReasons,
         ];
     }
 
@@ -242,12 +244,12 @@ class TopicRadarScorer
     /**
      * @param  array<string, float|null>  $components
      */
-    private function reason(
+    private function componentReasons(
         array $components,
         TopicRadarDiscovery $discovery,
         TopicRadarRule $rule,
         array $hits,
-    ): string {
+    ): array {
         $labels = [
             'relevance' => 'Relevance',
             'freshness_growth' => 'Freshness and growth',
@@ -258,16 +260,16 @@ class TopicRadarScorer
             'data_quality' => 'Data quality',
         ];
 
-        return collect($components)->map(function (?float $score, string $key) use ($labels, $discovery, $rule, $hits): string {
+        return collect($components)->mapWithKeys(function (?float $score, string $key) use ($labels, $discovery, $rule, $hits): array {
             if ($score === null) {
-                return $labels[$key].' unavailable';
+                return [$key => $labels[$key].' unavailable'];
             }
 
             $evidence = $this->reasonEvidence($key, $discovery, $rule, $hits);
 
-            return $labels[$key].' '.$this->format($score).'/'.self::WEIGHTS[$key]
-                .($evidence === '' ? '' : ' ('.$evidence.')');
-        })->implode('; ');
+            return [$key => $labels[$key].' '.$this->format($score).'/'.self::WEIGHTS[$key]
+                .($evidence === '' ? '' : ' ('.$evidence.')')];
+        })->all();
     }
 
     /**
