@@ -560,9 +560,8 @@ it('finds abnormal benchmark posts and stores explainable scores', function () {
         'lookback_days' => 30,
     ])->json('data.id');
 
-    $this->actingAs($user, 'web')->postJson('/user/topic-radar/scan', ['rule_id' => $ruleId])
-        ->assertOk()
-        ->assertJsonPath('data.selected', 6);
+    $result = app(TopicRadarService::class)->scan(TopicRadarRule::query()->findOrFail($ruleId));
+    expect($result['selected'])->toBe(6);
 
     $response = $this->actingAs($user, 'web')->getJson('/user/topic-radar?status=pending');
     $response->assertOk();
@@ -593,9 +592,8 @@ it('persists human feedback on a candidate', function () {
         'published_at' => now(),
     ]);
 
-    $candidateId = $this->actingAs($user, 'web')
-        ->postJson('/user/topic-radar/scan', ['rule_id' => $ruleId])
-        ->json('data.candidates.0.id');
+    $result = app(TopicRadarService::class)->scan(TopicRadarRule::query()->findOrFail($ruleId));
+    $candidateId = data_get($result, 'candidates.0.id');
 
     $this->actingAs($user, 'web')->putJson('/user/topic-radar/candidates/'.$candidateId.'/status', [
         'status' => 'adopted',
@@ -629,7 +627,7 @@ it('versions rule changes and preserves the scan configuration', function () {
         'keywords' => ['绘本', '情绪教育'],
     ])->assertOk()->assertJsonPath('data.version', 2);
 
-    $this->actingAs($user, 'web')->postJson('/user/topic-radar/scan', ['rule_id' => $ruleId])->assertOk();
+    app(TopicRadarService::class)->scan(TopicRadarRule::query()->findOrFail($ruleId));
 
     $this->assertDatabaseHas('topic_radar_runs', [
         'topic_radar_rule_id' => $ruleId,
@@ -659,11 +657,10 @@ it('includes older posts that were newly collected into the workspace', function
         'lookback_days' => 14,
     ])->json('data.id');
 
-    $this->actingAs($user, 'web')->postJson('/user/topic-radar/scan', ['rule_id' => $ruleId])
-        ->assertOk()
-        ->assertJsonPath('data.selected', 1)
-        ->assertJsonPath('data.diagnostics.materials_keyword_matched', 1)
-        ->assertJsonPath('data.diagnostics.materials_selected', 1);
+    $result = app(TopicRadarService::class)->scan(TopicRadarRule::query()->findOrFail($ruleId));
+    expect($result['selected'])->toBe(1)
+        ->and(data_get($result, 'diagnostics.materials_keyword_matched'))->toBe(1)
+        ->and(data_get($result, 'diagnostics.materials_selected'))->toBe(1);
 });
 
 it('backfills a stable legacy-candidate snapshot and preserves legacy rows after rollback', function () {

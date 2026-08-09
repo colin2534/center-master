@@ -112,7 +112,7 @@ class TopicRadarService
                 ])->save();
             });
 
-            ScanTopicRadarRule::dispatch($run->id, $owner, $stepKeys);
+            $this->dispatchRunJob($run->id, $owner, $stepKeys);
         } catch (Throwable $exception) {
             $lock->release();
             throw $exception;
@@ -354,7 +354,7 @@ class TopicRadarService
                 return $run;
             });
 
-            ScanTopicRadarRule::dispatch($run->id, $owner);
+            $this->dispatchRunJob($run->id, $owner);
         } catch (Throwable $exception) {
             $lock->release();
             throw $exception;
@@ -381,6 +381,20 @@ class TopicRadarService
         }
 
         return [$lock, $lock->owner()];
+    }
+
+    /**
+     * @param  array<int, string>|null  $stepKeys
+     */
+    private function dispatchRunJob(int $runId, ?string $owner, ?array $stepKeys = null): void
+    {
+        $connection = config('queue.default') === 'sync'
+            ? 'background'
+            : (string) config('queue.default');
+
+        ScanTopicRadarRule::dispatch($runId, $owner, $stepKeys)
+            ->onConnection($connection)
+            ->onQueue('topic-radar');
     }
 
     private function lockKey(int $userId, int $ruleId): string

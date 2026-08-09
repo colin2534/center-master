@@ -18,7 +18,7 @@ import {
   TrendingUp,
   X,
 } from 'lucide-vue-next';
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 
 type RadarRule = {
   id: number;
@@ -57,6 +57,22 @@ type Candidate = {
   last_seen_at: string;
 };
 
+type RadarRunStep = {
+  step_key: string;
+  status: string;
+  output_count: number;
+  error: string | null;
+};
+
+type RadarRun = {
+  id: number;
+  status: string;
+  progress: number;
+  scanned: number;
+  selected: number;
+  steps: RadarRunStep[];
+};
+
 const rules = ref<RadarRule[]>([]);
 const candidates = ref<Candidate[]>([]);
 const stats = ref({ today_candidates: 0, priority_candidates: 0, abnormal_posts: 0, adopted_candidates: 0 });
@@ -65,6 +81,7 @@ const scanning = ref(false);
 const saving = ref(false);
 const errorMessage = ref('');
 const scanSummary = ref('');
+const activeRuns = ref<RadarRun[]>([]);
 const showAdvanced = ref(false);
 const dataStats = ref({ materials: 0, sources: 0, trend_topics: 0 });
 const query = ref('');
@@ -72,6 +89,7 @@ const activeTab = ref<'recommended' | 'abnormal' | 'adopted'>('recommended');
 const selectedRuleId = ref<number | null>(null);
 const ruleDialogOpen = ref(false);
 const editingRuleId = ref<number | null>(null);
+let pollTimer: number | null = null;
 
 const form = reactive({
   name: '',
@@ -126,16 +144,61 @@ async function scan(ruleId?: number) {
   try {
     const response = await axios.post('/user/topic-radar/scan', ruleId ? { rule_id: ruleId } : {});
     const result = response.data?.data || {};
-    const diagnostics = result.diagnostics || {};
-    scanSummary.value = result.selected > 0
-      ? `本次扫描 ${result.scanned || 0} 条相关数据，生成 ${result.selected} 个候选选题。`
-      : `本次没有生成候选：素材关键词命中 ${diagnostics.materials_keyword_matched || 0} 条，时间范围排除 ${diagnostics.materials_outside_window || 0} 条，热榜命中 ${diagnostics.trends_selected || 0} 条。可扩大时间范围或补充关键词。`;
-    await loadDashboard();
+    activeRuns.value = result.runs || [result];
+    scanSummary.value = '本次扫描任务已提交，正在从各平台发现并整理选题。';
+    await pollRuns();
   } catch (error: any) {
     errorMessage.value = error?.response?.data?.message || '扫描失败，请检查监控主题后重试。';
-  } finally {
     scanning.value = false;
   }
+}
+
+function stopPolling() {
+  if (pollTimer !== null) window.clearTimeout(pollTimer);
+  pollTimer = null;
+}
+
+async function pollRuns() {
+  stopPolling();
+  if (!activeRuns.value.length) return;
+
+  try {
+    activeRuns.value = await Promise.all(activeRuns.value.map(async (run) => {
+      const response = await axios.get(`/user/topic-radar/runs/${run.id}`);
+      return response.data?.data || run;
+    }));
+
+    const running = activeRuns.value.some(run => ['queued', 'running'].includes(run.status));
+    if (running) {
+      scanning.value = true;
+      pollTimer = window.setTimeout(pollRuns, 2500);
+      return;
+    }
+
+    scanning.value = false;
+    const scanned = activeRuns.value.reduce((sum, run) => sum + Number(run.scanned || 0), 0);
+    const selected = activeRuns.value.reduce((sum, run) => sum + Number(run.selected || 0), 0);
+    const partial = activeRuns.value.some(run => ['partial', 'partial_success', 'failed'].includes(run.status));
+    scanSummary.value = partial
+      ? `扫描已完成，共发现 ${scanned} 条证据、整理 ${selected} 个候选；部分来源失败，可单独重试。`
+      : `扫描已完成，共发现 ${scanned} 条证据、整理 ${selected} 个候选选题。`;
+    await loadDashboard();
+  } catch (error: any) {
+    scanning.value = false;
+    errorMessage.value = error?.response?.data?.message || '扫描进度读取失败，请点击刷新后重试。';
+  }
+}
+
+async function retryFailedSources(run: RadarRun) {
+  const stepKeys = (run.steps || []).filter(step => step.status === 'failed').map(step => step.step_key);
+  if (!stepKeys.length) return;
+
+  const response = await axios.post(`/user/topic-radar/runs/${run.id}/retry`, { step_keys: stepKeys });
+  const updated = response.data?.data;
+  if (updated) activeRuns.value = activeRuns.value.map(item => item.id === run.id ? updated : item);
+  scanning.value = true;
+  scanSummary.value = '失败来源已重新排队。';
+  await pollRuns();
 }
 
 function openCreateRule() {
@@ -225,6 +288,7 @@ function formatTime(value: string | null) {
 }
 
 onMounted(loadDashboard);
+onBeforeUnmount(stopPolling);
 </script>
 
 <template>
@@ -260,6 +324,32 @@ onMounted(loadDashboard);
 
     <div v-if="errorMessage" class="mt-4 rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-bold text-rose-700">{{ errorMessage }}</div>
     <div v-if="scanSummary" class="mt-4 flex items-start gap-2 rounded-md border border-cyan-200 bg-cyan-50 px-4 py-3 text-sm font-bold leading-6 text-cyan-800"><Check :size="16" class="mt-1 shrink-0" /> {{ scanSummary }}</div>
+    <section v-if="activeRuns.length" class="mt-3 grid gap-2 lg:grid-cols-2">
+      <div v-for="run in activeRuns" :key="run.id" class="border border-slate-200 bg-white px-3 py-3">
+        <div class="flex items-center justify-between gap-3">
+          <div class="min-w-0">
+            <div class="text-xs font-black text-slate-900">扫描任务 #{{ run.id }}</div>
+            <div class="mt-1 text-[11px] text-slate-500">{{ run.status }} · {{ run.progress || 0 }}%</div>
+          </div>
+          <button
+            v-if="(run.steps || []).some(step => step.status === 'failed')"
+            class="h-8 shrink-0 border border-rose-200 px-2.5 text-xs font-bold text-rose-700"
+            @click="retryFailedSources(run)"
+          >重试失败来源</button>
+        </div>
+        <div class="mt-2 h-1.5 overflow-hidden bg-slate-100">
+          <div class="h-full bg-cyan-600 transition-all" :style="{ width: `${run.progress || 0}%` }" />
+        </div>
+        <div class="mt-2 flex flex-wrap gap-1.5">
+          <span
+            v-for="step in run.steps || []"
+            :key="step.step_key"
+            class="border px-2 py-1 text-[11px]"
+            :class="step.status === 'failed' ? 'border-rose-200 bg-rose-50 text-rose-700' : step.status === 'completed' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 text-slate-500'"
+          >{{ step.step_key }}</span>
+        </div>
+      </div>
+    </section>
 
     <section class="mt-4 grid gap-4 xl:grid-cols-[280px_minmax(0,1fr)]">
       <aside class="self-start rounded-md border border-slate-200 bg-white">
