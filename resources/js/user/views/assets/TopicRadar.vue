@@ -298,7 +298,7 @@ onBeforeUnmount(stopPolling);
         <div>
           <p class="flex items-center gap-2 text-xs font-black text-cyan-700"><Crosshair :size="15" /> 素材中心</p>
           <h1 class="mt-1 text-2xl font-black text-slate-950">选题雷达</h1>
-          <p class="mt-1.5 max-w-3xl text-sm leading-6 text-slate-500">从已采集素材、对标账号和热榜中识别异常作品与趋势交集，用可解释证据筛出下一批值得创作的选题。</p>
+          <p class="mt-1.5 max-w-3xl text-sm leading-6 text-slate-500">主动搜索抖音、小红书和公众号，并结合热榜、对标账号与素材库证据，持续发现值得创作的新选题。</p>
         </div>
         <div class="flex flex-col gap-2 sm:flex-row">
           <button class="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700" @click="openCreateRule">
@@ -310,9 +310,9 @@ onBeforeUnmount(stopPolling);
         </div>
       </div>
       <div class="mt-4 grid gap-2 sm:grid-cols-3">
-        <div class="flex items-center gap-3 rounded-md border border-slate-200 bg-white px-3 py-2.5"><span class="grid size-7 place-items-center rounded bg-slate-100 text-xs font-black text-slate-700">01</span><div><div class="text-xs font-black text-slate-800">数据准备</div><div class="text-[11px] text-slate-400">{{ dataStats.sources }} 个来源 · {{ dataStats.materials }} 条素材</div></div></div>
-        <div class="flex items-center gap-3 rounded-md border border-cyan-200 bg-cyan-50/60 px-3 py-2.5"><span class="grid size-7 place-items-center rounded bg-cyan-600 text-xs font-black text-white">02</span><div><div class="text-xs font-black text-cyan-900">监控主题</div><div class="text-[11px] text-cyan-700">{{ rules.length }} 个方向持续扫描</div></div></div>
-        <div class="flex items-center gap-3 rounded-md border border-slate-200 bg-white px-3 py-2.5"><span class="grid size-7 place-items-center rounded bg-slate-100 text-xs font-black text-slate-700">03</span><div><div class="text-xs font-black text-slate-800">候选复盘</div><div class="text-[11px] text-slate-400">判断跟进、观察或采用</div></div></div>
+        <div class="flex items-center gap-3 rounded-md border border-cyan-200 bg-white px-3 py-2.5"><span class="grid size-7 place-items-center rounded bg-cyan-600 text-xs font-black text-white">01</span><div><div class="text-xs font-black text-slate-900">多平台主动发现</div><div class="text-[11px] text-slate-500">抖音 · 小红书 · 公众号 · 热榜</div></div></div>
+        <div class="flex items-center gap-3 rounded-md border border-cyan-200 bg-cyan-50/60 px-3 py-2.5"><span class="grid size-7 place-items-center rounded bg-cyan-600 text-xs font-black text-white">02</span><div><div class="text-xs font-black text-cyan-900">动态关键词与聚类</div><div class="text-[11px] text-cyan-700">{{ rules.length }} 个主题持续学习</div></div></div>
+        <div class="flex items-center gap-3 rounded-md border border-slate-200 bg-white px-3 py-2.5"><span class="grid size-7 place-items-center rounded bg-slate-100 text-xs font-black text-slate-700">03</span><div><div class="text-xs font-black text-slate-800">人工复盘与采用</div><div class="text-[11px] text-slate-400">查看证据，跟进或进入创作</div></div></div>
       </div>
       <div class="mt-4 grid grid-cols-2 gap-2 md:grid-cols-4">
         <div v-for="item in statCards" :key="item.label" class="flex items-center gap-3 rounded-md border border-slate-200 bg-white px-3 py-2.5">
@@ -428,7 +428,7 @@ onBeforeUnmount(stopPolling);
     <div v-if="ruleDialogOpen" class="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/40 p-0 sm:items-center sm:p-4" role="dialog" aria-modal="true">
       <section class="max-h-[92vh] w-full overflow-y-auto rounded-t-lg bg-white shadow-2xl sm:max-w-2xl sm:rounded-lg">
         <header class="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3">
-          <div><h2 class="text-base font-black text-slate-950">{{ editingRuleId ? '编辑监控主题' : '新建监控主题' }}</h2><p class="mt-0.5 text-xs text-slate-400">雷达扫描站内已有素材、对标作品和热榜数据，不会自动联网采集。</p></div>
+          <div><h2 class="text-base font-black text-slate-950">{{ editingRuleId ? '编辑监控主题' : '新建监控主题' }}</h2><p class="mt-0.5 text-xs text-slate-400">保存主题后由你手动发起扫描；创建或编辑不会自动产生采集费用。</p></div>
           <button class="grid size-8 place-items-center rounded-md text-slate-500 hover:bg-slate-100" @click="ruleDialogOpen = false"><X :size="17" /></button>
         </header>
         <div class="space-y-4 p-4">
