@@ -2,6 +2,9 @@
 
 use App\Models\ContentMaterial;
 use App\Models\ContentSource;
+use App\Models\TopicRadarDiscovery;
+use App\Models\TopicRadarRule;
+use App\Models\TopicRadarTopic;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -15,6 +18,47 @@ function topicRadarUser(string $phone = '13800138111'): User
         'nick_name' => 'Topic Radar User',
     ]);
 }
+
+function radarRuleData(User $user): array
+{
+    return [
+        'user_id' => $user->id,
+        'name' => 'Parenting topics',
+        'keywords' => ['children'],
+    ];
+}
+
+it('stores one discovery as evidence for a semantic topic', function () {
+    $user = topicRadarUser();
+    $rule = TopicRadarRule::query()->create(radarRuleData($user));
+    $topic = TopicRadarTopic::query()->create([
+        'user_id' => $user->id,
+        'topic_radar_rule_id' => $rule->id,
+        'title' => 'Helping children set boundaries',
+        'status' => 'pending',
+        'total_score' => 72,
+        'first_seen_at' => now(),
+        'last_seen_at' => now(),
+    ]);
+    $discovery = TopicRadarDiscovery::query()->create([
+        'user_id' => $user->id,
+        'topic_radar_rule_id' => $rule->id,
+        'source_platform' => 'douyin',
+        'source_type' => 'keyword',
+        'external_id' => 'aweme-1',
+        'identity_hash' => hash('sha256', 'douyin:aweme-1'),
+        'title' => 'Children should not open the door alone',
+        'first_seen_at' => now(),
+        'last_seen_at' => now(),
+    ]);
+    $topic->discoveries()->attach($discovery->id, [
+        'relevance_score' => 91,
+        'evidence_role' => 'original_hit',
+    ]);
+
+    expect($topic->discoveries)->toHaveCount(1)
+        ->and($topic->discoveries->first()->pivot->evidence_role)->toBe('original_hit');
+});
 
 it('creates a monitor rule and returns it only to its owner', function () {
     $user = topicRadarUser();

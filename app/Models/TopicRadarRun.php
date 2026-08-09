@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class TopicRadarRun extends Model
 {
@@ -14,5 +15,10 @@ class TopicRadarRun extends Model
     protected function casts(): array
     {
         return ['config_snapshot' => 'array', 'started_at' => 'datetime', 'finished_at' => 'datetime'];
+    }
+
+    public function steps(): HasMany
+    {
+        return $this->hasMany(TopicRadarRunStep::class);
     }
 }

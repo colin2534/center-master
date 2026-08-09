@@ -31,4 +31,14 @@ class TopicRadarRule extends Model
     {
         return $this->hasMany(TopicRadarCandidate::class);
     }
+
+    public function keywords(): HasMany
+    {
+        return $this->hasMany(TopicRadarKeyword::class);
+    }
+
+    public function topics(): HasMany
+    {
+        return $this->hasMany(TopicRadarTopic::class);
+    }
 }
