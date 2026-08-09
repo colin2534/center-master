@@ -697,6 +697,13 @@ class TopicRadarService
                 'adopted_candidates' => TopicRadarCandidate::query()->where('user_id', $userId)->where('status', 'adopted')->count(),
             ],
             'latest_run' => TopicRadarRun::query()->where('user_id', $userId)->latest('id')->first(),
+            'runs' => TopicRadarRun::query()
+                ->where('user_id', $userId)
+                ->latest('id')
+                ->limit(10)
+                ->get()
+                ->map(fn (TopicRadarRun $run) => $this->runProgress($run))
+                ->all(),
             'data_stats' => [
                 'materials' => ContentMaterial::query()->where('user_id', $userId)->count(),
                 'sources' => ContentSource::query()->where('user_id', $userId)->where('enabled', true)->count(),

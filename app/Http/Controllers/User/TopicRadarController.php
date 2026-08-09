@@ -47,31 +47,20 @@ class TopicRadarController extends Controller
 
     public function scan(Request $request, TopicRadarService $service): JsonResponse
     {
-        $data = $request->validate(['rule_id' => 'nullable|integer']);
+        $data = $request->validate(['rule_id' => 'required|integer']);
         $rules = TopicRadarRule::query()
             ->where('user_id', (int) $request->user('web')->id)
             ->where('enabled', true)
-            ->when(isset($data['rule_id']), fn ($query) => $query->whereKey($data['rule_id']))
+            ->whereKey($data['rule_id'])
             ->get();
         abort_if($rules->isEmpty(), 422, '请先创建并启用至少一个监控主题。');
 
         $user = $request->user('web');
-        $runs = $rules->map(fn (TopicRadarRule $rule) => $service->dispatchScan($user, collect([$rule]), 'manual'));
-        $results = $runs->map(fn (TopicRadarRun $run) => $service->runProgress($run->fresh()))->all();
-        if (count($results) === 1) {
-            $response = $this->Success($results[0], '扫描任务已提交。');
+        $run = $service->dispatchScan($user, collect([$rules->first()]), 'manual');
+        $result = $service->runProgress($run->fresh());
+        $response = $this->Success($result, '扫描任务已提交。');
 
-            return $results[0]['status'] === 'queued' ? $response->setStatusCode(202) : $response;
-        }
-
-        $response = $this->Success([
-            'status' => 'queued',
-            'runs' => $results,
-        ], '全部监控主题任务已提交。');
-
-        return $runs->contains(fn (TopicRadarRun $run) => $run->status === 'queued')
-            ? $response->setStatusCode(202)
-            : $response;
+        return $result['status'] === 'queued' ? $response->setStatusCode(202) : $response;
     }
 
     public function showRun(Request $request, int $id, TopicRadarService $service): JsonResponse

@@ -87,6 +87,7 @@ const dataStats = ref({ materials: 0, sources: 0, trend_topics: 0 });
 const query = ref('');
 const activeTab = ref<'recommended' | 'abnormal' | 'adopted'>('recommended');
 const selectedRuleId = ref<number | null>(null);
+const scanRuleId = ref<number | null>(null);
 const ruleDialogOpen = ref(false);
 const editingRuleId = ref<number | null>(null);
 let pollTimer: number | null = null;
@@ -130,6 +131,13 @@ async function loadDashboard() {
     candidates.value = data.candidates || [];
     stats.value = data.stats || stats.value;
     dataStats.value = data.data_stats || dataStats.value;
+    activeRuns.value = data.runs || [];
+    if (!scanRuleId.value || !rules.value.some(rule => rule.id === scanRuleId.value)) {
+      scanRuleId.value = rules.value[0]?.id || null;
+    }
+    if (activeRuns.value.some(run => ['queued', 'running'].includes(run.status))) {
+      void pollRuns();
+    }
   } catch (error: any) {
     errorMessage.value = error?.response?.data?.message || '选题雷达暂时无法读取，请稍后重试。';
   } finally {
@@ -151,6 +159,10 @@ async function scan(ruleId?: number) {
     errorMessage.value = error?.response?.data?.message || '扫描失败，请检查监控主题后重试。';
     scanning.value = false;
   }
+}
+
+function scanSelectedRule() {
+  if (scanRuleId.value) void scan(scanRuleId.value);
 }
 
 function stopPolling() {
@@ -300,12 +312,16 @@ onBeforeUnmount(stopPolling);
           <h1 class="mt-1 text-2xl font-black text-slate-950">选题雷达</h1>
           <p class="mt-1.5 max-w-3xl text-sm leading-6 text-slate-500">主动搜索抖音、小红书和公众号，并结合热榜、对标账号与素材库证据，持续发现值得创作的新选题。</p>
         </div>
-        <div class="flex flex-col gap-2 sm:flex-row">
+        <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
           <button class="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700" @click="openCreateRule">
             <Plus :size="16" /> 新建监控主题
           </button>
-          <button class="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-slate-950 px-4 text-sm font-bold text-white disabled:bg-slate-300" :disabled="scanning || !rules.length" @click="scan()">
-            <RefreshCw :size="16" :class="scanning ? 'animate-spin' : ''" /> {{ scanning ? '正在扫描' : '扫描全部主题' }}
+          <select v-model="scanRuleId" class="h-10 min-w-44 rounded-md border border-slate-200 bg-white px-3 text-sm font-bold text-slate-700 outline-none focus:border-cyan-500">
+            <option :value="null" disabled>选择扫描主题</option>
+            <option v-for="rule in rules" :key="rule.id" :value="rule.id">{{ rule.name }}</option>
+          </select>
+          <button class="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-slate-950 px-4 text-sm font-bold text-white disabled:bg-slate-300" :disabled="scanning || !scanRuleId" @click="scanSelectedRule">
+            <RefreshCw :size="16" :class="scanning ? 'animate-spin' : ''" /> {{ scanning ? '正在扫描' : '扫描当前主题' }}
           </button>
         </div>
       </div>
@@ -325,6 +341,12 @@ onBeforeUnmount(stopPolling);
     <div v-if="errorMessage" class="mt-4 rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-bold text-rose-700">{{ errorMessage }}</div>
     <div v-if="scanSummary" class="mt-4 flex items-start gap-2 rounded-md border border-cyan-200 bg-cyan-50 px-4 py-3 text-sm font-bold leading-6 text-cyan-800"><Check :size="16" class="mt-1 shrink-0" /> {{ scanSummary }}</div>
     <section v-if="activeRuns.length" class="mt-3 grid gap-2 lg:grid-cols-2">
+      <div class="flex items-center justify-between lg:col-span-2">
+        <h2 class="text-sm font-black text-slate-900">扫描任务</h2>
+        <button class="inline-flex h-8 items-center gap-1.5 border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-600" @click="pollRuns">
+          <RefreshCw :size="13" /> 刷新进度
+        </button>
+      </div>
       <div v-for="run in activeRuns" :key="run.id" class="border border-slate-200 bg-white px-3 py-3">
         <div class="flex items-center justify-between gap-3">
           <div class="min-w-0">
