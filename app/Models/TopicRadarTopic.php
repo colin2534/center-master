@@ -25,6 +25,13 @@ class TopicRadarTopic extends Model
         'reviewed_at' => 'datetime',
     ];
 
+    protected static function booted(): void
+    {
+        static::saving(function (TopicRadarTopic $topic): void {
+            $topic->canonical_rule_scope = (int) ($topic->topic_radar_rule_id ?? 0);
+        });
+    }
+
     public function rule(): BelongsTo
     {
         return $this->belongsTo(TopicRadarRule::class, 'topic_radar_rule_id');
