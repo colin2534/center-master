@@ -2,23 +2,290 @@
 
 namespace App\Services;
 
+use App\Jobs\ScanTopicRadarRule;
 use App\Models\ContentMaterial;
+use App\Models\ContentSource;
 use App\Models\ContentTrendTopic;
 use App\Models\TopicRadarCandidate;
+use App\Models\TopicRadarDiscovery;
+use App\Models\TopicRadarKeyword;
 use App\Models\TopicRadarRule;
 use App\Models\TopicRadarRun;
+use App\Models\TopicRadarRunStep;
+use App\Models\User;
 use App\Services\TopicRadar\StoredTopicRadarDiscoveryProvider;
+use App\Services\TopicRadar\TikHubTopicRadarDiscoveryProvider;
+use App\Services\TopicRadar\TopicRadarClusterer;
+use App\Services\TopicRadar\TopicRadarKeywordService;
+use App\Services\TopicRadar\TopicRadarScorer;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 use Throwable;
 
 class TopicRadarService
 {
-    public function __construct(private readonly StoredTopicRadarDiscoveryProvider $storedDiscoveryProvider) {}
+    public const SOURCE_STEPS = [
+        'source_douyin' => 'douyin',
+        'source_xiaohongshu' => 'xiaohongshu',
+        'source_wechat' => 'wechat',
+        'source_hot_lists' => 'hot_lists',
+        'source_tracked_accounts' => 'tracked_accounts',
+    ];
+
+    public const PIPELINE_STEPS = ['normalize', 'score', 'cluster'];
+
+    public function __construct(
+        private readonly StoredTopicRadarDiscoveryProvider $storedDiscoveryProvider,
+        private readonly TikHubTopicRadarDiscoveryProvider $activeDiscoveryProvider,
+        private readonly TopicRadarKeywordService $keywordService,
+        private readonly TopicRadarScorer $scorer,
+        private readonly TopicRadarClusterer $clusterer,
+    ) {}
 
     public function storedDiscoveries(TopicRadarRule $rule): array
     {
         return $this->storedDiscoveryProvider->discover($rule);
+    }
+
+    public function dispatchScan(User $user, Collection $rules, string $trigger): TopicRadarRun
+    {
+        $rules = $rules
+            ->filter(fn (mixed $rule) => $rule instanceof TopicRadarRule
+                && (int) $rule->user_id === (int) $user->id
+                && $rule->enabled)
+            ->values();
+
+        if ($rules->isEmpty()) {
+            throw ValidationException::withMessages(['rule_id' => 'No enabled topic radar rule was found.']);
+        }
+
+        $runs = $rules->map(fn (TopicRadarRule $rule) => $this->dispatchRule($rule, $trigger));
+
+        return $runs->first();
+    }
+
+    /**
+     * @param  array<int, string>  $stepKeys
+     */
+    public function retryFailedSources(User $user, TopicRadarRun $run, array $stepKeys): TopicRadarRun
+    {
+        if ((int) $run->user_id !== (int) $user->id) {
+            abort(404);
+        }
+
+        $stepKeys = collect($stepKeys)->filter(fn (mixed $stepKey) => is_string($stepKey))->unique()->values()->all();
+        $failedKeys = $run->steps()
+            ->where('status', 'failed')
+            ->whereIn('step_key', array_keys(self::SOURCE_STEPS))
+            ->pluck('step_key')
+            ->all();
+
+        if ($stepKeys === [] || array_diff($stepKeys, $failedKeys) !== []) {
+            throw ValidationException::withMessages([
+                'step_keys' => 'Only failed source steps can be retried.',
+            ]);
+        }
+
+        [$lock, $owner] = $this->acquireRuleLock((int) $run->user_id, (int) $run->topic_radar_rule_id, $run->id);
+
+        try {
+            DB::transaction(function () use ($run, $stepKeys): void {
+                $run->steps()->whereIn('step_key', [...$stepKeys, ...self::PIPELINE_STEPS])->update([
+                    'status' => 'pending',
+                    'input_count' => 0,
+                    'output_count' => 0,
+                    'error_count' => 0,
+                    'cost' => 0,
+                    'error_message' => null,
+                    'metadata' => null,
+                    'started_at' => null,
+                    'finished_at' => null,
+                    'updated_at' => now(),
+                ]);
+                $run->forceFill([
+                    'status' => 'queued',
+                    'error_message' => null,
+                    'finished_at' => null,
+                ])->save();
+            });
+
+            ScanTopicRadarRule::dispatch($run->id, $owner, $stepKeys);
+        } catch (Throwable $exception) {
+            $lock->release();
+            throw $exception;
+        }
+
+        return $run->fresh('steps');
+    }
+
+    /**
+     * @param  array<int, string>|null  $stepKeys
+     */
+    public function executeRun(int $runId, ?array $stepKeys = null): void
+    {
+        $run = TopicRadarRun::query()->with('steps')->find($runId);
+        if ($run === null) {
+            return;
+        }
+
+        $rule = TopicRadarRule::query()->find($run->topic_radar_rule_id);
+        if ($rule === null) {
+            $this->failRun($run);
+
+            return;
+        }
+
+        $selectedSourceSteps = $stepKeys === null ? array_keys(self::SOURCE_STEPS) : $stepKeys;
+        $run->forceFill([
+            'status' => 'running',
+            'started_at' => $run->started_at ?: now(),
+            'finished_at' => null,
+        ])->save();
+
+        try {
+            $keywords = $this->searchKeywords($rule);
+            $incoming = collect();
+
+            foreach (self::SOURCE_STEPS as $stepKey => $source) {
+                if (! in_array($stepKey, $selectedSourceSteps, true)) {
+                    continue;
+                }
+
+                if ($this->sourceIsDisabled($rule, $source)) {
+                    $this->finishStep($run, $stepKey, 'skipped');
+
+                    continue;
+                }
+
+                $result = $this->executeSourceStep($run, $rule, $stepKey, $source, $keywords);
+                $incoming->push(...$result);
+            }
+
+            $persisted = $this->executePipelineStep($run, 'normalize', $incoming->count(), function () use ($rule, $incoming): Collection {
+                return $this->persistDiscoveries($rule, $incoming);
+            });
+            if (! $persisted instanceof Collection) {
+                $this->failRun($run);
+
+                return;
+            }
+
+            $scored = $this->executePipelineStep($run, 'score', $persisted->count(), function () use ($rule, $persisted): Collection {
+                return $persisted->map(fn (TopicRadarDiscovery $discovery) => $this->scorer->score($discovery, $rule));
+            });
+            if (! $scored instanceof Collection) {
+                $this->failRun($run);
+
+                return;
+            }
+
+            $topics = $this->executePipelineStep($run, 'cluster', $persisted->count(), function () use ($rule): Collection {
+                $discoveries = TopicRadarDiscovery::query()
+                    ->where('user_id', $rule->user_id)
+                    ->where('topic_radar_rule_id', $rule->id)
+                    ->get();
+                $topics = $this->clusterer->cluster($rule, $discoveries);
+                $legacy = $this->legacyCandidates($rule);
+
+                return collect([
+                    'topics' => $topics,
+                    'legacy' => $legacy,
+                ]);
+            });
+            if (! $topics instanceof Collection) {
+                $this->failRun($run);
+
+                return;
+            }
+
+            $clusterResult = $topics;
+            $topicCount = $clusterResult->get('topics') instanceof Collection ? $clusterResult->get('topics')->count() : 0;
+            $legacy = $clusterResult->get('legacy', []);
+            $candidateCount = collect($legacy['candidates'] ?? [])->count();
+            $clusterStep = $run->steps()->where('step_key', 'cluster')->first();
+            $clusterStep?->forceFill([
+                'output_count' => $topicCount,
+                'metadata' => [
+                    'topic_count' => $topicCount,
+                    'candidate_count' => $candidateCount,
+                    'diagnostics' => $legacy['diagnostics'] ?? [],
+                ],
+            ])->save();
+
+            $this->completeRun($run, $rule, $candidateCount, $topicCount);
+        } catch (Throwable) {
+            $this->failRun($run);
+        }
+    }
+
+    public function releaseRunLock(int $runId, ?string $owner): void
+    {
+        if ($owner === null) {
+            return;
+        }
+
+        $run = TopicRadarRun::query()->find($runId);
+        if ($run !== null) {
+            Cache::restoreLock($this->lockKey((int) $run->user_id, (int) $run->topic_radar_rule_id), $owner)->release();
+        }
+    }
+
+    public function runProgress(TopicRadarRun $run): array
+    {
+        $steps = $run->steps()->orderBy('id')->get();
+        $completedSteps = $steps->whereIn('status', ['completed', 'skipped'])->count();
+        $clusterMetadata = $steps->firstWhere('step_key', 'cluster')?->metadata ?: [];
+        $candidates = $run->topic_radar_rule_id
+            ? TopicRadarCandidate::query()
+                ->where('user_id', $run->user_id)
+                ->where('topic_radar_rule_id', $run->topic_radar_rule_id)
+                ->with('rule:id,name')
+                ->latest('last_seen_at')
+                ->limit(100)
+                ->get()
+            : collect();
+
+        return [
+            'id' => $run->id,
+            'run_id' => $run->id,
+            'rule_id' => $run->topic_radar_rule_id,
+            'trigger' => $run->trigger,
+            'status' => $run->status,
+            'progress' => $steps->isEmpty() ? 0 : (int) floor(($completedSteps / $steps->count()) * 100),
+            'scanned' => (int) $run->scanned_count,
+            'selected' => (int) $run->selected_count,
+            'diagnostics' => $clusterMetadata['diagnostics'] ?? [],
+            'candidates' => $candidates->map(fn (TopicRadarCandidate $candidate) => $this->candidateArray($candidate))->all(),
+            'counts' => [
+                'scanned' => (int) $run->scanned_count,
+                'selected' => (int) $run->selected_count,
+                'total_steps' => $steps->count(),
+                'completed_steps' => $completedSteps,
+                'failed_steps' => $steps->where('status', 'failed')->count(),
+            ],
+            'costs' => [
+                'total' => round((float) $steps->sum('cost'), 6),
+                'request_count' => (int) $steps->sum(fn (TopicRadarRunStep $step) => data_get($step->metadata, 'request_count', 0)),
+            ],
+            'error' => $this->sanitizedRunError($run),
+            'started_at' => $run->started_at?->toDateTimeString(),
+            'finished_at' => $run->finished_at?->toDateTimeString(),
+            'steps' => $steps->map(fn (TopicRadarRunStep $step) => [
+                'step_key' => $step->step_key,
+                'status' => $step->status,
+                'input_count' => $step->input_count,
+                'output_count' => $step->output_count,
+                'error_count' => $step->error_count,
+                'cost' => (float) $step->cost,
+                'error' => $this->sanitizedStepError($step),
+                'metadata' => $step->metadata ?: [],
+                'started_at' => $step->started_at?->toDateTimeString(),
+                'finished_at' => $step->finished_at?->toDateTimeString(),
+            ])->all(),
+        ];
     }
 
     public function scan(TopicRadarRule $rule, string $trigger = 'manual'): array
@@ -37,33 +304,17 @@ class TopicRadarService
         ]);
 
         try {
-            $diagnostics = [];
-            $materials = $this->matchingMaterials($rule, $diagnostics);
-            $trends = $this->matchingTrends($rule, $diagnostics);
-            $candidates = collect();
-
-            foreach ($materials as $material) {
-                $candidates->push($this->storeMaterialCandidate($rule, $material));
-            }
-            foreach ($trends as $trend) {
-                $candidates->push($this->storeTrendCandidate($rule, $trend));
-            }
+            $result = $this->legacyCandidates($rule);
 
             $rule->forceFill(['last_run_at' => now()])->save();
             $run->forceFill([
                 'status' => 'completed',
-                'scanned_count' => $materials->count() + $trends->count(),
-                'selected_count' => $candidates->count(),
+                'scanned_count' => $result['scanned'],
+                'selected_count' => $result['selected'],
                 'finished_at' => now(),
             ])->save();
 
-            return [
-                'run_id' => $run->id,
-                'scanned' => $run->scanned_count,
-                'selected' => $run->selected_count,
-                'diagnostics' => $diagnostics,
-                'candidates' => $candidates->map(fn (TopicRadarCandidate $candidate) => $this->candidateArray($candidate))->all(),
-            ];
+            return ['run_id' => $run->id, ...$result];
         } catch (Throwable $exception) {
             $run->forceFill([
                 'status' => 'failed',
@@ -72,6 +323,335 @@ class TopicRadarService
             ])->save();
             throw $exception;
         }
+    }
+
+    private function dispatchRule(TopicRadarRule $rule, string $trigger): TopicRadarRun
+    {
+        [$lock, $owner] = $this->acquireRuleLock((int) $rule->user_id, (int) $rule->id);
+
+        try {
+            $run = DB::transaction(function () use ($rule, $trigger): TopicRadarRun {
+                $run = TopicRadarRun::query()->create([
+                    'user_id' => $rule->user_id,
+                    'topic_radar_rule_id' => $rule->id,
+                    'trigger' => $trigger,
+                    'status' => 'queued',
+                    'scoring_version' => 'v1',
+                    'config_snapshot' => $rule->only([
+                        'id', 'name', 'keywords', 'excluded_keywords', 'platforms', 'recommended_formats',
+                        'minimum_interactions', 'lookback_days', 'version',
+                    ]),
+                    'started_at' => now(),
+                ]);
+
+                foreach ([...array_keys(self::SOURCE_STEPS), ...self::PIPELINE_STEPS] as $stepKey) {
+                    $run->steps()->create([
+                        'step_key' => $stepKey,
+                        'status' => 'pending',
+                    ]);
+                }
+
+                return $run;
+            });
+
+            ScanTopicRadarRule::dispatch($run->id, $owner);
+        } catch (Throwable $exception) {
+            $lock->release();
+            throw $exception;
+        }
+
+        return $run->fresh('steps');
+    }
+
+    private function acquireRuleLock(int $userId, int $ruleId, ?int $ignoredRunId = null): array
+    {
+        $alreadyRunning = TopicRadarRun::query()
+            ->where('user_id', $userId)
+            ->where('topic_radar_rule_id', $ruleId)
+            ->whereIn('status', ['queued', 'running'])
+            ->when($ignoredRunId, fn ($query) => $query->whereKeyNot($ignoredRunId))
+            ->exists();
+        if ($alreadyRunning) {
+            throw new ConflictHttpException('A topic radar scan is already in progress.');
+        }
+
+        $lock = Cache::lock($this->lockKey($userId, $ruleId), 3600);
+        if (! $lock->get()) {
+            throw new ConflictHttpException('A topic radar scan is already in progress.');
+        }
+
+        return [$lock, $lock->owner()];
+    }
+
+    private function lockKey(int $userId, int $ruleId): string
+    {
+        return "topic-radar:scan:{$userId}:{$ruleId}";
+    }
+
+    /**
+     * @return Collection<int, TopicRadarKeyword>
+     */
+    private function searchKeywords(TopicRadarRule $rule): Collection
+    {
+        $this->keywordService->recordSuggestions($rule, []);
+
+        return TopicRadarKeyword::query()
+            ->where('user_id', $rule->user_id)
+            ->where('topic_radar_rule_id', $rule->id)
+            ->whereIn('status', ['active', 'pending'])
+            ->orderByDesc('weight')
+            ->orderBy('id')
+            ->limit(30)
+            ->get();
+    }
+
+    private function sourceIsDisabled(TopicRadarRule $rule, string $source): bool
+    {
+        if (! in_array($source, ['douyin', 'xiaohongshu', 'wechat'], true)) {
+            return false;
+        }
+
+        $platforms = array_values(array_filter($rule->platforms ?: []));
+
+        return $platforms !== [] && ! in_array($source, $platforms, true);
+    }
+
+    /**
+     * @param  Collection<int, TopicRadarKeyword>  $keywords
+     * @return array<int, array<string, mixed>>
+     */
+    private function executeSourceStep(
+        TopicRadarRun $run,
+        TopicRadarRule $rule,
+        string $stepKey,
+        string $source,
+        Collection $keywords,
+    ): array {
+        $step = $this->startStep($run, $stepKey, $source === 'hot_lists' || $source === 'tracked_accounts' ? 1 : $keywords->count());
+        $requestCount = 0;
+        $discoveries = [];
+
+        try {
+            if ($source === 'hot_lists') {
+                $requestCount = 1;
+                $discoveries = $this->storedDiscoveryProvider->hotLists($rule);
+            } elseif ($source === 'tracked_accounts') {
+                $requestCount = 1;
+                $discoveries = $this->storedDiscoveryProvider->trackedSources($rule);
+            } else {
+                foreach ($keywords as $keyword) {
+                    $requestCount++;
+                    $result = $this->activeDiscoveryProvider->search($rule, $keyword, $source);
+                    array_push($discoveries, ...($result['discoveries'] ?? []));
+                    $this->keywordService->recordSuggestions(
+                        $rule,
+                        $result['suggested_keywords'] ?? [],
+                        'platform_suggestion',
+                        ['platform' => $source],
+                    );
+                }
+            }
+
+            $costPerRequest = (float) config("topic_radar.discovery.costs.{$source}", 0);
+            $step->forceFill([
+                'status' => 'completed',
+                'output_count' => count($discoveries),
+                'cost' => round($requestCount * $costPerRequest, 6),
+                'metadata' => [
+                    'request_count' => $requestCount,
+                    'cost_per_request' => $costPerRequest,
+                ],
+                'finished_at' => now(),
+            ])->save();
+
+            return $discoveries;
+        } catch (Throwable) {
+            $costPerRequest = (float) config("topic_radar.discovery.costs.{$source}", 0);
+            $step->forceFill([
+                'status' => 'failed',
+                'error_count' => 1,
+                'cost' => round($requestCount * $costPerRequest, 6),
+                'error_message' => 'This source is temporarily unavailable.',
+                'metadata' => [
+                    'request_count' => $requestCount,
+                    'cost_per_request' => $costPerRequest,
+                ],
+                'finished_at' => now(),
+            ])->save();
+
+            return [];
+        }
+    }
+
+    private function executePipelineStep(TopicRadarRun $run, string $stepKey, int $inputCount, callable $callback): mixed
+    {
+        $step = $this->startStep($run, $stepKey, $inputCount);
+
+        try {
+            $result = $callback();
+            $outputCount = $result instanceof Collection ? $result->count() : 0;
+            $step->forceFill([
+                'status' => 'completed',
+                'output_count' => $outputCount,
+                'finished_at' => now(),
+            ])->save();
+
+            return $result;
+        } catch (Throwable) {
+            $step->forceFill([
+                'status' => 'failed',
+                'error_count' => 1,
+                'error_message' => 'This processing step could not be completed.',
+                'finished_at' => now(),
+            ])->save();
+
+            return null;
+        }
+    }
+
+    private function startStep(TopicRadarRun $run, string $stepKey, int $inputCount): TopicRadarRunStep
+    {
+        $step = $run->steps()->where('step_key', $stepKey)->firstOrFail();
+        $step->forceFill([
+            'status' => 'running',
+            'input_count' => $inputCount,
+            'output_count' => 0,
+            'error_count' => 0,
+            'cost' => 0,
+            'error_message' => null,
+            'metadata' => null,
+            'started_at' => now(),
+            'finished_at' => null,
+        ])->save();
+
+        return $step;
+    }
+
+    private function finishStep(TopicRadarRun $run, string $stepKey, string $status): void
+    {
+        $step = $this->startStep($run, $stepKey, 0);
+        $step->forceFill([
+            'status' => $status,
+            'metadata' => ['request_count' => 0, 'cost_per_request' => 0],
+            'finished_at' => now(),
+        ])->save();
+    }
+
+    /**
+     * @param  Collection<int, array<string, mixed>>  $incoming
+     * @return Collection<int, TopicRadarDiscovery>
+     */
+    private function persistDiscoveries(TopicRadarRule $rule, Collection $incoming): Collection
+    {
+        return $incoming
+            ->filter(fn (mixed $item) => is_array($item) && filled($item['identity_hash'] ?? null))
+            ->map(function (array $item) use ($rule): TopicRadarDiscovery {
+                $discovery = TopicRadarDiscovery::query()->firstOrNew([
+                    'identity_hash' => $item['identity_hash'],
+                ]);
+                $discovery->fill([
+                    'user_id' => $rule->user_id,
+                    'topic_radar_rule_id' => $rule->id,
+                    'content_material_id' => data_get($item, 'raw.raw.content_material_id'),
+                    'source_platform' => $item['platform'],
+                    'source_type' => $item['source_type'],
+                    'external_id' => $item['external_id'] ?? null,
+                    'content_type' => data_get($item, 'raw.content_type'),
+                    'title' => $item['title'] ?? null,
+                    'summary' => $item['summary'] ?? null,
+                    'content' => data_get($item, 'raw.content'),
+                    'source_url' => $item['url'] ?? null,
+                    'author_name' => $item['author_name'] ?? null,
+                    'author_external_id' => $item['author_external_id'] ?? null,
+                    'metrics' => $item['metrics'] ?? [],
+                    'raw_snapshot' => $item['raw'] ?? [],
+                    'status' => $discovery->exists ? $discovery->status : 'pending',
+                    'published_at' => $item['published_at'] ?? null,
+                    'first_seen_at' => $discovery->exists ? $discovery->first_seen_at : now(),
+                    'last_seen_at' => now(),
+                ]);
+                $discovery->save();
+
+                return $discovery;
+            })
+            ->unique('id')
+            ->values();
+    }
+
+    private function completeRun(TopicRadarRun $run, TopicRadarRule $rule, int $candidateCount, int $topicCount): void
+    {
+        $sourceSteps = $run->steps()->whereIn('step_key', array_keys(self::SOURCE_STEPS))->get();
+        $failedSources = $sourceSteps->where('status', 'failed')->count();
+        $successfulSources = $sourceSteps->where('status', 'completed')->count();
+        $status = $failedSources === 0
+            ? 'completed'
+            : ($successfulSources > 0 ? 'partial_success' : 'failed');
+        $scannedCount = TopicRadarDiscovery::query()
+            ->where('user_id', $rule->user_id)
+            ->where('topic_radar_rule_id', $rule->id)
+            ->count();
+
+        $run->forceFill([
+            'status' => $status,
+            'scanned_count' => $scannedCount,
+            'selected_count' => max($candidateCount, $topicCount),
+            'error_message' => $status === 'partial_success' ? 'One or more sources could not be scanned.' : null,
+            'finished_at' => now(),
+        ])->save();
+        $rule->forceFill(['last_run_at' => now()])->save();
+    }
+
+    private function failRun(TopicRadarRun $run): void
+    {
+        $run->forceFill([
+            'status' => 'failed',
+            'error_message' => 'The scan could not be completed.',
+            'finished_at' => now(),
+        ])->save();
+    }
+
+    private function sanitizedRunError(TopicRadarRun $run): ?string
+    {
+        if ($run->error_message === null) {
+            return null;
+        }
+
+        return $run->status === 'partial_success'
+            ? 'One or more sources could not be scanned.'
+            : 'The scan could not be completed.';
+    }
+
+    private function sanitizedStepError(TopicRadarRunStep $step): ?string
+    {
+        if ($step->error_message === null) {
+            return null;
+        }
+
+        return array_key_exists($step->step_key, self::SOURCE_STEPS)
+            ? 'This source is temporarily unavailable.'
+            : 'This processing step could not be completed.';
+    }
+
+    private function legacyCandidates(TopicRadarRule $rule): array
+    {
+        $diagnostics = [];
+        $materials = $this->matchingMaterials($rule, $diagnostics);
+        $trends = $this->matchingTrends($rule, $diagnostics);
+        $candidates = collect();
+
+        foreach ($materials as $material) {
+            $candidates->push($this->storeMaterialCandidate($rule, $material));
+        }
+        foreach ($trends as $trend) {
+            $candidates->push($this->storeTrendCandidate($rule, $trend));
+        }
+
+        return [
+            'scanned' => $materials->count() + $trends->count(),
+            'selected' => $candidates->count(),
+            'diagnostics' => $diagnostics,
+            'candidates' => $candidates->map(fn (TopicRadarCandidate $candidate) => $this->candidateArray($candidate))->all(),
+        ];
     }
 
     public function dashboard(int $userId, ?string $status = null): array
@@ -105,7 +685,7 @@ class TopicRadarService
             'latest_run' => TopicRadarRun::query()->where('user_id', $userId)->latest('id')->first(),
             'data_stats' => [
                 'materials' => ContentMaterial::query()->where('user_id', $userId)->count(),
-                'sources' => \App\Models\ContentSource::query()->where('user_id', $userId)->where('enabled', true)->count(),
+                'sources' => ContentSource::query()->where('user_id', $userId)->where('enabled', true)->count(),
                 'trend_topics' => ContentTrendTopic::query()->count(),
             ],
         ];
@@ -167,6 +747,7 @@ class TopicRadarService
                 ->filter()
                 ->sortDesc()
                 ->first();
+
             return $latestRelevantTime === null || $latestRelevantTime->gte($cutoff);
         });
         $diagnostics['materials_outside_window'] = $materials->count() - $recentMaterials->count();
@@ -198,6 +779,7 @@ class TopicRadarService
             ->get()
             ->filter(function (ContentTrendTopic $topic) use ($rule) {
                 $text = $topic->title;
+
                 return ! collect($rule->excluded_keywords ?: [])->contains(
                     fn ($word) => $word !== '' && mb_stripos($text, $word) !== false
                 );
@@ -377,6 +959,7 @@ class TopicRadarService
                 return (float) $metrics[$key];
             }
         }
+
         return 0;
     }
 
@@ -401,17 +984,29 @@ class TopicRadarService
 
     private function tier(float $score, ?float $relativeRatio): string
     {
-        if ($score >= 85 || ($relativeRatio !== null && $relativeRatio >= 8)) return 'T3';
-        if ($score >= 70 || ($relativeRatio !== null && $relativeRatio >= 4)) return 'T2';
-        if ($score >= 55 || ($relativeRatio !== null && $relativeRatio >= 2)) return 'T1';
+        if ($score >= 85 || ($relativeRatio !== null && $relativeRatio >= 8)) {
+            return 'T3';
+        }
+        if ($score >= 70 || ($relativeRatio !== null && $relativeRatio >= 4)) {
+            return 'T2';
+        }
+        if ($score >= 55 || ($relativeRatio !== null && $relativeRatio >= 2)) {
+            return 'T1';
+        }
+
         return 'T0';
     }
 
     private function materialReason(array $hits, float $engagement, ?float $ratio, ?float $growth): string
     {
         $parts = ['命中 '.implode('、', $hits), '加权互动 '.number_format($engagement, 0)];
-        if ($ratio !== null) $parts[] = '达到账号常态的 '.$ratio.' 倍';
-        if ($growth !== null) $parts[] = '每小时新增互动约 '.number_format($growth, 0);
+        if ($ratio !== null) {
+            $parts[] = '达到账号常态的 '.$ratio.' 倍';
+        }
+        if ($growth !== null) {
+            $parts[] = '每小时新增互动约 '.number_format($growth, 0);
+        }
+
         return implode('；', $parts).'。';
     }
 }

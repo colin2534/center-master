@@ -5,6 +5,7 @@ namespace App\Http\Controllers\User;
 use App\Http\Controllers\Controller;
 use App\Models\TopicRadarCandidate;
 use App\Models\TopicRadarRule;
+use App\Models\TopicRadarRun;
 use App\Services\TopicRadarService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -15,6 +16,7 @@ class TopicRadarController extends Controller
     public function index(Request $request, TopicRadarService $service): JsonResponse
     {
         $data = $request->validate(['status' => 'nullable|in:pending,worth_following,watching,irrelevant,adopted']);
+
         return $this->Success($service->dashboard((int) $request->user('web')->id, $data['status'] ?? null));
     }
 
@@ -23,6 +25,7 @@ class TopicRadarController extends Controller
         $data = $this->ruleData($request, true);
         $data['user_id'] = (int) $request->user('web')->id;
         $data['lookback_days'] ??= 30;
+
         return $this->Success(TopicRadarRule::query()->create($data), '监控主题已创建。');
     }
 
@@ -31,12 +34,14 @@ class TopicRadarController extends Controller
         $rule = $this->ownedRule($request, $id);
         $rule->fill($this->ruleData($request))->save();
         $rule->increment('version');
+
         return $this->Success($rule->fresh(), '监控主题已更新。');
     }
 
     public function destroyRule(Request $request, int $id): JsonResponse
     {
         $this->ownedRule($request, $id)->delete();
+
         return $this->Success(['id' => $id], '监控主题已删除。');
     }
 
@@ -50,14 +55,48 @@ class TopicRadarController extends Controller
             ->get();
         abort_if($rules->isEmpty(), 422, '请先创建并启用至少一个监控主题。');
 
-        $results = $rules->map(fn (TopicRadarRule $rule) => $service->scan($rule))->all();
-        if (count($results) === 1) return $this->Success($results[0], '扫描完成。');
+        $user = $request->user('web');
+        $runs = $rules->map(fn (TopicRadarRule $rule) => $service->dispatchScan($user, collect([$rule]), 'manual'));
+        $results = $runs->map(fn (TopicRadarRun $run) => $service->runProgress($run->fresh()))->all();
+        if (count($results) === 1) {
+            $response = $this->Success($results[0], '扫描任务已提交。');
 
-        return $this->Success([
-            'scanned' => collect($results)->sum('scanned'),
-            'selected' => collect($results)->sum('selected'),
+            return $results[0]['status'] === 'queued' ? $response->setStatusCode(202) : $response;
+        }
+
+        $response = $this->Success([
+            'status' => 'queued',
             'runs' => $results,
-        ], '全部监控主题扫描完成。');
+        ], '全部监控主题任务已提交。');
+
+        return $runs->contains(fn (TopicRadarRun $run) => $run->status === 'queued')
+            ? $response->setStatusCode(202)
+            : $response;
+    }
+
+    public function showRun(Request $request, int $id, TopicRadarService $service): JsonResponse
+    {
+        $run = TopicRadarRun::query()
+            ->where('user_id', (int) $request->user('web')->id)
+            ->findOrFail($id);
+
+        return $this->Success($service->runProgress($run));
+    }
+
+    public function retryRun(Request $request, int $id, TopicRadarService $service): JsonResponse
+    {
+        $data = $request->validate([
+            'step_keys' => ['required', 'array', 'min:1'],
+            'step_keys.*' => ['required', 'string', 'distinct'],
+        ]);
+        $run = TopicRadarRun::query()
+            ->where('user_id', (int) $request->user('web')->id)
+            ->findOrFail($id);
+        $run = $service->retryFailedSources($request->user('web'), $run, $data['step_keys']);
+        $payload = $service->runProgress($run);
+        $response = $this->Success($payload, '失败来源已重新排队。');
+
+        return $payload['status'] === 'queued' ? $response->setStatusCode(202) : $response;
     }
 
     public function updateCandidateStatus(Request $request, int $id, TopicRadarService $service): JsonResponse
@@ -85,6 +124,7 @@ class TopicRadarController extends Controller
                 'updated_at' => now(),
             ]);
         });
+
         return $this->Success($service->candidateArray($candidate->load('rule:id,name')), '候选状态已更新。');
     }
 

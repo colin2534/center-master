@@ -1,5 +1,6 @@
 <?php
 
+use App\Jobs\ScanTopicRadarRule;
 use App\Models\AiApiIntegration;
 use App\Models\ContentMaterial;
 use App\Models\ContentSource;
@@ -9,6 +10,7 @@ use App\Models\ContentTrendTopic;
 use App\Models\TopicRadarDiscovery;
 use App\Models\TopicRadarKeyword;
 use App\Models\TopicRadarRule;
+use App\Models\TopicRadarRun;
 use App\Models\TopicRadarTopic;
 use App\Models\User;
 use App\Models\UserTransaction;
@@ -17,10 +19,12 @@ use App\Services\TopicRadar\StoredTopicRadarDiscoveryProvider;
 use App\Services\TopicRadar\TikHubTopicRadarDiscoveryProvider;
 use App\Services\TopicRadar\TopicRadarClusterer;
 use App\Services\TopicRadar\TopicRadarKeywordService;
+use App\Services\TopicRadarService;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 
 uses(RefreshDatabase::class);
@@ -98,6 +102,133 @@ function seedWechatMaterial(User $user, ContentSource $source, string $title, st
         'first_collected_at' => now(),
     ]);
 }
+
+it('queues a scan without charging for rule creation or edits', function () {
+    Queue::fake();
+    $user = topicRadarUser();
+
+    $ruleId = $this->actingAs($user, 'web')->postJson('/user/topic-radar/rules', [
+        'name' => 'Queued parenting scan',
+        'keywords' => ['parenting'],
+        'platforms' => ['douyin'],
+    ])->assertOk()->json('data.id');
+    $this->actingAs($user, 'web')->putJson('/user/topic-radar/rules/'.$ruleId, [
+        'keywords' => ['parenting', 'boundaries'],
+    ])->assertOk();
+    Queue::assertNothingPushed();
+
+    $response = $this->actingAs($user, 'web')->postJson('/user/topic-radar/scan', [
+        'rule_id' => $ruleId,
+    ]);
+
+    $response->assertAccepted()
+        ->assertJsonPath('data.status', 'queued')
+        ->assertJsonPath('data.rule_id', $ruleId);
+    expect($response->json('data.id'))->toBeInt();
+    Queue::assertPushed(ScanTopicRadarRule::class, 1);
+});
+
+it('returns owned queued progress and rejects a duplicate scan', function () {
+    Queue::fake();
+    $user = topicRadarUser();
+    $other = topicRadarUser('13800138112');
+    $rule = TopicRadarRule::query()->create(radarRuleData($user));
+
+    $runId = $this->actingAs($user, 'web')->postJson('/user/topic-radar/scan', [
+        'rule_id' => $rule->id,
+    ])->assertAccepted()->json('data.id');
+
+    $this->actingAs($user, 'web')->getJson('/user/topic-radar/runs/'.$runId)
+        ->assertOk()
+        ->assertJsonPath('data.status', 'queued')
+        ->assertJsonPath('data.counts.total_steps', 8)
+        ->assertJsonPath('data.costs.total', 0)
+        ->assertJsonCount(8, 'data.steps');
+    $this->actingAs($other, 'web')->getJson('/user/topic-radar/runs/'.$runId)->assertNotFound();
+    $this->actingAs($user, 'web')->postJson('/user/topic-radar/scan', [
+        'rule_id' => $rule->id,
+    ])->assertConflict();
+    Queue::assertPushed(ScanTopicRadarRule::class, 1);
+});
+
+it('keeps successful sources when one fails and retries only that failed source', function () {
+    Queue::fake();
+    $provider = new class extends TikHubTopicRadarDiscoveryProvider
+    {
+        public array $calls = [];
+
+        public bool $failDouyin = true;
+
+        public function __construct() {}
+
+        public function search(TopicRadarRule $rule, TopicRadarKeyword $keyword, string $platform): array
+        {
+            $this->calls[] = $platform;
+            if ($platform === 'douyin' && $this->failDouyin) {
+                throw new RuntimeException('secret upstream token should not leak');
+            }
+
+            return [
+                'discoveries' => [[
+                    'platform' => $platform,
+                    'source_type' => 'keyword',
+                    'external_id' => $platform.'-result',
+                    'identity_hash' => hash('sha256', $platform.':result'),
+                    'url' => 'https://example.test/'.$platform.'/result',
+                    'title' => 'Parenting boundaries on '.$platform,
+                    'summary' => 'Practical parenting boundaries',
+                    'author_name' => 'Test author',
+                    'author_external_id' => 'author-1',
+                    'cover_url' => null,
+                    'published_at' => now()->toDateTimeString(),
+                    'metrics' => ['likes' => 500, 'comments' => 20],
+                    'hashtags' => ['parenting'],
+                    'suggested_keywords' => ['family boundaries'],
+                    'raw' => ['id' => $platform.'-result'],
+                ]],
+                'suggested_keywords' => ['family boundaries'],
+            ];
+        }
+    };
+    app()->instance(TikHubTopicRadarDiscoveryProvider::class, $provider);
+    $user = topicRadarUser();
+    $rule = TopicRadarRule::query()->create(radarRuleData($user) + [
+        'platforms' => ['douyin', 'xiaohongshu', 'wechat'],
+    ]);
+
+    $runId = $this->actingAs($user, 'web')->postJson('/user/topic-radar/scan', [
+        'rule_id' => $rule->id,
+    ])->assertAccepted()->json('data.id');
+    Queue::pushed(ScanTopicRadarRule::class)->sole()->handle(app(TopicRadarService::class));
+
+    $progress = $this->actingAs($user, 'web')->getJson('/user/topic-radar/runs/'.$runId)
+        ->assertOk()
+        ->assertJsonPath('data.status', 'partial_success')
+        ->assertJsonPath('data.counts.failed_steps', 1)
+        ->assertJsonPath('data.counts.scanned', 2)
+        ->assertJsonMissing(['secret upstream token should not leak']);
+    expect(collect($progress->json('data.steps'))->firstWhere('step_key', 'source_douyin')['status'])->toBe('failed')
+        ->and(TopicRadarDiscovery::query()->where('topic_radar_rule_id', $rule->id)->count())->toBe(2);
+
+    $provider->failDouyin = false;
+    $provider->calls = [];
+    Queue::fake();
+    $this->actingAs($user, 'web')->postJson('/user/topic-radar/runs/'.$runId.'/retry', [
+        'step_keys' => ['source_douyin'],
+    ])->assertAccepted()->assertJsonPath('data.status', 'queued');
+    $retryJob = Queue::pushed(ScanTopicRadarRule::class)->sole();
+    expect($retryJob->stepKeys)->toBe(['source_douyin']);
+    $retryJob->handle(app(TopicRadarService::class));
+
+    $this->actingAs($user, 'web')->getJson('/user/topic-radar/runs/'.$runId)
+        ->assertOk()
+        ->assertJsonPath('data.status', 'completed')
+        ->assertJsonPath('data.counts.failed_steps', 0)
+        ->assertJsonPath('data.counts.scanned', 3);
+    expect(collect($provider->calls)->unique()->values()->all())->toBe(['douyin'])
+        ->and(TopicRadarDiscovery::query()->where('topic_radar_rule_id', $rule->id)->count())->toBe(3)
+        ->and(TopicRadarRun::query()->findOrFail($runId)->finished_at)->not->toBeNull();
+});
 
 it('finds hot lists and approved subscribed articles without treating them as required inputs', function () {
     $user = topicRadarUser();

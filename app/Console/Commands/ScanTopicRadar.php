@@ -3,13 +3,16 @@
 namespace App\Console\Commands;
 
 use App\Models\TopicRadarRule;
+use App\Models\User;
 use App\Services\TopicRadarService;
 use Illuminate\Console\Command;
+use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
 
 class ScanTopicRadar extends Command
 {
     protected $signature = 'topic-radar:scan {--user=} {--rule=}';
-    protected $description = 'Scan collected materials and trends for topic radar candidates';
+
+    protected $description = 'Queue topic radar scans for enabled rules';
 
     public function handle(TopicRadarService $service): int
     {
@@ -20,10 +23,16 @@ class ScanTopicRadar extends Command
             ->get();
 
         foreach ($rules as $rule) {
-            $result = $service->scan($rule, 'scheduled');
-            $this->line("Rule {$rule->id}: {$result['selected']} candidates selected.");
-            if ($result['selected'] === 0) {
-                $this->line('Diagnostics: '.json_encode($result['diagnostics'] ?? [], JSON_UNESCAPED_UNICODE));
+            $user = User::query()->find($rule->user_id);
+            if ($user === null) {
+                continue;
+            }
+
+            try {
+                $run = $service->dispatchScan($user, collect([$rule]), 'scheduled');
+                $this->line("Rule {$rule->id}: run {$run->id} queued.");
+            } catch (ConflictHttpException) {
+                $this->line("Rule {$rule->id}: scan already in progress.");
             }
         }
 

@@ -190,6 +190,8 @@ Route::group([
     $router->put('/topic-radar/rules/{id}', 'TopicRadarController@updateRule')->where('id', '[0-9]+');
     $router->delete('/topic-radar/rules/{id}', 'TopicRadarController@destroyRule')->where('id', '[0-9]+');
     $router->post('/topic-radar/scan', 'TopicRadarController@scan');
+    $router->get('/topic-radar/runs/{id}', 'TopicRadarController@showRun')->where('id', '[0-9]+');
+    $router->post('/topic-radar/runs/{id}/retry', 'TopicRadarController@retryRun')->where('id', '[0-9]+');
     $router->put('/topic-radar/candidates/{id}/status', 'TopicRadarController@updateCandidateStatus')->where('id', '[0-9]+');
 
     $router->get('/voice-clone/voices', 'VoiceCloneController@voices');
