@@ -22,8 +22,9 @@ class TikHubTopicRadarDiscoveryProvider implements TopicRadarDiscoveryProvider
             'xiaohongshu' => $this->get('/api/v1/xiaohongshu/app_v2/search_notes', [
                 'keyword' => $keyword->keyword,
                 'page' => 1,
-                'sort' => config('topic_radar.discovery.xiaohongshu.sort', 'general'),
-                'time_filter' => config('topic_radar.discovery.xiaohongshu.time_filter', 'all'),
+                'sort_type' => config('topic_radar.discovery.xiaohongshu.sort_type', 'general'),
+                'note_type' => config('topic_radar.discovery.xiaohongshu.note_type', '不限'),
+                'time_filter' => config('topic_radar.discovery.xiaohongshu.time_filter', '不限'),
             ]),
             'douyin' => $this->post('/api/v1/douyin/search/fetch_video_search_v2', [
                 'keyword' => $keyword->keyword,
@@ -44,10 +45,10 @@ class TikHubTopicRadarDiscoveryProvider implements TopicRadarDiscoveryProvider
             default => throw new RuntimeException('Unsupported topic discovery platform.'),
         };
 
-        $discoveries = array_map(
+        $discoveries = array_values(array_filter(array_map(
             fn (array $item) => $this->normalizer->normalize($platform, 'keyword', $item),
             $this->items($platform, $response),
-        );
+        ), static fn (?array $item) => $item !== null));
         $suggestedKeywords = $discoveries === [] ? [] : array_merge(...array_map(
             fn (array $discovery) => $discovery['suggested_keywords'],
             $discoveries,
@@ -68,10 +69,17 @@ class TikHubTopicRadarDiscoveryProvider implements TopicRadarDiscoveryProvider
     {
         $paths = match ($platform) {
             'xiaohongshu' => ['notes', 'items', 'data.notes', 'data.items'],
-            'douyin' => ['aweme_list', 'items', 'data.aweme_list', 'data.items'],
+            'douyin' => [],
             'wechat' => ['items', 'list', 'results', 'data.items', 'data.list', 'data.results'],
         };
         $data = $response['data'] ?? [];
+
+        if ($platform === 'douyin') {
+            return array_values(array_filter(array_map(
+                fn (mixed $businessData) => data_get($businessData, 'data.aweme_info'),
+                data_get($data, 'business_data', []),
+            ), 'is_array'));
+        }
 
         foreach ($paths as $path) {
             $items = data_get($data, $path);
@@ -95,32 +103,21 @@ class TikHubTopicRadarDiscoveryProvider implements TopicRadarDiscoveryProvider
 
     private function request(string $method, string $path, array $data): array
     {
-        for ($attempt = 0; $attempt < 3; $attempt++) {
-            try {
-                $request = Http::acceptJson()
-                    ->withToken((string) config('services.tikhub.api_key'))
-                    ->timeout(35)
-                    ->retry(2, 400, throw: false);
-                $response = $method === 'get'
-                    ? $request->get($this->url($path), $data)
-                    : $request->post($this->url($path), $data);
-            } catch (ConnectionException) {
-                if ($attempt < 2) {
-                    usleep(400000 * ($attempt + 1));
+        try {
+            $request = Http::acceptJson()
+                ->withToken((string) config('services.tikhub.api_key'))
+                ->timeout((int) config('topic_radar.discovery.request_timeout', 35))
+                ->retry(max(1, (int) config('topic_radar.discovery.request_retries', 1) + 1), (int) config('topic_radar.discovery.retry_sleep_ms', 400), throw: false);
+            $response = $method === 'get'
+                ? $request->get($this->url($path), $data)
+                : $request->post($this->url($path), $data);
+        } catch (ConnectionException) {
+            throw new RuntimeException('Topic discovery search is temporarily unavailable.');
+        }
 
-                    continue;
-                }
-                break;
-            }
-
-            $body = $response->json() ?: [];
-            if ($response->successful() && (int) ($body['code'] ?? 200) === 200) {
-                return $body;
-            }
-
-            if ($attempt < 2) {
-                usleep(400000 * ($attempt + 1));
-            }
+        $body = $response->json() ?: [];
+        if ($response->successful() && (int) ($body['code'] ?? 200) === 200) {
+            return $body;
         }
 
         throw new RuntimeException('Topic discovery search is temporarily unavailable.');

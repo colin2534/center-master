@@ -6,23 +6,27 @@ use Carbon\CarbonImmutable;
 
 class TopicRadarDiscoveryNormalizer
 {
-    public function normalize(string $platform, string $sourceType, array $payload): array
+    public function normalize(string $platform, string $sourceType, array $payload): ?array
     {
-        $externalId = $this->externalId($platform, $payload);
+        $publishedAt = $this->date($this->value($payload, $this->publishedAtPaths($platform)));
+        $identity = $this->identity($platform, $payload, $publishedAt);
+        if ($identity === null) {
+            return null;
+        }
         $hashtags = $this->hashtags($platform, $payload);
 
         return [
             'platform' => $platform,
             'source_type' => $sourceType,
-            'external_id' => $externalId,
-            'identity_hash' => hash('sha256', $platform.':'.$externalId),
+            'external_id' => $identity['external_id'],
+            'identity_hash' => hash('sha256', $identity['value']),
             'url' => $this->value($payload, $this->urlPaths($platform)),
             'title' => $this->value($payload, $this->titlePaths($platform)),
             'summary' => $this->value($payload, $this->summaryPaths($platform)),
             'author_name' => $this->value($payload, $this->authorNamePaths($platform)),
             'author_external_id' => $this->value($payload, $this->authorIdPaths($platform)),
             'cover_url' => $this->value($payload, $this->coverPaths($platform)),
-            'published_at' => $this->date($this->value($payload, $this->publishedAtPaths($platform))),
+            'published_at' => $publishedAt,
             'metrics' => $this->metrics($platform, $payload),
             'hashtags' => $hashtags,
             'suggested_keywords' => $hashtags,
@@ -30,17 +34,43 @@ class TopicRadarDiscoveryNormalizer
         ];
     }
 
-    private function externalId(string $platform, array $payload): string
+    private function identity(string $platform, array $payload, ?string $publishedAt): ?array
+    {
+        $externalId = $this->externalId($platform, $payload);
+        if ($externalId !== null) {
+            return [
+                'external_id' => $externalId,
+                'value' => $platform.':'.$externalId,
+            ];
+        }
+
+        $url = $this->normalizedUrl($this->value($payload, $this->urlPaths($platform)));
+        if ($url !== null) {
+            return [
+                'external_id' => null,
+                'value' => $platform.':url:'.$url,
+            ];
+        }
+
+        $authorId = $this->value($payload, $this->authorIdPaths($platform));
+        $title = $this->normalizedTitle($this->value($payload, $this->titlePaths($platform)));
+        if ($authorId === null || $publishedAt === null || $title === null) {
+            return null;
+        }
+
+        return [
+            'external_id' => null,
+            'value' => $platform.':author:'.mb_strtolower(trim((string) $authorId)).':published:'.$publishedAt.':title:'.$title,
+        ];
+    }
+
+    private function externalId(string $platform, array $payload): ?string
     {
         if ($platform === 'wechat') {
             $articleId = (string) ($this->value($payload, ['appmsgid', 'app_msg_id', 'msgid', 'aid', 'id']) ?: '');
             $itemIndex = (string) ($this->value($payload, ['itemidx', 'item_idx', 'idx']) ?: '');
             if ($articleId !== '') {
                 return $articleId.($itemIndex !== '' ? ':'.$itemIndex : '');
-            }
-            $url = (string) ($this->value($payload, $this->urlPaths($platform)) ?: '');
-            if ($url !== '') {
-                return md5($url);
             }
         }
 
@@ -50,7 +80,7 @@ class TopicRadarDiscoveryNormalizer
             default => ['id'],
         }) ?: '');
 
-        return $externalId !== '' ? $externalId : hash('sha256', json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+        return $externalId !== '' ? $externalId : null;
     }
 
     private function urlPaths(string $platform): array
@@ -161,7 +191,7 @@ class TopicRadarDiscoveryNormalizer
     private function hashtags(string $platform, array $payload): array
     {
         $value = $this->value($payload, match ($platform) {
-            'douyin' => ['text_extra', 'hashtags', 'tags'],
+            'douyin' => ['cha_list', 'text_extra', 'hashtags', 'tags'],
             'xiaohongshu' => ['topics', 'tag_list', 'tags'],
             'wechat' => ['keywords', 'tags'],
             default => ['hashtags', 'tags'],
@@ -172,7 +202,7 @@ class TopicRadarDiscoveryNormalizer
         }
 
         return array_values(array_unique(array_filter(array_map(
-            fn (mixed $item) => is_array($item) ? ($item['name'] ?? $item['hashtag_name'] ?? $item['keyword'] ?? null) : $item,
+            fn (mixed $item) => is_array($item) ? ($item['name'] ?? $item['hashtag_name'] ?? $item['cha_name'] ?? $item['keyword'] ?? null) : $item,
             $value,
         ), fn (mixed $item) => is_string($item) && trim($item) !== '')));
     }
@@ -192,9 +222,50 @@ class TopicRadarDiscoveryNormalizer
     private function date(mixed $value): ?string
     {
         if (is_numeric($value)) {
-            return CarbonImmutable::createFromTimestamp((int) $value)->toDateTimeString();
+            return CarbonImmutable::createFromTimestampUTC((int) $value)->toDateTimeString();
         }
 
         return is_string($value) && trim($value) !== '' ? $value : null;
+    }
+
+    private function normalizedUrl(mixed $value): ?string
+    {
+        if (! is_string($value) || trim($value) === '' || ! filter_var(trim($value), FILTER_VALIDATE_URL)) {
+            return null;
+        }
+
+        $parts = parse_url(trim($value));
+        $scheme = strtolower((string) ($parts['scheme'] ?? ''));
+        $host = strtolower((string) ($parts['host'] ?? ''));
+        if (! in_array($scheme, ['http', 'https'], true) || $host === '') {
+            return null;
+        }
+
+        parse_str((string) ($parts['query'] ?? ''), $query);
+        foreach (array_keys($query) as $key) {
+            if (str_starts_with(strtolower((string) $key), 'utm_')) {
+                unset($query[$key]);
+            }
+        }
+        ksort($query);
+
+        $path = '/'.ltrim((string) ($parts['path'] ?? ''), '/');
+        $path = $path === '/' ? $path : rtrim($path, '/');
+        $port = isset($parts['port']) && ! in_array((int) $parts['port'], [80, 443], true) ? ':'.$parts['port'] : '';
+        $normalized = 'https://'.$host.$port.$path;
+        $queryString = http_build_query($query, '', '&', PHP_QUERY_RFC3986);
+
+        return $queryString === '' ? $normalized : $normalized.'?'.$queryString;
+    }
+
+    private function normalizedTitle(mixed $value): ?string
+    {
+        if (! is_string($value)) {
+            return null;
+        }
+
+        $title = preg_replace('/\s+/', ' ', trim(html_entity_decode(strip_tags($value))));
+
+        return $title === '' ? null : mb_strtolower($title);
     }
 }

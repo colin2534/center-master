@@ -48,11 +48,13 @@ it('searches every supported platform by keyword without any benchmark account',
         ]),
         'example.test/api/v1/douyin/search/fetch_video_search_v2' => Http::response([
             'code' => 200,
-            'data' => ['data' => ['aweme_list' => [[
-                'aweme_id' => 'dy-search-1',
-                'desc' => 'Douyin keyword result',
-                'text_extra' => [['hashtag_name' => 'new keyword']],
-            ]]]],
+            'data' => ['business_data' => [[
+                'data' => ['aweme_info' => [
+                    'aweme_id' => 'dy-search-1',
+                    'desc' => 'Douyin keyword result',
+                    'cha_list' => [['cha_name' => 'new keyword']],
+                ]],
+            ]]],
         ]),
         'example.test/api/v1/wechat_search/v2/fetch_search' => Http::response([
             'code' => 200,
@@ -85,7 +87,7 @@ it('searches every supported platform by keyword without any benchmark account',
 
     Http::assertSentCount(3);
     Http::assertSent(fn ($request) => $request->hasHeader('Authorization', 'Bearer server-only-test-token'));
-    Http::assertSent(fn ($request) => $request->url() === 'https://example.test/api/v1/xiaohongshu/app_v2/search_notes?keyword=parenting&page=1&sort=general&time_filter=all'
+    Http::assertSent(fn ($request) => $request->url() === 'https://example.test/api/v1/xiaohongshu/app_v2/search_notes?keyword=parenting&page=1&sort_type=general&note_type=%E4%B8%8D%E9%99%90&time_filter=%E4%B8%8D%E9%99%90'
         && $request->method() === 'GET');
     Http::assertSent(fn ($request) => $request->url() === 'https://example.test/api/v1/douyin/search/fetch_video_search_v2'
         && $request['cursor'] === 0
@@ -101,6 +103,7 @@ it('searches every supported platform by keyword without any benchmark account',
 it('redacts upstream keyword search errors', function () {
     config()->set('services.tikhub.api_key', 'server-only-test-token');
     config()->set('services.tikhub.base_url', 'https://example.test');
+    config()->set('topic_radar.discovery.request_retries', 1);
     Http::fake([
         '*' => Http::response(['code' => 500, 'message' => 'raw upstream failure token=leak'], 500),
     ]);
@@ -114,6 +117,8 @@ it('redacts upstream keyword search errors', function () {
 
     expect(fn () => app(TikHubTopicRadarDiscoveryProvider::class)->search($rule, $keyword, 'douyin'))
         ->toThrow(RuntimeException::class, 'Topic discovery search is temporarily unavailable.');
+
+    Http::assertSentCount(2);
 });
 
 it('stores one discovery as evidence for a semantic topic', function () {

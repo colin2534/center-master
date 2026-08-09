@@ -10,7 +10,7 @@ dataset('topic radar platform payloads', [
         'author' => ['nickname' => 'Douyin Author', 'sec_uid' => 'sec-123'],
         'video' => ['cover' => ['url_list' => ['https://cdn.example/douyin.jpg']]],
         'statistics' => ['digg_count' => 12, 'comment_count' => 3, 'share_count' => 2, 'play_count' => 100],
-        'text_extra' => [['hashtag_name' => 'parenting']],
+        'cha_list' => [['cha_name' => 'parenting']],
         'create_time' => 1_704_067_200,
     ]],
     'xiaohongshu' => ['xiaohongshu', [
@@ -57,16 +57,62 @@ it('builds the same normalized contract for all supported platforms', function (
         ->and($item['raw'])->toBe($payload);
 })->with('topic radar platform payloads');
 
-it('derives keyword suggestions without adding them to hashtags', function () {
+it('derives keyword suggestions from Douyin challenge names without adding them to hashtags', function () {
     $item = app(TopicRadarDiscoveryNormalizer::class)->normalize('douyin', 'keyword', [
         'aweme_id' => 'dy-suggestions',
         'desc' => 'Parenting ideas',
-        'text_extra' => [
-            ['hashtag_name' => 'parenting'],
-            ['hashtag_name' => 'bedtime routine'],
+        'cha_list' => [
+            ['cha_name' => 'parenting'],
+            ['cha_name' => 'bedtime routine'],
         ],
     ]);
 
     expect($item['hashtags'])->toBe(['parenting', 'bedtime routine'])
         ->and($item['suggested_keywords'])->toBe(['parenting', 'bedtime routine']);
+});
+
+it('keeps fallback identity stable when volatile metrics change', function () {
+    $first = app(TopicRadarDiscoveryNormalizer::class)->normalize('douyin', 'keyword', [
+        'desc' => '  Stable fallback title  ',
+        'share_info' => ['share_url' => 'HTTPS://WWW.DOUYIN.COM/video/fallback?utm_source=feed&b=2&a=1#ignored'],
+        'statistics' => ['digg_count' => 1],
+        'video' => ['cover' => ['url_list' => ['https://cdn.example/first.jpg']]],
+    ]);
+    $second = app(TopicRadarDiscoveryNormalizer::class)->normalize('douyin', 'keyword', [
+        'desc' => 'Stable fallback title',
+        'share_info' => ['share_url' => 'https://www.douyin.com/video/fallback?a=1&b=2'],
+        'statistics' => ['digg_count' => 999],
+        'video' => ['cover' => ['url_list' => ['https://cdn.example/second.jpg']]],
+    ]);
+
+    expect($first['external_id'])->toBeNull()
+        ->and($first['identity_hash'])->toBe($second['identity_hash']);
+});
+
+it('falls back to author publication time and normalized title when URL is absent', function () {
+    $first = app(TopicRadarDiscoveryNormalizer::class)->normalize('douyin', 'keyword', [
+        'desc' => '  Bedtime   routine ',
+        'author' => ['sec_uid' => 'author-1'],
+        'create_time' => 1_704_067_200,
+        'statistics' => ['digg_count' => 1],
+    ]);
+    $second = app(TopicRadarDiscoveryNormalizer::class)->normalize('douyin', 'keyword', [
+        'desc' => 'bedtime routine',
+        'author' => ['sec_uid' => 'author-1'],
+        'create_time' => 1_704_067_200,
+        'statistics' => ['digg_count' => 999],
+    ]);
+
+    expect($first['external_id'])->toBeNull()
+        ->and($first['identity_hash'])->toBe($second['identity_hash']);
+});
+
+it('returns no discovery when a payload has no stable identity fields', function () {
+    $item = app(TopicRadarDiscoveryNormalizer::class)->normalize('douyin', 'keyword', [
+        'share_info' => ['share_url' => 'https://[invalid'],
+        'statistics' => ['digg_count' => 999],
+        'video' => ['cover' => ['url_list' => ['https://cdn.example/volatile.jpg']]],
+    ]);
+
+    expect($item)->toBeNull();
 });
