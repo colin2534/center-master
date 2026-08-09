@@ -1,6 +1,13 @@
 <?php
 
 return [
+    'queue' => [
+        'connection' => env('TOPIC_RADAR_QUEUE_CONNECTION'),
+        'name' => env('TOPIC_RADAR_QUEUE', 'topic-radar'),
+    ],
+    'analysis' => [
+        'max_groups_per_run' => (int) env('TOPIC_RADAR_MAX_AI_GROUPS', 3),
+    ],
     'discovery' => [
         'request_timeout' => env('TOPIC_RADAR_DISCOVERY_TIMEOUT', 35),
         'request_retries' => env('TOPIC_RADAR_DISCOVERY_RETRIES', 1),

@@ -236,7 +236,7 @@ class TopicRadarService
     public function runProgress(TopicRadarRun $run): array
     {
         $steps = $run->steps()->orderBy('id')->get();
-        $completedSteps = $steps->whereIn('status', ['completed', 'skipped'])->count();
+        $completedSteps = $steps->whereIn('status', ['completed', 'skipped', 'failed'])->count();
         $clusterMetadata = $steps->firstWhere('step_key', 'cluster')?->metadata ?: [];
         $candidates = $run->topic_radar_rule_id
             ? TopicRadarCandidate::query()
@@ -388,13 +388,14 @@ class TopicRadarService
      */
     private function dispatchRunJob(int $runId, ?string $owner, ?array $stepKeys = null): void
     {
-        $connection = config('queue.default') === 'sync'
-            ? 'background'
-            : (string) config('queue.default');
+        $connection = (string) (config('topic_radar.queue.connection') ?: config('queue.default'));
+        if ($connection === 'sync' || $connection === 'background') {
+            $connection = 'database';
+        }
 
         ScanTopicRadarRule::dispatch($runId, $owner, $stepKeys)
             ->onConnection($connection)
-            ->onQueue('topic-radar');
+            ->onQueue((string) config('topic_radar.queue.name', 'topic-radar'));
     }
 
     private function lockKey(int $userId, int $ruleId): string

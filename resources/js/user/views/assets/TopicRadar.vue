@@ -78,6 +78,7 @@ const candidates = ref<Candidate[]>([]);
 const stats = ref({ today_candidates: 0, priority_candidates: 0, abnormal_posts: 0, adopted_candidates: 0 });
 const loading = ref(false);
 const scanning = ref(false);
+const refreshingRuns = ref(false);
 const saving = ref(false);
 const errorMessage = ref('');
 const scanSummary = ref('');
@@ -198,6 +199,16 @@ async function pollRuns() {
   } catch (error: any) {
     scanning.value = false;
     errorMessage.value = error?.response?.data?.message || '扫描进度读取失败，请点击刷新后重试。';
+  }
+}
+
+async function refreshRuns() {
+  if (refreshingRuns.value) return;
+  refreshingRuns.value = true;
+  try {
+    await pollRuns();
+  } finally {
+    refreshingRuns.value = false;
   }
 }
 
@@ -343,8 +354,8 @@ onBeforeUnmount(stopPolling);
     <section v-if="activeRuns.length" class="mt-3 grid gap-2 lg:grid-cols-2">
       <div class="flex items-center justify-between lg:col-span-2">
         <h2 class="text-sm font-black text-slate-900">扫描任务</h2>
-        <button class="inline-flex h-8 items-center gap-1.5 border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-600" @click="pollRuns">
-          <RefreshCw :size="13" /> 刷新进度
+        <button :disabled="refreshingRuns" class="inline-flex h-8 items-center gap-1.5 border border-slate-200 bg-white px-2.5 text-xs font-bold text-slate-600 disabled:cursor-wait disabled:opacity-60" @click="refreshRuns">
+          <RefreshCw :size="13" :class="refreshingRuns ? 'animate-spin' : ''" /> {{ refreshingRuns ? '刷新中' : '刷新进度' }}
         </button>
       </div>
       <div v-for="run in activeRuns" :key="run.id" class="border border-slate-200 bg-white px-3 py-3">

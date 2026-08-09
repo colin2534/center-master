@@ -15,6 +15,8 @@ use Throwable;
 
 class TopicRadarClusterer
 {
+    private int $remainingAnalysisGroups = 0;
+
     public function __construct(private readonly TopicRadarScorer $scorer) {}
 
     /**
@@ -23,6 +25,8 @@ class TopicRadarClusterer
      */
     public function cluster(TopicRadarRule $rule, Collection $discoveries): Collection
     {
+        $this->remainingAnalysisGroups = max(0, (int) config('topic_radar.analysis.max_groups_per_run', 3));
+
         $incoming = $discoveries
             ->filter(fn (mixed $discovery) => $discovery instanceof TopicRadarDiscovery
                 && $discovery->exists
@@ -136,7 +140,11 @@ class TopicRadarClusterer
             ->first();
         $aggregate = $this->aggregateScores($scored, $group);
         $shortlisted = $aggregate['total'] >= 55;
-        $analysis = $shortlisted ? $this->analyze($rule, $scored) : null;
+        $shouldAnalyze = $shortlisted && $this->remainingAnalysisGroups > 0;
+        if ($shouldAnalyze) {
+            $this->remainingAnalysisGroups--;
+        }
+        $analysis = $shouldAnalyze ? $this->analyze($rule, $scored) : null;
         $analysisFailed = $shortlisted && $analysis === null;
         $canonicalKey = (string) ($existingTopics->first()?->canonical_key
             ?: hash('sha256', $this->normalizeTitle((string) $group->sortBy('id')->first()->title)));
