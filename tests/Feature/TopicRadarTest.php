@@ -204,8 +204,8 @@ it('keeps successful sources when one fails and retries only that failed source'
                     'external_id' => $platform.'-result',
                     'identity_hash' => hash('sha256', $platform.':result'),
                     'url' => 'https://example.test/'.$platform.'/result',
-                    'title' => 'Parenting boundaries on '.$platform,
-                    'summary' => 'Practical parenting boundaries',
+                    'title' => 'Children parenting boundaries on '.$platform,
+                    'summary' => 'Practical parenting boundaries for children',
                     'author_name' => 'Test author',
                     'author_external_id' => 'author-1',
                     'cover_url' => null,
@@ -442,9 +442,12 @@ it('searches every supported platform by keyword without any benchmark account',
         && $request->method() === 'GET');
     Http::assertSent(fn ($request) => $request->url() === 'https://example.test/api/v1/douyin/search/fetch_video_search_v2'
         && $request['cursor'] === 0
-        && $request['sort_type'] === 0
-        && $request['publish_time'] === 7
-        && $request['search_id'] === '');
+        && $request['sort_type'] === '0'
+        && $request['publish_time'] === '7'
+        && $request['filter_duration'] === '0'
+        && $request['content_type'] === '0'
+        && $request['search_id'] === ''
+        && $request['backtrace'] === '');
     Http::assertSent(fn ($request) => $request->url() === 'https://example.test/api/v1/wechat_search/v2/fetch_search'
         && $request['business_type'] === 'article'
         && $request['offset'] === 0

@@ -29,9 +29,12 @@ class TikHubTopicRadarDiscoveryProvider implements TopicRadarDiscoveryProvider
             'douyin' => $this->post('/api/v1/douyin/search/fetch_video_search_v2', [
                 'keyword' => $keyword->keyword,
                 'cursor' => 0,
-                'sort_type' => (int) config('topic_radar.discovery.douyin.sort_type', 0),
+                'sort_type' => (string) config('topic_radar.discovery.douyin.sort_type', '0'),
                 'publish_time' => $this->publishWindow($rule),
+                'filter_duration' => '0',
+                'content_type' => '0',
                 'search_id' => '',
+                'backtrace' => '',
             ]),
             'wechat' => $this->post('/api/v1/wechat_search/v2/fetch_search', [
                 'keyword' => $keyword->keyword,
@@ -60,9 +63,9 @@ class TikHubTopicRadarDiscoveryProvider implements TopicRadarDiscoveryProvider
         ];
     }
 
-    private function publishWindow(TopicRadarRule $rule): int
+    private function publishWindow(TopicRadarRule $rule): string
     {
-        return $rule->lookback_days <= 1 ? 1 : 7;
+        return $rule->lookback_days <= 1 ? '1' : '7';
     }
 
     private function items(string $platform, array $response): array

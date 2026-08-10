@@ -609,6 +609,12 @@ class TopicRadarService
         $scannedCount = TopicRadarDiscovery::query()
             ->where('user_id', $rule->user_id)
             ->where('topic_radar_rule_id', $rule->id)
+            ->get()
+            ->filter(function (TopicRadarDiscovery $discovery) use ($rule): bool {
+                $relevance = data_get($this->scorer->score($discovery, $rule), 'components.relevance');
+
+                return $relevance === null || (float) $relevance > 0;
+            })
             ->count();
 
         $run->forceFill([
