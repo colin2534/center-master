@@ -29,6 +29,35 @@ use Illuminate\Support\Facades\Schema;
 
 uses(RefreshDatabase::class);
 
+it('scopes the same discovery identity to each monitor rule', function () {
+    $user = topicRadarUser();
+    $firstRule = TopicRadarRule::query()->create(radarRuleData($user));
+    $secondRule = TopicRadarRule::query()->create([
+        ...radarRuleData($user),
+        'name' => 'Shenzhen household registration',
+        'keywords' => ['深圳户口'],
+    ]);
+    $identity = hash('sha256', 'shared-platform-item');
+
+    foreach ([$firstRule, $secondRule] as $rule) {
+        TopicRadarDiscovery::query()->create([
+            'user_id' => $user->id,
+            'topic_radar_rule_id' => $rule->id,
+            'source_platform' => 'douyin',
+            'source_type' => 'keyword',
+            'external_id' => 'shared-platform-item',
+            'identity_hash' => $identity,
+            'title' => 'Shared source item',
+            'first_seen_at' => now(),
+            'last_seen_at' => now(),
+        ]);
+    }
+
+    expect(TopicRadarDiscovery::query()->where('identity_hash', $identity)->count())->toBe(2)
+        ->and(TopicRadarDiscovery::query()->where('topic_radar_rule_id', $firstRule->id)->count())->toBe(1)
+        ->and(TopicRadarDiscovery::query()->where('topic_radar_rule_id', $secondRule->id)->count())->toBe(1);
+});
+
 function topicRadarUser(string $phone = '13800138111'): User
 {
     return User::query()->create([

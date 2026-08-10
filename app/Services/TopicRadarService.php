@@ -174,8 +174,14 @@ class TopicRadarService
                 return;
             }
 
-            $scored = $this->executePipelineStep($run, 'score', $persisted->count(), function () use ($rule, $persisted): Collection {
-                return $persisted->map(fn (TopicRadarDiscovery $discovery) => $this->scorer->score($discovery, $rule));
+            $relevant = $persisted->filter(function (TopicRadarDiscovery $discovery) use ($rule): bool {
+                $relevance = data_get($this->scorer->score($discovery, $rule), 'components.relevance');
+
+                return $relevance === null || (float) $relevance > 0;
+            })->values();
+
+            $scored = $this->executePipelineStep($run, 'score', $relevant->count(), function () use ($rule, $relevant): Collection {
+                return $relevant->map(fn (TopicRadarDiscovery $discovery) => $this->scorer->score($discovery, $rule));
             });
             if (! $scored instanceof Collection) {
                 $this->failRun($run);
@@ -183,12 +189,8 @@ class TopicRadarService
                 return;
             }
 
-            $topics = $this->executePipelineStep($run, 'cluster', $persisted->count(), function () use ($rule): Collection {
-                $discoveries = TopicRadarDiscovery::query()
-                    ->where('user_id', $rule->user_id)
-                    ->where('topic_radar_rule_id', $rule->id)
-                    ->get();
-                $topics = $this->clusterer->cluster($rule, $discoveries);
+            $topics = $this->executePipelineStep($run, 'cluster', $relevant->count(), function () use ($rule, $relevant): Collection {
+                $topics = $this->clusterer->cluster($rule, $relevant);
                 $legacy = $this->legacyCandidates($rule);
 
                 return collect([
@@ -414,7 +416,7 @@ class TopicRadarService
         return TopicRadarKeyword::query()
             ->where('user_id', $rule->user_id)
             ->where('topic_radar_rule_id', $rule->id)
-            ->whereIn('status', ['active', 'pending'])
+            ->where('status', 'active')
             ->orderByDesc('weight')
             ->orderBy('id')
             ->limit(30)
@@ -563,6 +565,8 @@ class TopicRadarService
             ->filter(fn (mixed $item) => is_array($item) && filled($item['identity_hash'] ?? null))
             ->map(function (array $item) use ($rule): TopicRadarDiscovery {
                 $discovery = TopicRadarDiscovery::query()->firstOrNew([
+                    'user_id' => $rule->user_id,
+                    'topic_radar_rule_id' => $rule->id,
                     'identity_hash' => $item['identity_hash'],
                 ]);
                 $discovery->fill([
@@ -674,6 +678,7 @@ class TopicRadarService
     {
         $topicQuery = TopicRadarTopic::query()
             ->where('user_id', $userId)
+            ->where('scores->components->relevance', '>', 0)
             ->with(['rule:id,name,recommended_formats', 'discoveries' => fn ($query) => $query->orderByDesc('topic_radar_discoveries.last_seen_at')])
             ->latest('total_score')
             ->latest('last_seen_at');
@@ -705,15 +710,15 @@ class TopicRadarService
         return [
             'rules' => TopicRadarRule::query()
                 ->where('user_id', $userId)
-                ->withCount(['topics as candidates_count'])
+                ->withCount(['topics as candidates_count' => fn ($query) => $query->where('scores->components->relevance', '>', 0)])
                 ->latest('id')
                 ->get(),
             'candidates' => $visibleCandidates->all(),
             'stats' => [
-                'today_candidates' => TopicRadarTopic::query()->where('user_id', $userId)->where('last_seen_at', '>=', $today)->count(),
-                'priority_candidates' => TopicRadarTopic::query()->where('user_id', $userId)->where('total_score', '>=', 55)->whereNotIn('status', ['irrelevant'])->count(),
-                'abnormal_posts' => TopicRadarTopic::query()->where('user_id', $userId)->where('scores->components->relative', '>=', 8)->count(),
-                'adopted_candidates' => TopicRadarTopic::query()->where('user_id', $userId)->where('status', 'adopted')->count(),
+                'today_candidates' => TopicRadarTopic::query()->where('user_id', $userId)->where('scores->components->relevance', '>', 0)->where('last_seen_at', '>=', $today)->count(),
+                'priority_candidates' => TopicRadarTopic::query()->where('user_id', $userId)->where('scores->components->relevance', '>', 0)->where('total_score', '>=', 55)->whereNotIn('status', ['irrelevant'])->count(),
+                'abnormal_posts' => TopicRadarTopic::query()->where('user_id', $userId)->where('scores->components->relevance', '>', 0)->where('scores->components->relative', '>=', 8)->count(),
+                'adopted_candidates' => TopicRadarTopic::query()->where('user_id', $userId)->where('scores->components->relevance', '>', 0)->where('status', 'adopted')->count(),
             ],
             'latest_run' => TopicRadarRun::query()->where('user_id', $userId)->latest('id')->first(),
             'runs' => TopicRadarRun::query()
