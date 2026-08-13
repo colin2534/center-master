@@ -9,6 +9,7 @@ use App\Models\UserWallet;
 use App\Services\UserActions;
 use App\Services\VoiceBillingService;
 use App\Services\Media\StoryboardImageNormalizer;
+use App\Services\VideoGeneration\H3ComfyVideoService;
 use App\Services\VideoGeneration\WorkbenchVideoModelAdapter;
 use App\Services\Workflow\YunwuBilling;
 use Illuminate\Http\Client\ConnectionException;
@@ -238,7 +239,7 @@ class StorybookVideoController extends Controller
             'image_url' => 'required|string',
             'prompt' => 'required|string|min:5|max:5000',
             'aspect_ratio' => 'nullable|in:16:9,9:16,1:1',
-            'duration' => 'nullable|integer|min:4|max:15',
+            'duration' => 'nullable|integer|min:2|max:15',
             'resolution' => 'nullable|in:720p,1080p,720P,1080P',
             'audio' => 'nullable|boolean',
         ], [
@@ -261,6 +262,53 @@ class StorybookVideoController extends Controller
             $shotCost = $this->animatedShotVideoCost($modelConfig['model'], $resolution);
             $this->assertEnoughAnimatedVideoBalance((int) $request->user()->id, $shotCost);
             $clientBusinessId = 'animated_storybook_'.(int) $request->user()->id.'_'.Str::uuid()->toString();
+            if ($modelConfig['provider'] === 'h3_comfy') {
+                [$h3Width, $h3Height] = $this->h3ComfyDimensions($videoAspectRatio, $resolution);
+                $h3Task = app(H3ComfyVideoService::class)->submitImageToVideo([
+                    'first_frame' => $normalizedFirstFrame,
+                    'prompt' => trim((string) $validated['prompt']),
+                    'width' => $h3Width,
+                    'height' => $h3Height,
+                    'duration' => (int) ($validated['duration'] ?? 5),
+                    'steps' => (int) ($modelConfig['h3_steps'] ?? config('ai_gateway.h3_comfy_steps', 8)),
+                    'seed' => random_int(1, 4294967295),
+                    'filename_prefix' => 'video/h3_storybook_'.$request->user()->id,
+                ]);
+                $rawTaskId = trim((string) ($h3Task['raw_task_id'] ?? $h3Task['task_id'] ?? ''));
+                if ($rawTaskId === '') {
+                    throw new RuntimeException('H3 video task submitted but no task ID was returned.');
+                }
+
+                $billing = $this->chargeAnimatedShotVideo((int) $request->user()->id, $shotCost, $modelConfig['model'], $clientBusinessId, [
+                    'provider' => $modelConfig['provider'],
+                    'duration' => (int) ($validated['duration'] ?? 5),
+                    'resolution' => $resolution,
+                    'raw_task_id' => $rawTaskId,
+                    'width' => $h3Width,
+                    'height' => $h3Height,
+                ]);
+
+                return response()->json([
+                    'code' => 200,
+                    'msg' => 'success',
+                    'data' => [
+                        'task_id' => $this->encodeVideoTaskId('h3_comfy', $rawTaskId),
+                        'raw_task_id' => $rawTaskId,
+                        'provider' => 'h3_comfy',
+                        'client_business_id' => $clientBusinessId,
+                        'status' => (string) ($h3Task['status'] ?? 'queued'),
+                        'progress' => (int) ($h3Task['progress'] ?? 0),
+                        'model' => 'minimax-h3-comfy',
+                        'diagnostics' => [
+                            'provider' => 'h3_comfy',
+                            'model' => 'minimax-h3-comfy',
+                            'width' => $h3Width,
+                            'height' => $h3Height,
+                        ],
+                        'billing' => $billing,
+                    ],
+                ]);
+            }
             $submitRequest = $adapter->buildSubmitRequest($modelConfig, [
                 'prompt' => trim((string) $validated['prompt']),
                 'first_frame_url' => $normalizedFirstFrame,
@@ -363,6 +411,19 @@ class StorybookVideoController extends Controller
     {
         try {
             [$provider, $rawTaskId] = $this->decodeVideoTaskId($taskId);
+            if ($provider === 'h3_comfy') {
+                $data = app(H3ComfyVideoService::class)->status($rawTaskId);
+                $data['provider'] = $provider;
+                $data['raw_task_id'] = $rawTaskId;
+                $data['task_id'] = $taskId;
+
+                return response()->json([
+                    'code' => 200,
+                    'msg' => 'success',
+                    'data' => $data,
+                ]);
+            }
+
             $response = $provider === 'yunwu'
                 ? $this->yunwuHttp()->get($this->yunwuUrl('/video/generations/'.rawurlencode($rawTaskId)))
                 : $this->toapisHttp()->get($this->toapisUrl('/videos/generations/'.rawurlencode($rawTaskId)));
@@ -400,6 +461,22 @@ class StorybookVideoController extends Controller
             $model = (string) ($validated['model'] ?? config('ai_gateway.default_video_model', 'pixverse-video'));
             $adapter = app(WorkbenchVideoModelAdapter::class);
             $modelConfig = $this->resolveWorkbenchVideoConfig($validated['model_config'] ?? [], $model);
+            if ($modelConfig['provider'] === 'h3_comfy') {
+                [$provider, $rawTaskId] = $this->decodeVideoTaskId(trim((string) $validated['task_id']));
+                if ($provider !== 'h3_comfy') {
+                    $rawTaskId = trim((string) $validated['task_id']);
+                }
+                $data = app(H3ComfyVideoService::class)->status($rawTaskId);
+                $data['provider'] = 'h3_comfy';
+                $data['raw_task_id'] = $rawTaskId;
+                $data['task_id'] = $this->encodeVideoTaskId('h3_comfy', $rawTaskId);
+
+                return response()->json([
+                    'code' => 200,
+                    'msg' => 'success',
+                    'data' => $data,
+                ]);
+            }
             $statusRequest = $adapter->buildStatusRequest($modelConfig, trim((string) $validated['task_id']));
 
             $http = $this->videoWorkbenchHttp($statusRequest);
@@ -1487,11 +1564,13 @@ class StorybookVideoController extends Controller
         $integration = $this->defaultApiIntegration(AiApiIntegration::CATEGORY_VIDEO);
         $baseUrl = match ($provider) {
             'apiz' => (string) config('ai_gateway.apiz_base_url', 'https://api.apiz.ai'),
+            'h3_comfy' => (string) config('services.h3_comfy.base_url', ''),
             'toapis' => (string) config('ai_gateway.toapis_base_url', 'https://toapis.com/v1'),
             default => (string) config('ai_gateway.yunwu_base_url', 'https://yunwu.ai/v1'),
         };
         $apiKey = match ($provider) {
             'apiz' => (string) config('ai_gateway.apiz_api_key', ''),
+            'h3_comfy' => (string) config('services.h3_comfy.token', ''),
             'toapis' => (string) config('ai_gateway.toapis_api_key', ''),
             default => (string) config('ai_gateway.yunwu_api_key', ''),
         };
@@ -1505,30 +1584,35 @@ class StorybookVideoController extends Controller
             'provider' => $provider,
             'base_url' => $baseUrl,
             'api_key' => $apiKey,
-            'auth_type' => 'bearer',
+            'auth_type' => $provider === 'h3_comfy' && $apiKey === '' ? 'none' : 'bearer',
             'model' => $model,
             'submit_path' => match ($provider) {
                 'apiz' => '/api/v3/tasks/create',
+                'h3_comfy' => '/prompt',
                 'toapis' => '/videos/generations',
                 default => '/video/generations',
             },
             'query_path' => match ($provider) {
                 'apiz' => '/api/v3/tasks/query',
+                'h3_comfy' => '/history/{task_id}',
                 'toapis' => '/videos/generations/{task_id}',
                 default => '/video/generations/{task_id}',
             },
             'image_field' => match ($provider) {
                 'yunwu' => 'image,image_urls',
                 'apiz' => 'image_url',
+                'h3_comfy' => 'image',
                 default => 'image_urls',
             },
             'image_transport' => match ($provider) {
                 'toapis' => 'upload_to_toapis',
+                'h3_comfy' => 'data_url',
                 default => 'auto',
             },
             'task_id_path' => match ($provider) {
                 'apiz' => 'task_id',
                 'toapis' => 'id',
+                'h3_comfy' => 'prompt_id',
                 default => 'data.id',
             },
             'status_path' => $provider === 'yunwu' ? 'data.status' : 'status',
@@ -1536,6 +1620,7 @@ class StorybookVideoController extends Controller
             'video_url_path' => match ($provider) {
                 'apiz' => 'result.video_url',
                 'toapis' => 'result.data.0.url',
+                'h3_comfy' => 'video_url',
                 default => 'data.video_url',
             },
             'error_path' => $provider === 'apiz' ? 'error' : 'error.message',
@@ -1544,6 +1629,14 @@ class StorybookVideoController extends Controller
 
     private function animatedShotVideoCost(string $model = 'wan2.6-flash', string $resolution = '720p'): float
     {
+        if ($model === 'minimax-h3-comfy' || str_contains(strtolower($model), 'h3')) {
+            if (strtolower($resolution) === '1080p') {
+                return round((float) config('ai_gateway.h3_comfy_shot_cost_1080p', 0.80), 2);
+            }
+
+            return round((float) config('ai_gateway.h3_comfy_shot_cost', 0.50), 2);
+        }
+
         if ($model === 'gemini_omni_flash') {
             if (strtolower($resolution) === '1080p') {
                 return round((float) config('ai_gateway.storybook_video_gemini_shot_cost_1080p', 1.60), 2);
@@ -1557,6 +1650,17 @@ class StorybookVideoController extends Controller
         }
 
         return round((float) config('ai_gateway.storybook_video_shot_cost', 0.80), 2);
+    }
+
+    private function h3ComfyDimensions(string $aspectRatio, string $resolution): array
+    {
+        $high = strtolower($resolution) === '1080p';
+
+        return match ($aspectRatio) {
+            '9:16' => $high ? [544, 960] : [416, 736],
+            '1:1' => $high ? [768, 768] : [512, 512],
+            default => $high ? [960, 544] : [736, 416],
+        };
     }
 
     private function assertEnoughAnimatedVideoBalance(int $userId, float $cost): void
@@ -1737,7 +1841,7 @@ class StorybookVideoController extends Controller
 
     private function decodeVideoTaskId(string $taskId): array
     {
-        foreach (['yunwu', 'toapis', 'apiz'] as $provider) {
+        foreach (['h3_comfy', 'yunwu', 'toapis', 'apiz'] as $provider) {
             $prefix = $provider.'_';
             if (!str_starts_with($taskId, $prefix)) {
                 continue;

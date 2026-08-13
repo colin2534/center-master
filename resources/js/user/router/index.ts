@@ -86,9 +86,9 @@ const router = createRouter({
         { path: 'ai/record/detail', name: 'AiRecordDetail', component: () => import('../views/ai/workflow/RecordDetail.vue'), meta: { title: '明细详情' } },
         { path: 'ai/workflow/recharge', name: 'AiWorkflowRecharge', component: () => import('../views/ai/workflow/Recharge.vue'), meta: { title: '余额充值' } },
         { path: 'ai/workflow', name: 'AiWorkflowGeneric', component: () => import('../views/ai/workflow/Index.vue'), meta: { title: 'AI 工作流' } },
-        { path: 'ai/image', name: 'ImageStudio', component: () => import('../views/tools/ImageStudio.vue'), meta: { title: '图片生成' } },
+        { path: 'ai/image', name: 'ImageStudio', component: () => import('../views/tools/ImageStudio.vue'), meta: { title: '图片视频生成' } },
         { path: 'ai/image/templates', name: 'ImagePromptGallery', component: () => import('../views/tools/ImagePromptGallery.vue'), meta: { title: '提示词模板' } },
-        { path: 'ai/video', name: 'VideoHub', component: () => import('../views/tools/VideoHub.vue'), meta: { title: '视频生成' } },
+        { path: 'ai/video', name: 'VideoHub', component: () => import('../views/tools/VideoHub.vue'), meta: { title: '视频工作台' } },
         { path: 'ai/:category', name: 'AiWorkflow', component: () => import('../views/ai/workflow/Index.vue'), meta: { title: 'AI 内容生产' } },
 
         {

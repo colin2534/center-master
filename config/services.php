@@ -50,4 +50,11 @@ return [
         'api_key' => env('HEYGEN_API_KEY'),
     ],
 
+    'h3_comfy' => [
+        'base_url' => env('H3_COMFY_BASE_URL', ''),
+        'token' => env('H3_COMFY_TOKEN', ''),
+        'connect_timeout' => env('H3_COMFY_CONNECT_TIMEOUT', 15),
+        'timeout' => env('H3_COMFY_TIMEOUT', 300),
+    ],
+
 ];

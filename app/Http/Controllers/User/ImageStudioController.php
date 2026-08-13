@@ -10,6 +10,7 @@ use App\Services\ApiKeyProvisioner;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\File;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -28,7 +29,7 @@ class ImageStudioController extends Controller
             'background' => 'nullable|string|max:50',
             'response_format' => 'nullable|in:url,b64_json',
             'client_request_id' => 'nullable|uuid',
-            'aspect_ratio' => 'nullable|in:16:9,9:16,1:1',
+            'aspect_ratio' => 'nullable|in:16:9,9:16,1:1,3:2,2:3,5:4,4:5,4:3,3:4,21:9,9:21,2:1,1:2',
         ], [
             'prompt.required' => '请输入图片提示词',
             'prompt.min' => '图片提示词至少需要 5 个字',

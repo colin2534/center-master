@@ -161,6 +161,16 @@ return [
             'experimental' => true,
             'description' => 'Default ToAPIs first-frame storybook animation model. Website requests force no-audio by default.',
         ],
+        [
+            'model' => 'minimax-h3-comfy',
+            'label' => 'MiniMax H3 ComfyUI',
+            'provider' => 'h3_comfy',
+            'upstream_model' => 'minimax-h3-comfy',
+            'type' => 'video',
+            'visible' => true,
+            'experimental' => true,
+            'description' => 'Self-hosted MiniMax H3 ComfyUI image-to-video experiment. Requires H3_COMFY_BASE_URL.',
+        ],
     ],
 
     'rate_limit_per_minute' => (int) env('AI_GATEWAY_RATE_LIMIT_PER_MINUTE', 60),
@@ -179,4 +189,7 @@ return [
     'default_image_cost' => (float) env('AI_GATEWAY_DEFAULT_IMAGE_COST', 0.30),
     'storybook_video_shot_cost' => (float) env('AI_GATEWAY_STORYBOOK_VIDEO_SHOT_COST', 0.80),
     'storybook_video_shot_cost_1080p' => (float) env('AI_GATEWAY_STORYBOOK_VIDEO_SHOT_COST_1080P', 1.40),
+    'h3_comfy_shot_cost' => (float) env('H3_COMFY_SHOT_COST', 0.50),
+    'h3_comfy_shot_cost_1080p' => (float) env('H3_COMFY_SHOT_COST_1080P', 0.80),
+    'h3_comfy_steps' => (int) env('H3_COMFY_STEPS', 8),
 ];

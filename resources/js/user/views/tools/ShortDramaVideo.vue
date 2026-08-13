@@ -1,4 +1,4 @@
-<script setup lang="ts">
+﻿<script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import axios from 'axios';
 import {
@@ -26,6 +26,12 @@ import {
   Wand2,
 } from 'lucide-vue-next';
 import CopywritingLibraryImporter, { type CopywritingLibraryItem } from '../../components/CopywritingLibraryImporter.vue';
+import {
+  GEMINI_OMNI_FLASH_MODEL,
+  H3_COMFY_MODEL,
+  WAN_FLASH_MODEL,
+  buildShotVideoModelConfig,
+} from '../../lib/video-model-routing.mjs';
 
 type StageKey = 'project' | 'chapter' | 'prep' | 'assets' | 'studio' | 'tasks' | 'models' | 'editor';
 type AssetKind = 'character' | 'scene' | 'prop' | 'costume';
@@ -94,17 +100,23 @@ const isLeadVideo = computed(() => workbenchProps.mode === 'lead-video');
 const storageKey = workbenchProps.mode === 'lead-video' ? 'jingbei_lead_video_studio_draft_v1' : 'jingbei_short_drama_studio_draft_v1';
 
 const textModelOptions = [
-  { label: 'GPT 5.5（默认）', value: 'gpt-5.5' },
-  { label: 'DeepSeek V4 Fast（快速备选）', value: 'deepseek-v4-fast' },
+  { label: 'GPT 5.5锛堥粯璁わ級', value: 'gpt-5.5' },
+  { label: 'DeepSeek V4 Fast锛堝揩閫熷閫夛級', value: 'deepseek-v4-fast' },
 ] as const;
 
 const imageModelOptions = [{ label: 'GPT Image 2', value: 'gpt-image-2' }] as const;
 
-const videoModelOptions = [{ label: 'HappyHorse 1.0（实验中）', value: 'happyhorse-1.0-video-edit' }] as const;
+const videoModelOptions = [
+  { label: 'Wan 2.6 Flash（5S）', value: WAN_FLASH_MODEL },
+  { label: 'Gemini Omni Flash（6S）', value: GEMINI_OMNI_FLASH_MODEL },
+  { label: 'MiniMax H3（可按镜头时长）', value: H3_COMFY_MODEL },
+] as const;
 
 const project = ref<StudioProject>({
   name: isLeadVideo.value ? '英语外教线索视频' : '英语外教线索短剧',
-  description: isLeadVideo.value ? '用一条竖屏短视频承接明确需求，完成钩子、痛点、可信证据和行动引导。' : '用短剧情节承接家长焦虑、孩子开口难、选课纠结等场景，最终服务于鲸贝英语线索获取。',
+  description: isLeadVideo.value
+    ? '用一条竖屏短视频承接明确需求，完成钩子、痛点、可信证据和行动引导。'
+    : '用短剧情节承接家长焦虑、孩子开口难、选课纠结等场景，最终服务于鲸贝英语线索获取。',
   visualStyle: '真人/写实',
   style: '家庭教育轻剧情',
   seed: 2534,
@@ -140,14 +152,14 @@ const tasks = ref<RuntimeTask[]>([]);
 const modelSettings = ref({
   textModel: 'gpt-5.5',
   imageModel: 'gpt-image-2',
-  videoModel: 'happyhorse-1.0-video-edit',
+  videoModel: H3_COMFY_MODEL,
   defaultPrompt:
     '保持角色、场景和服装一致；镜头动作自然，不要过度戏剧化；画面要有真实生活感和短视频前三秒钩子。',
 });
 
 const promptTemplates = ref([
   {
-    name: '分镜帧提示词',
+    name: '分镜首帧提示词',
     content: '根据镜头摘要、角色资产、场景资产生成首帧图提示词，突出人物情绪和画面钩子。',
   },
   {
@@ -165,7 +177,7 @@ const stageItems = computed(() => ([
   { number: '02', key: 'chapter', label: isLeadVideo.value ? '单条视频脚本' : '章节脚本', icon: FolderOpen },
   { number: '03', key: 'prep', label: '分镜准备', icon: ListChecks },
   { number: '04', key: 'assets', label: '资产管理', icon: Boxes },
-  { number: '05', key: 'studio', label: '分镜工作室', icon: Clapperboard },
+  { number: '05', key: 'studio', label: '分镜工作台', icon: Clapperboard },
   { number: '06', key: 'tasks', label: '任务中心', icon: PackageCheck },
   { number: '07', key: 'models', label: '模型与提示词', icon: Settings2 },
   { number: '08', key: 'editor', label: '后期剪辑', icon: Scissors },
@@ -213,21 +225,22 @@ function showNotice(message: string) {
 
 function buildFramePrompt(line: string, index: number, shot?: ShotItem) {
   return [
-    `短剧第 ${index} 镜首帧图。`,
+    `第 ${index} 镜首帧图。`,
     `剧情：${line}`,
     `项目风格：${project.value.visualStyle}，${project.value.style}。`,
-    `角色资产：${shot?.linkedCharacters.join('、') || '本镜无明确角色'}。`,
-    `场景资产：${shot?.linkedScenes.join('、') || '本镜无明确场景'}。`,
-    `道具资产：${shot?.linkedProps.join('、') || '本镜无明确道具'}。`,
+    `角色资产：${shot?.linkedCharacters.join('、') || '本镜头无明确角色'}。`,
+    `场景资产：${shot?.linkedScenes.join('、') || '本镜头无明确场景'}。`,
+    `道具资产：${shot?.linkedProps.join('、') || '本镜头无明确道具'}。`,
     '画面要求：真实短视频质感，人物情绪明确，构图有前三秒吸引力，不要水印，不要乱码文字。',
   ].join('\n');
 }
 
 function buildVideoPrompt(line: string, index: number) {
+  const isQuietMoment = line.includes('沉默') || line.includes('停顿') || line.includes('犹豫');
   return [
-    `短剧第 ${index} 镜视频提示词。`,
-    `保持首帧角色和场景一致，动作自然，3-5 秒。`,
-    `动作节拍：${line.includes('沉默') ? '轻微停顿、低头、眼神变化' : '自然对话、轻微转头、手部小动作'}。`,
+    `第 ${index} 镜视频提示词。`,
+    '保持首帧角色和场景一致，动作自然，时长按镜头设置控制。',
+    `动作节拍：${isQuietMoment ? '轻微停顿、低头、眼神变化' : '自然对话、轻微转头、手部小动作'}。`,
     `镜头语言：${index === 1 ? '开场钩子，中近景，快速建立冲突' : '中近景或近景，服务剧情推进'}。`,
   ].join('\n');
 }
@@ -248,7 +261,7 @@ function mapAssets(items: any, kind: AssetKind): AssetItem[] {
 
 async function runBreakdown() {
   if (!rawScript.value.trim()) {
-    showNotice(isLeadVideo.value ? '请先输入单条视频脚本' : '请先输入章节正文');
+    showNotice(isLeadVideo.value ? '璇峰厛杈撳叆鍗曟潯瑙嗛鑴氭湰' : '璇峰厛杈撳叆绔犺妭姝ｆ枃');
     return;
   }
   breakdownLoading.value = true;
@@ -415,10 +428,92 @@ function simulateImageTask(shot: ShotItem) {
   showNotice('已创建首帧图任务');
 }
 
-function simulateVideoTask(shot: ShotItem) {
-  createTask('video', `镜头 ${shot.index}`, '视频任务已完成，等待接入真实视频结果。');
-  shot.outputVideoUrl = shot.outputVideoUrl || 'mock://video-task-result';
-  showNotice('已创建视频任务');
+async function pollVideoTask(task: RuntimeTask, shot: ShotItem, rawTaskId: string, modelRoute: ReturnType<typeof buildShotVideoModelConfig>) {
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    await new Promise((resolve) => window.setTimeout(resolve, attempt === 0 ? 2500 : 6000));
+    const response = await axios.post('/user/animated-storybook-video/shot-video/status', {
+      task_id: rawTaskId,
+      model: modelRoute.model,
+      model_config: modelRoute.config,
+    });
+    const data = response.data?.data || {};
+    task.progress = Number(data.progress || task.progress || 0);
+    task.status = String(data.status || '').toLowerCase() === 'failed' ? 'failed' : 'running';
+    if (data.video_url || data.url) {
+      shot.outputVideoUrl = String(data.video_url || data.url);
+      task.status = 'success';
+      task.progress = 100;
+      task.result = shot.outputVideoUrl;
+      saveDraft(false);
+      showNotice(`镜头 ${shot.index} 视频已生成`);
+      return;
+    }
+    saveDraft(false);
+  }
+  task.status = 'failed';
+  task.result = withH3Hint('视频任务已提交，但长时间没有返回结果，请稍后刷新或联系开发者查询任务。');
+  saveDraft(false);
+}
+
+async function simulateVideoTask(shot: ShotItem) {
+  const imageUrl = String(shot.keyframeUrl || '').trim();
+  if (!imageUrl || imageUrl.startsWith('mock://')) {
+    showNotice('请先填入有效的关键帧图片 URL，再创建视频任务');
+    return;
+  }
+
+  const modelRoute = buildShotVideoModelConfig(modelSettings.value.videoModel, {
+    resolution: '720p',
+    duration: Math.max(2, Math.min(8, Number(shot.duration || 5))),
+  });
+  const task: RuntimeTask = {
+    id: uid('task'),
+    kind: 'video',
+    relation: `镜头 ${shot.index}`,
+    status: 'running',
+    progress: 5,
+    startedAt: new Date().toLocaleString(),
+    result: `${modelRoute.model} 提交中`,
+  };
+  tasks.value.unshift(task);
+  showNotice(`正在提交镜头 ${shot.index} 视频任务`);
+
+  try {
+    const response = await axios.post('/user/animated-storybook-video/shot-video', {
+      model: modelRoute.model,
+      model_config: modelRoute.config,
+      image_url: imageUrl,
+      reference_images: shot.referenceUrls,
+      prompt: `${shot.videoPrompt}\n\n${modelSettings.value.defaultPrompt}`,
+      aspect_ratio: project.value.defaultVideoRatio,
+      duration: modelRoute.duration,
+      resolution: modelRoute.resolution,
+      audio: false,
+    });
+    const data = response.data?.data || {};
+    const directUrl = String(data.video_url || data.url || '');
+    if (directUrl) {
+      shot.outputVideoUrl = directUrl;
+      task.status = 'success';
+      task.progress = 100;
+      task.result = directUrl;
+      saveDraft(false);
+      showNotice(`镜头 ${shot.index} 视频已生成`);
+      return;
+    }
+    const rawTaskId = String(data.raw_task_id || data.task_id || data.id || '');
+    if (!rawTaskId) throw new Error('视频任务提交成功，但没有返回任务编号');
+    task.id = rawTaskId;
+    task.result = `${modelRoute.model} 已提交，正在等待结果`;
+    saveDraft(false);
+    await pollVideoTask(task, shot, rawTaskId, modelRoute);
+  } catch (error: any) {
+    task.status = 'failed';
+    task.progress = 0;
+    task.result = withH3Hint(error?.response?.data?.message || error?.message || '视频任务提交失败');
+    saveDraft(false);
+    showNotice(task.result);
+  }
 }
 
 function cancelTask(task: RuntimeTask) {
@@ -431,30 +526,30 @@ function productionPackage() {
   return [
     `# ${project.value.name}`,
     '',
-    `项目说明：${project.value.description}`,
-    `视觉风格：${project.value.visualStyle} / ${project.value.style}`,
-    `比例：${project.value.defaultVideoRatio}`,
+    `椤圭洰璇存槑锛?{project.value.description}`,
+    `瑙嗚椋庢牸锛?{project.value.visualStyle} / ${project.value.style}`,
+    `姣斾緥锛?{project.value.defaultVideoRatio}`,
     '',
-    isLeadVideo.value ? '## 单条视频脚本' : '## 章节脚本',
-    `标题：${chapterTitle.value}`,
+    isLeadVideo.value ? '## 鍗曟潯瑙嗛鑴氭湰' : '## 绔犺妭鑴氭湰',
+    `鏍囬锛?{chapterTitle.value}`,
     rawScript.value,
     '',
-    '## 资产',
+    '## 璧勪骇',
     ...[...characters.value, ...scenes.value, ...props.value, ...costumes.value].map(
-      (item) => `- [${item.kind}] ${item.name}：${item.description || item.visual}`,
+      (item) => `- [${item.kind}] ${item.name}锛?{item.description || item.visual}`,
     ),
     '',
-    '## 分镜',
+    '## 鍒嗛暅',
     ...shots.value.map(
       (shot) =>
-        `${shot.index}. ${shot.title} / ${shot.status}\n台词：${shot.scriptExcerpt}\n动作：${shot.actionBeats}\n首帧提示词：${shot.framePrompt}\n视频提示词：${shot.videoPrompt}`,
+        `${shot.index}. ${shot.title} / ${shot.status}\n鍙拌瘝锛?{shot.scriptExcerpt}\n鍔ㄤ綔锛?{shot.actionBeats}\n棣栧抚鎻愮ず璇嶏細${shot.framePrompt}\n瑙嗛鎻愮ず璇嶏細${shot.videoPrompt}`,
     ),
   ].join('\n');
 }
 
 async function copyPackage() {
   await navigator.clipboard.writeText(productionPackage());
-  showNotice('生产包已复制');
+  showNotice('鐢熶骇鍖呭凡澶嶅埗');
 }
 
 function saveDraft(withNotice = true) {
@@ -489,17 +584,26 @@ function normalizeModelSettings(value: any) {
   };
   const textValues = textModelOptions.map((item) => item.value);
   const imageValues = imageModelOptions.map((item) => item.value);
-  const videoValues = videoModelOptions.map((item) => item.value);
+const videoValues = videoModelOptions.map((item) => item.value);
 
   if (settings.textModel === 'deepseek-chat') settings.textModel = 'deepseek-v4-fast';
-  if (settings.videoModel === 'wan2.5 / happyhorse 备选') settings.videoModel = 'happyhorse-1.0-video-edit';
+  if (settings.videoModel === 'wan2.5 / happyhorse 澶囬€?' || settings.videoModel === 'happyhorse-1.0-video-edit') settings.videoModel = H3_COMFY_MODEL;
 
   return {
     ...settings,
     textModel: textValues.includes(settings.textModel) ? settings.textModel : 'gpt-5.5',
     imageModel: imageValues.includes(settings.imageModel) ? settings.imageModel : 'gpt-image-2',
-    videoModel: videoValues.includes(settings.videoModel) ? settings.videoModel : 'happyhorse-1.0-video-edit',
+    videoModel: videoValues.includes(settings.videoModel) ? settings.videoModel : H3_COMFY_MODEL,
   };
+}
+
+function h3UnavailableHint() {
+  return modelSettings.value.videoModel === H3_COMFY_MODEL ? '；MiniMax H3 依赖云端本地模型服务，如不能使用，请联系管理员开机' : '';
+}
+
+function withH3Hint(message: string) {
+  const hint = h3UnavailableHint();
+  return hint && !message.includes('联系管理员开机') ? `${message}${hint}` : message;
 }
 
 function loadDraft() {
@@ -556,7 +660,7 @@ onMounted(loadDraft);
           </div>
           <h1 class="mt-3 text-3xl font-black tracking-tight">{{ isLeadVideo ? '线索类视频' : '短剧生成' }}</h1>
           <p class="mt-2 max-w-4xl text-sm leading-7 text-slate-500">
-            {{ isLeadVideo ? '按完整生产流程组织一条短视频：文案输入、脚本理解、分镜准备、资产一致性、分镜工作室、任务中心和剪辑输出；每个项目只对应一条视频，不拆成多集。' : '按完整短剧生产流程组织：项目与章节、脚本理解、分镜准备、资产一致性、分镜工作室、任务中心、模型提示词和剪辑输出。' }}
+            {{ isLeadVideo ? '按完整生产流程组织一条短视频：文案输入、脚本理解、分镜准备、资产一致性、分镜工作台、任务中心和剪辑输出；每个项目只对应一条视频，不拆成多集。' : '按完整短剧生产流程组织：项目与章节、脚本理解、分镜准备、资产一致性、分镜工作台、任务中心、模型提示词和剪辑输出。' }}
           </p>
         </div>
         <div class="flex flex-wrap gap-2">
@@ -618,7 +722,7 @@ onMounted(loadDraft);
               <LayoutDashboard class="text-cyan-600" :size="22" />
               <div>
                 <h2 class="font-black text-slate-950">项目总览</h2>
-                <p class="mt-1 text-xs text-slate-400">先确定项目定位、视觉风格和统一种子，后续分镜与资产围绕这里收束。</p>
+                <p class="mt-1 text-xs text-slate-400">先确定项目定位、视觉风格和统一种子，后续分镜与资产围绕这里收拢。</p>
               </div>
             </div>
             <div class="grid gap-4 lg:grid-cols-2">
@@ -655,7 +759,7 @@ onMounted(loadDraft);
                 <FolderOpen class="text-cyan-600" :size="22" />
                 <div>
                   <h2 class="font-black text-slate-950">{{ isLeadVideo ? '单条视频脚本' : '章节脚本' }}</h2>
-                  <p class="mt-1 text-xs text-slate-400">{{ isLeadVideo ? '一条项目对应一条短视频，输入完整脚本后提取分镜、角色、场景、道具和对白候选。' : '输入章节原文，提取分镜、角色、场景、道具和对白候选。' }}</p>
+                  <p class="mt-1 text-xs text-slate-400">{{ isLeadVideo ? '一个项目对应一条短视频，输入完整脚本后提取分镜、角色、场景、道具和对白候选。' : '输入章节原文，提取分镜、角色、场景、道具和对白候选。' }}</p>
                 </div>
               </div>
               <div class="flex flex-wrap gap-2">
@@ -668,7 +772,7 @@ onMounted(loadDraft);
               </div>
             </div>
             <label>
-              <span class="text-xs font-black text-slate-400">{{ isLeadVideo ? '视频标题' : '章节标题' }}</span>
+              <span class="text-xs font-black text-slate-400">{{ isLeadVideo ? '瑙嗛鏍囬' : '绔犺妭鏍囬' }}</span>
               <input v-model="chapterTitle" class="mt-2 w-full rounded-2xl border border-slate-200 px-4 py-3 text-sm font-bold outline-none focus:border-cyan-300" />
             </label>
             <label class="mt-4 block">
@@ -711,7 +815,7 @@ onMounted(loadDraft);
                   @click="selectedShotId = shot.id"
                 >
                   <div class="flex items-center justify-between gap-2">
-                    <span class="text-xs font-black text-slate-400">镜头 {{ shot.index }}</span>
+                    <span class="text-xs font-black text-slate-400">闀滃ご {{ shot.index }}</span>
                     <span class="rounded-full px-2 py-1 text-[10px] font-black" :class="shot.status === 'ready' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'">
                       {{ shot.status }}
                     </span>
@@ -724,7 +828,7 @@ onMounted(loadDraft);
               <div v-if="selectedShot" class="space-y-4">
                 <div class="grid gap-3 md:grid-cols-2">
                   <label>
-                    <span class="text-xs font-black text-slate-400">镜头标题</span>
+                    <span class="text-xs font-black text-slate-400">闀滃ご鏍囬</span>
                     <input v-model="selectedShot.title" class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold outline-none focus:border-cyan-300" />
                   </label>
                   <label>
@@ -793,11 +897,11 @@ onMounted(loadDraft);
                 </div>
                 <div class="grid gap-3 md:grid-cols-2">
                   <label>
-                    <span class="text-xs font-black text-slate-400">别名</span>
+                    <span class="text-xs font-black text-slate-400">鍒悕</span>
                     <input v-model="asset.aliases" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-cyan-300" />
                   </label>
                   <label>
-                    <span class="text-xs font-black text-slate-400">图片 URL</span>
+                    <span class="text-xs font-black text-slate-400">鍥剧墖 URL</span>
                     <input v-model="asset.imageUrl" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-cyan-300" />
                   </label>
                 </div>
@@ -818,7 +922,7 @@ onMounted(loadDraft);
               <div class="flex items-center gap-3">
                 <Clapperboard class="text-cyan-600" :size="22" />
                 <div>
-                  <h2 class="font-black text-slate-950">分镜工作室</h2>
+                  <h2 class="font-black text-slate-950">分镜工作台</h2>
                   <p class="mt-1 text-xs text-slate-400">生成区负责关键帧、参考图、视频提示词和任务创建。</p>
                 </div>
               </div>
@@ -842,7 +946,7 @@ onMounted(loadDraft);
                   </label>
                   <label class="block">
                     <span class="text-xs font-black text-slate-400">参考图 URL，逗号分隔</span>
-                    <input :value="selectedShot.referenceUrls.join(', ')" class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-cyan-300" @input="selectedShot.referenceUrls = ($event.target as HTMLInputElement).value.split(/[,，]/).map((item) => item.trim()).filter(Boolean)" />
+                    <input :value="selectedShot.referenceUrls.join(', ')" class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-cyan-300" @input="selectedShot.referenceUrls = ($event.target as HTMLInputElement).value.split(/[,，\\s]+/).map((item) => item.trim()).filter(Boolean)" />
                   </label>
                 </div>
                 <label class="block">
@@ -919,7 +1023,7 @@ onMounted(loadDraft);
               <Settings2 class="text-cyan-600" :size="22" />
               <div>
                 <h2 class="font-black text-slate-950">模型与提示词</h2>
-                <p class="mt-1 text-xs text-slate-400">统一维护短剧生产使用的文本、图片、视频模型和提示词模板。</p>
+                <p class="mt-1 text-xs text-slate-400">统一维护生产使用的文本、图片、视频模型和提示词模板。</p>
               </div>
             </div>
             <div class="grid gap-4 lg:grid-cols-3">
@@ -940,6 +1044,9 @@ onMounted(loadDraft);
                 <select v-model="modelSettings.videoModel" class="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold outline-none focus:border-cyan-300">
                   <option v-for="item in videoModelOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
                 </select>
+                <p v-if="modelSettings.videoModel === H3_COMFY_MODEL" class="mt-2 rounded-xl bg-amber-50 px-3 py-2 text-xs font-bold text-amber-700">
+                  MiniMax H3 依赖云端本地模型服务，如不能使用请联系管理员开机。
+                </p>
               </label>
             </div>
             <label class="mt-4 block">
@@ -959,7 +1066,7 @@ onMounted(loadDraft);
               <Scissors class="text-cyan-600" :size="22" />
               <div>
                 <h2 class="font-black text-slate-950">后期剪辑</h2>
-                <p class="mt-1 text-xs text-slate-400">先输出生产包和时间线，后续再接真实合成/剪辑服务。</p>
+                <p class="mt-1 text-xs text-slate-400">先输出生产包和时间线，后续再接真实合成与剪辑服务。</p>
               </div>
             </div>
             <div class="space-y-3">
@@ -974,8 +1081,7 @@ onMounted(loadDraft);
             </div>
             <button class="mt-5 inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-3 text-sm font-black text-white" @click="copyPackage">
               <Copy :size="16" />
-              复制剪辑生产包
-            </button>
+              澶嶅埗鍓緫鐢熶骇鍖?            </button>
           </section>
         </main>
       </div>

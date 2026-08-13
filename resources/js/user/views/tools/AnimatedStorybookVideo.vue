@@ -270,6 +270,7 @@ const videoModelOptions = [
   { value: 'grok-imagine-video', label: '云雾 Grok（对照，不推荐）' },
   { value: 'pixverse-video', label: 'pixverse-video' },
   { value: 'wan2.6-flash', label: 'ToAPIs Wan 2.6 Flash' },
+  { value: 'minimax-h3-comfy', label: 'MiniMax H3' },
   { value: 'wan/v2.6/image-to-video/flash', label: 'APIZ Wan 2.6 Flash' },
   { value: 'ark/seedance-2.0', label: 'APIZ Seedance 2.0 Ark' },
   { value: 'fal-ai/bytedance/seedance/v1/lite/image-to-video', label: 'APIZ Seedance Lite' },
@@ -296,7 +297,27 @@ const toapisWanVideoConfigDefaults: VideoModelWorkbenchConfig = {
   extra_payload_json: '{"watermark":false}',
   extra_headers_json: '',
 };
-const defaultVideoModel = toapisWanVideoConfigDefaults.model;
+const h3VideoConfigDefaults: VideoModelWorkbenchConfig = {
+  name: 'MiniMax H3',
+  provider: 'h3_comfy',
+  base_url: '',
+  api_key: '',
+  auth_type: 'none',
+  api_key_header: 'Authorization',
+  model: 'minimax-h3-comfy',
+  submit_path: '/prompt',
+  query_path: '/history/{task_id}',
+  image_field: 'image',
+  image_transport: 'data_url',
+  task_id_path: 'prompt_id',
+  status_path: 'status',
+  progress_path: 'progress',
+  video_url_path: 'video_url',
+  error_path: 'error',
+  extra_payload_json: '',
+  extra_headers_json: '',
+};
+const defaultVideoModel = h3VideoConfigDefaults.model;
 const videoModel = ref(defaultVideoModel);
 const videoResolution = ref('720p');
 const videoDuration = ref(5);
@@ -307,8 +328,8 @@ const batchAnimating = ref(false);
 const batchRefreshingVideos = ref(false);
 const batchAnimationProgress = ref('');
 const videoConfigExpanded = ref(true);
-const videoPreset = ref('toapis-wan');
-const videoModelConfig = ref<VideoModelWorkbenchConfig>({ ...toapisWanVideoConfigDefaults });
+const videoPreset = ref('h3-comfy');
+const videoModelConfig = ref<VideoModelWorkbenchConfig>({ ...h3VideoConfigDefaults });
 
 const voiceId = ref('6b65084226ff45d1a3b5bacb530eff39');
 const useTts = ref(true);
@@ -719,7 +740,7 @@ function videoAspectRatioValue() {
 
 function videoModelPayload() {
   return {
-    ...toapisWanVideoConfigDefaults,
+    ...h3VideoConfigDefaults,
     base_url: '',
     api_key: '',
     model: defaultVideoModel,
@@ -730,6 +751,12 @@ function shotVideoRoute(shot: Shot) {
   return buildShotVideoModelConfig(shot.animationModel || defaultAnimationModel(), {
     resolution: videoResolution.value,
   });
+}
+
+function withH3UnavailableHint(message: string, model?: string) {
+  const activeModel = model || defaultAnimationModel();
+  const hint = activeModel === 'minimax-h3-comfy' ? '；MiniMax H3 依赖云端本地模型服务，如不能使用，请联系管理员开机' : '';
+  return hint && !message.includes('联系管理员开机') ? `${message}${hint}` : message;
 }
 
 function shotAnimationModelLabel(shot: Shot) {
@@ -781,6 +808,21 @@ function normalizeCurrentVideoModelConfig() {
     videoModelConfig.value.video_url_path = 'result.data.0.url';
     videoModelConfig.value.error_path = 'error.message';
     videoModelConfig.value.extra_payload_json = removeAudioFromExtraPayload(videoModelConfig.value.extra_payload_json) || '{"watermark":false}';
+  }
+  if (provider === 'h3_comfy' || model === 'minimax-h3-comfy') {
+    videoModelConfig.value.provider = 'h3_comfy';
+    videoModelConfig.value.model = 'minimax-h3-comfy';
+    videoModelConfig.value.auth_type = 'none';
+    videoModelConfig.value.submit_path = '/prompt';
+    videoModelConfig.value.query_path = '/history/{task_id}';
+    videoModelConfig.value.image_field = 'image';
+    videoModelConfig.value.image_transport = 'data_url';
+    videoModelConfig.value.task_id_path = 'prompt_id';
+    videoModelConfig.value.status_path = 'status';
+    videoModelConfig.value.progress_path = 'progress';
+    videoModelConfig.value.video_url_path = 'video_url';
+    videoModelConfig.value.error_path = 'error';
+    videoModelConfig.value.extra_payload_json = '';
   }
   if (
     provider === 'apiz'
@@ -840,6 +882,10 @@ function applyVideoPreset(preset: string) {
     'toapis-wan': {
       videoModel: 'wan2.6-flash',
       ...toapisWanVideoConfigDefaults,
+    },
+    'h3-comfy': {
+      videoModel: 'minimax-h3-comfy',
+      ...h3VideoConfigDefaults,
     },
     'apiz-wan': {
       videoModel: 'wan/v2.6/image-to-video/flash',
@@ -914,7 +960,7 @@ function applyVideoPreset(preset: string) {
       model: videoModelConfig.value.model || 'custom-video',
     },
   };
-  const next = presets[preset] || presets['toapis-wan'];
+  const next = presets[preset] || presets['h3-comfy'];
   const keepManualEndpoint = preset === 'volcengine-seedance' || preset === 'custom';
   videoModel.value = next.videoModel;
   videoModelConfig.value = {
@@ -2224,7 +2270,7 @@ async function queryShotVideoStatus(shot: Shot, taskId: string) {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok || data.code !== 200) {
-    throw new Error(data.msg || '动画任务查询失败');
+    throw new Error(withH3UnavailableHint(data.msg || '动画任务查询失败', route.model));
   }
 
   return data.data || {};
@@ -2253,7 +2299,7 @@ function applyShotVideoStatus(shot: Shot, result: Record<string, any>) {
   }
 
   if (result.status === 'failed') {
-    throw new Error(result.error || '动画生成失败');
+    throw new Error(withH3UnavailableHint(result.error || '动画生成失败', shot.animationModel || defaultAnimationModel()));
   }
 }
 
@@ -2351,7 +2397,7 @@ async function pollShotVideo(shot: Shot, taskId: string) {
     }
   }
 
-  throw new Error('动画任务还在处理中，可稍后点击“刷新任务结果”取回视频');
+  throw new Error(withH3UnavailableHint('动画任务还在处理中，可稍后点击“刷新任务结果”取回视频', shot.animationModel || defaultAnimationModel()));
 }
 
 async function generateShotVideo(shot: Shot) {
@@ -2397,7 +2443,7 @@ async function generateShotVideo(shot: Shot) {
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || data.code !== 200) {
-      throw new Error(data.msg || '动画任务提交失败');
+      throw new Error(withH3UnavailableHint(data.msg || '动画任务提交失败', route.model));
     }
 
     const billing = data.data?.billing;
@@ -2418,7 +2464,7 @@ async function generateShotVideo(shot: Shot) {
 
     const taskId = data.data?.task_id || data.data?.id || '';
     const rawTaskId = data.data?.raw_task_id || data.data?.id || taskId;
-    if (!taskId) throw new Error('动画任务没有返回 task_id');
+    if (!taskId) throw new Error(withH3UnavailableHint('动画任务没有返回 task_id', route.model));
 
     shot.videoTaskId = taskId;
     shot.videoRawTaskId = rawTaskId;
@@ -2427,7 +2473,7 @@ async function generateShotVideo(shot: Shot) {
     saveDraft(false);
     await pollShotVideo(shot, taskId);
   } catch (error: any) {
-    shot.videoError = error?.message || '动画生成失败';
+    shot.videoError = withH3UnavailableHint(error?.message || '动画生成失败', route.model);
   } finally {
     shot.videoLoading = false;
   }
@@ -2746,9 +2792,9 @@ function currentDraftPayload() {
       imageSize: imageSize.value,
       imageQuality: imageQuality.value,
       videoModel: defaultVideoModel,
-      videoPreset: 'toapis-wan',
+      videoPreset: 'h3-comfy',
       videoConfigExpanded: false,
-      videoModelConfig: { ...toapisWanVideoConfigDefaults, api_key: '', base_url: '' },
+      videoModelConfig: { ...h3VideoConfigDefaults, api_key: '', base_url: '' },
       videoResolution: videoResolution.value,
       videoDuration: videoDuration.value,
       videoAudio: false,
@@ -2926,9 +2972,9 @@ function loadDraft() {
     imageSize.value = data.imageSize ?? imageSize.value;
     imageQuality.value = resolveStorybookImageQuality(data.imageQuality, data.imageModel);
     videoModel.value = defaultVideoModel;
-    videoPreset.value = 'toapis-wan';
+    videoPreset.value = 'h3-comfy';
     videoConfigExpanded.value = false;
-    videoModelConfig.value = { ...toapisWanVideoConfigDefaults };
+    videoModelConfig.value = { ...h3VideoConfigDefaults };
     normalizeCurrentVideoModelConfig();
     videoResolution.value = data.videoResolution ?? videoResolution.value;
     videoDuration.value = 5;
@@ -3570,10 +3616,10 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
               <div class="rounded-2xl border border-violet-100 bg-violet-50 p-4 md:col-span-2">
                 <div class="text-sm font-black text-violet-900">第三方视频生成服务</div>
                 <p class="mt-2 text-xs leading-5 text-violet-700">
-                  目前使用人数不多，限时开放：Wan 2.6 Flash 为 720P 0.8 元 / 5S 分镜、1080P 1.4 元 / 5S 分镜；Gemini Omni Flash（6S）为 720P 1 元 / 分镜、1080P 1.6 元 / 分镜。当前普通模型预计 {{ animatedWanShotUnitCost }} 元 / 分镜，精修模型预计 {{ animatedGeminiShotUnitCost }} 元 / 分镜。使用前请先联系开发者确认余额充足，微信 colin2534。
+                  目前使用人数不多，限时开放：Wan 2.6 Flash 为 720P 0.8 元 / 5S 分镜、1080P 1.4 元 / 5S 分镜；Gemini Omni Flash（6S）为 720P 1 元 / 分镜、1080P 1.6 元 / 分镜；MiniMax H3 为 720P 0.5 元 / 5S 分镜、1080P 0.8 元 / 5S 分镜。当前普通模型预计 {{ animatedWanShotUnitCost }} 元 / 分镜，精修模型预计 {{ animatedGeminiShotUnitCost }} 元 / 分镜。使用前请先联系开发者确认余额充足，微信 colin2534。
                 </p>
                 <p class="mt-2 text-xs leading-5 text-violet-700">
-                  所有镜头默认使用 Wan 2.6 Flash；开头第一镜、强情绪镜头和角色表演镜头只标记为“推荐精修”，不会自动切换模型。需要更强表演时，可在单镜头右侧人工切换为 Gemini Omni Flash（6S）。
+                  所有镜头默认使用 MiniMax H3；开头第一镜、强情绪镜头和角色表演镜头只标记为“推荐精修”，不会自动切换模型。MiniMax H3 依赖云端本地模型服务，如不能使用，请联系管理员开机；需要备用模型时，可在单镜头右侧人工切换为 Wan 2.6 Flash 或 Gemini Omni Flash。
                 </p>
               </div>
               <label>
@@ -3617,6 +3663,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                       <option value="yunwu-grok">云雾 Grok 对照</option>
                         <option value="yunwu-pixverse">云雾 PixVerse</option>
                         <option value="toapis-wan">ToAPIs Wan 2.6 Flash</option>
+                        <option value="h3-comfy">MiniMax H3</option>
                         <option value="apiz-wan">APIZ Wan 2.6 Flash</option>
                         <option value="apiz-seedance-2">APIZ Seedance 2.0 Ark</option>
                         <option value="apiz-seedance-lite">APIZ Seedance Lite</option>

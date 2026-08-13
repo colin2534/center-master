@@ -16,7 +16,7 @@ type MenuItem = {
 const router = useRouter();
 const route = useRoute();
 const mobileMenuOpen = ref(false);
-const expandedMenus = ref<string[]>(['资产知识库', '素材中心', '文案中心', '全域营销', '私域', '半公域', '公域', 'AI+新媒体', '图片生成', '数字人', '声音克隆']);
+const expandedMenus = ref<string[]>(['资产知识库', '素材中心', '文案中心', '全域营销', '私域', '半公域', '公域', 'AI+新媒体', '图片视频生成', '数字人', '声音克隆']);
 
 const menuItems: MenuItem[] = [
   { title: '工作台', icon: Home, route: '/' },
@@ -88,12 +88,12 @@ const menuItems: MenuItem[] = [
     title: 'AI+新媒体',
     icon: Bot,
     children: [
-      { title: '视频生成', icon: Video, route: '/ai/video' },
+      { title: '视频工作台', icon: Video, route: '/ai/video' },
       {
-        title: '图片生成',
+        title: '图片视频生成',
         icon: Image,
         children: [
-          { title: '图片生成', route: '/ai/image' },
+          { title: '图片视频生成', route: '/ai/image' },
           { title: '提示词模板', route: '/ai/image/templates' },
         ],
       },
