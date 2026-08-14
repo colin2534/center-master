@@ -73,8 +73,25 @@ class AiGatewayService
 
     public function forwardImageEdit(Request $request, AiGatewayModelPolicy $policy): Response
     {
-        $integration = $this->defaultIntegration(AiApiIntegration::CATEGORY_IMAGE);
-        $client = Http::timeout(240)->withToken($this->integrationApiKey($integration, (string) config('ai_gateway.yunwu_api_key')));
+        $integration = $this->imageIntegrationForModel($policy->upstream_model, $policy);
+        $url = $this->integrationUrl($integration, '/images/edits', false);
+        $client = Http::timeout(240)
+            ->connectTimeout(15)
+            ->withOptions($this->imageRequestOptions($url, $integration, 240))
+            ->withToken($this->integrationApiKey($integration, $this->imageProviderFallbackKey($integration)))
+            ->withHeaders(['Expect' => '']);
+
+        $images = $request->file('images', []);
+        if (! is_array($images)) {
+            $images = [$images];
+        }
+        foreach (array_slice(array_filter($images), 0, 3) as $file) {
+            $client = $client->attach(
+                'image[]',
+                file_get_contents($file->getRealPath()),
+                $file->getClientOriginalName()
+            );
+        }
 
         foreach (['image', 'mask'] as $field) {
             if ($request->hasFile($field)) {
@@ -87,10 +104,10 @@ class AiGatewayService
             }
         }
 
-        $payload = $request->except(['image', 'mask', 'model']);
+        $payload = $request->except(['image', 'images', 'mask', 'model']);
         $payload['model'] = $policy->upstream_model;
 
-        return $client->post($this->integrationUrl($integration, '/images/edits', false), $payload);
+        return $client->post($url, $payload);
     }
 
     public function forwardImageGeneration(Request $request, AiGatewayModelPolicy $policy): Response

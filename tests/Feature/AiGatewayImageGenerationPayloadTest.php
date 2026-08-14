@@ -4,6 +4,7 @@ use App\Models\AiApiIntegration;
 use App\Models\AiGatewayModelPolicy;
 use App\Services\AiGateway\AiGatewayService;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 
 it('routes gpt image 2 through its matching yunwu integration when another image provider is default', function () {
@@ -64,6 +65,60 @@ it('routes gpt image 2 through its matching yunwu integration when another image
     Http::assertSent(fn ($request) => $request->url() === 'https://yunwu.example.test/v1/images/generations'
         && $request['model'] === 'gpt-image-2');
     Http::assertNotSent(fn ($request) => str_contains($request->url(), 'toapis.example.test'));
+});
+
+it('sends up to three current-shot character references as repeated image fields', function () {
+    AiApiIntegration::query()->updateOrCreate(
+        ['category' => AiApiIntegration::CATEGORY_IMAGE, 'is_default' => true],
+        [
+            'name' => 'Yunwu Image Edit Gateway',
+            'provider' => 'yunwu',
+            'base_url' => 'https://yunwu.example.test/v1',
+            'api_key' => 'yunwu-test-key',
+            'model' => 'gpt-image-2',
+            'endpoint_path' => '/images/generations',
+            'enabled' => true,
+        ]
+    );
+
+    $policy = AiGatewayModelPolicy::query()->updateOrCreate(
+        ['model' => 'gpt-image-2'],
+        [
+            'provider' => 'yunwu',
+            'upstream_model' => 'gpt-image-2',
+            'type' => 'image',
+            'enabled' => true,
+            'image_price' => 0.3,
+        ]
+    );
+
+    Http::fake([
+        'yunwu.example.test/*' => Http::response(['data' => [['url' => 'https://example.test/result.png']]], 200),
+    ]);
+
+    $request = Request::create('/user/image-studio/generate', 'POST', [
+        'prompt' => 'Create a new scene with only the referenced shot characters.',
+        'size' => '1536x1024',
+        'response_format' => 'url',
+    ]);
+    $request->files->set('images', [
+        UploadedFile::fake()->createWithContent('fox.png', 'fox-reference'),
+        UploadedFile::fake()->createWithContent('rabbit.png', 'rabbit-reference'),
+        UploadedFile::fake()->createWithContent('bird.png', 'bird-reference'),
+    ]);
+
+    $response = app(AiGatewayService::class)->forwardImageEdit($request, $policy);
+
+    expect($response->successful())->toBeTrue();
+    Http::assertSent(function ($request) {
+        $body = $request->body();
+
+        return $request->url() === 'https://yunwu.example.test/v1/images/edits'
+            && substr_count($body, 'name="image[]"') === 3
+            && str_contains($body, 'fox.png')
+            && str_contains($body, 'rabbit.png')
+            && str_contains($body, 'bird.png');
+    });
 });
 
 it('uses toapis only after yunwu definitively rejects gpt image 2', function () {

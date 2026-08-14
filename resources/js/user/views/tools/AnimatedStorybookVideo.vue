@@ -764,6 +764,7 @@ function videoModelPayload() {
 function shotVideoRoute(shot: Shot) {
   return buildShotVideoModelConfig(shot.animationModel || defaultAnimationModel(), {
     resolution: videoResolution.value,
+    duration: videoDuration.value,
   });
 }
 
@@ -1238,7 +1239,7 @@ function assetAppearsInCurrentShot(item: { id?: string; name?: string; visual?: 
 
 function currentShotAssetSummary(shot: Partial<Pick<Shot, 'linkedAssets' | 'english' | 'scene' | 'prompt' | 'storyFact' | 'animationBeats'>>) {
   const source = shotAssetSource(shot);
-  const linkedCharacters = characters.value.filter((item) => assetAppearsInCurrentShot(item, source));
+  const linkedCharacters = charactersForShot(shot);
   const linkedScenes = scenes.value.filter((item) => assetAppearsInCurrentShot(item, source));
   const linkedProps = props.value.filter((item) => assetAppearsInCurrentShot(item, source));
   const characterSource = linkedCharacters.map((item) => item.name).join('\n');
@@ -1253,12 +1254,14 @@ function currentShotAssetSummary(shot: Partial<Pick<Shot, 'linkedAssets' | 'engl
 }
 
 function charactersForShot(shot: Partial<Pick<Shot, 'linkedAssets' | 'english' | 'scene' | 'prompt' | 'storyFact' | 'animationBeats'>>) {
-  const source = shotAssetSource(shot);
-  return characters.value.filter((item) => assetAppearsInCurrentShot(item, source));
+  const source = [shot.storyFact, shot.linkedAssets, shot.scene].filter(Boolean).join('\n');
+  return characters.value.filter((item) => assetAppearsInCurrentShot(item, source)).slice(0, 3);
 }
 
-function approvedCharacterReferenceForShot(shot: Partial<Pick<Shot, 'linkedAssets' | 'english' | 'scene' | 'prompt' | 'storyFact' | 'animationBeats'>>) {
-  return charactersForShot(shot).find((item) => item.identitySheetApproved && item.identitySheetUrl)?.identitySheetUrl || '';
+function approvedCharacterReferencesForShot(shot: Partial<Pick<Shot, 'linkedAssets' | 'english' | 'scene' | 'prompt' | 'storyFact' | 'animationBeats'>>) {
+  return charactersForShot(shot)
+    .filter((item) => item.identitySheetApproved && item.identitySheetUrl)
+    .map((item) => item.identitySheetUrl as string);
 }
 
 function characterIdentityPrompt(item: CharacterCard) {
@@ -1694,23 +1697,25 @@ function buildAnimationPrompt(shot: Pick<Shot, 'english' | 'scene' | 'emotion' |
     ? '镜头运动规则：本镜头包含跑、走或位移动作。允许角色在画面内发生清楚的小幅到中幅位移，例如向右侧跑出一段距离；不要把角色锁成原地跑步。镜头可以轻微跟随，但不要剧烈摇晃。'
     : '镜头运动规则：本镜头没有明确位移动作时，镜头基本锁定，角色只做表情、姿态和小幅表演。';
   const editDuration = normalizeRecommendedEditDuration(shot.duration);
-  const timingRule = editDuration === 3
-    ? '剪辑节奏：建议成片取前 3 秒。0-0.8 秒建立姿态和情绪，0.8-2.3 秒完成本镜唯一动作，2.3-3 秒落在清楚的表情或姿态；3-5 秒只自然保持，不新增剧情。'
-    : editDuration === 4
-      ? '剪辑节奏：建议成片取前 4 秒。0-1 秒建立姿态和情绪，1-3 秒完成本镜唯一动作，3-4 秒自然收住；4-5 秒只保持余量，不新增剧情。'
-      : '剪辑节奏：本镜包含连续动作或信息变化，建议保留完整 5 秒。按动作拆解完成全镜，但仍不可提前演后续剧情。';
+  const generationDuration = Math.min(6, Math.max(4, Number(videoDuration.value || 5)));
+  const targetEditDuration = Math.min(editDuration, generationDuration);
+  const timingRule = `剪辑节奏：本次生成 ${generationDuration} 秒素材，建议在前 ${targetEditDuration} 秒内完成本镜唯一动作并自然收住；剩余时间只保持呼吸和轻微表情，不新增剧情。`;
+  const durationAdaptation = generationDuration === 5
+    ? ''
+    : `时长适配：动作拆解若使用 5 秒时间轴，请按比例压缩或延展到 ${generationDuration} 秒，动作顺序和剧情边界保持不变。`;
   return [
     '使用已确认分镜图作为严格首帧。必须保持首帧里的角色外貌、可见服装、构图、颜色、背景、遮挡关系和手绘绘本质感，不要重新设计画面。',
-    '视频目标：图生视频，5秒，无原生声音。首帧图是视觉锁定依据，不是宽泛参考。',
+    `视频目标：图生视频，${generationDuration}秒，无原生声音。首帧图是视觉锁定依据，不是宽泛参考。`,
     '动画重点：做角色表演，而不是简单推镜。主要动作来自眼神、眨眼、头部角度、耳朵、肩膀、手部、姿态、呼吸和情绪停顿。',
-    '无关键剧情动作的镜头：允许眨眼、轻轻点头、轻微转头、呼吸起伏、耳朵或尾巴小幅摆动，让画面有生命感；禁止为了填满5秒而提前演后续剧情。',
+    `无关键剧情动作的镜头：允许眨眼、轻轻点头、轻微转头、呼吸起伏、耳朵或尾巴小幅摆动，让画面有生命感；禁止为了填满${generationDuration}秒而提前演后续剧情。`,
     highRisk ? `安全降级：检测到${risk.reason}。该剧情事实只由首帧和旁白表达，动画不执行对象进出、出现消失、转移、复杂遮挡或数量变化。` : '',
     timingRule,
+    durationAdaptation,
     movementRule,
     speakingRule,
     crowConstraint,
     !highRisk && storyFact ? `当前剧情事实：${storyFact}` : '',
-    `动作拆解（生成素材仍为 5 秒）：${performanceBeats}`,
+    `动作拆解（生成素材为 ${generationDuration} 秒）：${performanceBeats}`,
     highRisk ? '当前画面由首帧图片直接提供，不再重复包含高风险状态变化的文字描述。' : `当前画面描述（以已编辑图片提示词为准）：${effectiveScene}`,
     !highRisk && imagePrompt && shot.scene ? `系统原始画面描述（仅作辅助，不覆盖已编辑图片提示词）：${shot.scene}` : '',
     `当前情绪：${shot.emotion}`,
@@ -2218,9 +2223,9 @@ async function generateShotImage(shot: Shot) {
   }
 
   const clientRequestId = createClientRequestId();
-  const characterReferenceUrl = approvedCharacterReferenceForShot(shot);
+  const characterReferenceUrls = approvedCharacterReferencesForShot(shot);
   const shotPrompt = [
-    characterReferenceUrl ? '输入参考图是一张角色四视图身份表。请只继承该角色的脸型、五官、头身比例、体型、毛色或肤色、服装和配饰，不要复制四栏排版、纯色背景或设定表构图；请生成下面描述的全新剧情画面。' : '',
+    characterReferenceUrls.length > 0 ? `输入参考图是当前镜头实际出现的 ${characterReferenceUrls.length} 个角色四视图身份表。每张参考图只用于锁定对应角色的脸型、五官、头身比例、体型、毛色或肤色、服装和配饰；不要复制四栏排版、纯色背景或设定表构图，也不要生成参考图中有但当前剧情事实未出现的角色。请生成下面描述的全新剧情画面。` : '',
     promptWithCurrentAssetConstraints(shot),
   ].filter(Boolean).join('\n\n');
   shot.imageTaskId = clientRequestId;
@@ -2249,7 +2254,7 @@ async function generateShotImage(shot: Shot) {
         response_format: 'url',
         client_request_id: clientRequestId,
         aspect_ratio: videoAspectRatioValue(),
-        reference_url: characterReferenceUrl,
+        reference_urls: characterReferenceUrls,
       }),
     });
 
@@ -3808,7 +3813,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
               <div class="rounded-2xl border border-violet-100 bg-violet-50 p-4 md:col-span-2">
                 <div class="text-sm font-black text-violet-900">第三方视频生成服务</div>
                 <p class="mt-2 text-xs leading-5 text-violet-700">
-                  目前使用人数不多，限时开放：Wan 2.6 Flash 为 720P 0.8 元 / 5S 分镜、1080P 1.4 元 / 5S 分镜；Gemini Omni Flash（6S）为 720P 1 元 / 分镜、1080P 1.6 元 / 分镜；MiniMax H3 为 720P 0.5 元 / 5S 分镜、1080P 0.8 元 / 5S 分镜。当前普通模型预计 {{ animatedWanShotUnitCost }} 元 / 分镜，精修模型预计 {{ animatedGeminiShotUnitCost }} 元 / 分镜。使用前请先联系开发者确认余额充足，微信 colin2534。
+                  目前使用人数不多，限时开放：Wan 2.6 Flash 为 720P 0.8 元 / 5S 分镜、1080P 1.4 元 / 5S 分镜；Gemini Omni Flash（6S）为 720P 1 元 / 分镜、1080P 1.6 元 / 分镜；MiniMax H3 支持 4-6S，720P 0.5 元 / 分镜、1080P 0.8 元 / 分镜。当前普通模型预计 {{ animatedWanShotUnitCost }} 元 / 分镜，精修模型预计 {{ animatedGeminiShotUnitCost }} 元 / 分镜。使用前请先联系开发者确认余额充足，微信 colin2534。
                 </p>
                 <p class="mt-2 text-xs leading-5 text-violet-700">
                   所有镜头默认使用 MiniMax H3；开头第一镜、强情绪镜头和角色表演镜头只标记为“推荐精修”，不会自动切换模型。MiniMax H3 依赖云端本地模型服务，如不能使用，请联系管理员开机；需要备用模型时，可在单镜头右侧人工切换为 Wan 2.6 Flash 或 Gemini Omni Flash。
@@ -3824,7 +3829,9 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
               <label>
                 <span class="text-xs font-black text-slate-400">单镜头时长 {{ videoDuration }}s</span>
                 <select v-model.number="videoDuration" class="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm font-bold outline-none">
+                  <option :value="4">4s</option>
                   <option :value="5">5s</option>
+                  <option :value="6">6s</option>
                 </select>
               </label>
               <label class="rounded-2xl border border-slate-100 bg-slate-50 p-4">

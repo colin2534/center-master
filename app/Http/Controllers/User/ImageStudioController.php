@@ -32,6 +32,8 @@ class ImageStudioController extends Controller
             'client_request_id' => 'nullable|uuid',
             'aspect_ratio' => 'nullable|in:16:9,9:16,1:1,3:2,2:3,5:4,4:5,4:3,3:4,21:9,9:21,2:1,1:2',
             'reference_url' => 'nullable|string|max:10000',
+            'reference_urls' => 'nullable|array|max:3',
+            'reference_urls.*' => 'required|string|max:10000',
         ], [
             'prompt.required' => '请输入图片提示词',
             'prompt.min' => '图片提示词至少需要 5 个字',
@@ -69,8 +71,16 @@ class ImageStudioController extends Controller
             ], 403);
         }
 
-        $referenceUrl = trim((string) ($validated['reference_url'] ?? ''));
-        $referencePath = null;
+        $referenceUrls = collect($validated['reference_urls'] ?? [])
+            ->map(fn ($url) => trim((string) $url))
+            ->filter()
+            ->values()
+            ->all();
+        $legacyReferenceUrl = trim((string) ($validated['reference_url'] ?? ''));
+        if (count($referenceUrls) === 0 && $legacyReferenceUrl !== '') {
+            $referenceUrls[] = $legacyReferenceUrl;
+        }
+        $referencePaths = [];
         $request->replace([
             'prompt' => trim((string) $validated['prompt']),
             'model' => $validated['model'] ?? config('ai_gateway.default_image_model', 'gpt-image-2'),
@@ -81,21 +91,26 @@ class ImageStudioController extends Controller
             'response_format' => $validated['response_format'] ?? 'url',
         ]);
 
-        if ($referenceUrl !== '') {
-            $referencePath = tempnam(sys_get_temp_dir(), 'storybook-character-');
-            if (! is_string($referencePath) || file_put_contents($referencePath, $this->readGeneratedImageBytes($referenceUrl)) === false) {
-                throw new RuntimeException('Unable to prepare the confirmed character reference image.');
-            }
-            $request->files->set('image', new UploadedFile($referencePath, 'character-identity-reference.png', 'image/png', null, true));
-        }
-
         $startedAt = microtime(true);
         $limit = null;
         $policy = null;
-        $requestType = $referenceUrl !== '' ? 'image_edit' : 'image_generation';
+        $requestType = count($referenceUrls) > 0 ? 'image_edit' : 'image_generation';
 
         try {
             @set_time_limit(300);
+            if (count($referenceUrls) > 0) {
+                $referenceFiles = [];
+                foreach ($referenceUrls as $index => $referenceUrl) {
+                    $referencePath = tempnam(sys_get_temp_dir(), 'storybook-character-');
+                    if (! is_string($referencePath) || file_put_contents($referencePath, $this->readGeneratedImageBytes($referenceUrl)) === false) {
+                        throw new RuntimeException('Unable to prepare the confirmed character reference image.');
+                    }
+                    $referencePaths[] = $referencePath;
+                    $referenceFiles[] = new UploadedFile($referencePath, 'character-identity-reference-'.($index + 1).'.png', 'image/png', null, true);
+                }
+                $request->files->set('images', $referenceFiles);
+            }
+
             [$limit, $policy] = $gateway->prepareAccess($apiKey, $requestType, $request->input('model'), $request);
             $response = $requestType === 'image_edit'
                 ? $gateway->forwardImageEdit($request, $policy)
@@ -280,8 +295,10 @@ class ImageStudioController extends Controller
                 ],
             ], 503);
         } finally {
-            if (is_string($referencePath) && is_file($referencePath)) {
-                @unlink($referencePath);
+            foreach ($referencePaths as $referencePath) {
+                if (is_string($referencePath) && is_file($referencePath)) {
+                    @unlink($referencePath);
+                }
             }
         }
     }

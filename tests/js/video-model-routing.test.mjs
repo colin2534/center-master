@@ -17,12 +17,12 @@ test('recommends refinement for opening, strong emotion, and performance shots',
   assert.equal(isRefinementRecommended({ id: 4, emotion: '自然', animationBeats: '小狐狸慢慢抬头，表情从好奇变开心。' }), true);
 });
 
-test('keeps ordinary non-performance shots on wan flash by default', () => {
+test('keeps H3 as the workbench default while retaining wan recommendations', () => {
   const shot = { id: 5, emotion: '自然', animationBeats: '树叶轻轻摆动，画面保持安静。' };
 
   assert.equal(isRefinementRecommended(shot), false);
   assert.equal(recommendedAnimationModel(shot), 'wan2.6-flash');
-  assert.equal(defaultAnimationModel(), 'wan2.6-flash');
+  assert.equal(defaultAnimationModel(), 'minimax-h3-comfy');
 });
 
 test('builds gemini omni flash config with six second duration', () => {
@@ -35,13 +35,20 @@ test('builds gemini omni flash config with six second duration', () => {
   assert.match(config.config.extra_payload_json, /watermark/);
 });
 
+test('honors the selectable four, five, and six second H3 durations', () => {
+  for (const duration of [4, 5, 6]) {
+    const config = buildShotVideoModelConfig('minimax-h3-comfy', { duration });
+    assert.equal(config.duration, duration);
+  }
+});
+
 test('honors requested resolution for both wan and gemini', () => {
   assert.equal(buildShotVideoModelConfig('wan2.6-flash', { resolution: '1080p' }).resolution, '1080p');
   assert.equal(buildShotVideoModelConfig('gemini_omni_flash', { resolution: '1080p' }).resolution, '1080p');
 });
 
 test('exposes human labels for model choices', () => {
-  assert.deepEqual(animationModelOptions.map((item) => item.value), ['wan2.6-flash', 'gemini_omni_flash']);
+  assert.deepEqual(animationModelOptions.map((item) => item.value), ['wan2.6-flash', 'gemini_omni_flash', 'minimax-h3-comfy']);
   assert.equal(animationModelLabel('gemini_omni_flash'), '精修 Gemini Omni Flash（6S）');
 });
 
