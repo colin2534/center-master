@@ -67,7 +67,7 @@ it('routes gpt image 2 through its matching yunwu integration when another image
     Http::assertNotSent(fn ($request) => str_contains($request->url(), 'toapis.example.test'));
 });
 
-it('sends up to three current-shot character references as repeated image fields', function () {
+it('sends the prepared current-shot character reference as a compatible image field', function () {
     AiApiIntegration::query()->updateOrCreate(
         ['category' => AiApiIntegration::CATEGORY_IMAGE, 'is_default' => true],
         [
@@ -101,11 +101,7 @@ it('sends up to three current-shot character references as repeated image fields
         'size' => '1536x1024',
         'response_format' => 'url',
     ]);
-    $request->files->set('images', [
-        UploadedFile::fake()->createWithContent('fox.png', 'fox-reference'),
-        UploadedFile::fake()->createWithContent('rabbit.png', 'rabbit-reference'),
-        UploadedFile::fake()->createWithContent('bird.png', 'bird-reference'),
-    ]);
+    $request->files->set('image', UploadedFile::fake()->createWithContent('shot-characters.png', 'combined-reference'));
 
     $response = app(AiGatewayService::class)->forwardImageEdit($request, $policy);
 
@@ -114,10 +110,9 @@ it('sends up to three current-shot character references as repeated image fields
         $body = $request->body();
 
         return $request->url() === 'https://yunwu.example.test/v1/images/edits'
-            && substr_count($body, 'name="image[]"') === 3
-            && str_contains($body, 'fox.png')
-            && str_contains($body, 'rabbit.png')
-            && str_contains($body, 'bird.png');
+            && substr_count($body, 'name="image"') === 1
+            && ! str_contains($body, 'name="image[]"')
+            && str_contains($body, 'shot-characters.png');
     });
 });
 

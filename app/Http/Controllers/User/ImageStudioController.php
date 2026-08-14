@@ -4,6 +4,7 @@ namespace App\Http\Controllers\User;
 
 use App\Http\Controllers\Controller;
 use App\Models\ImageGenerationTask;
+use App\Services\Media\CharacterReferenceComposer;
 use App\Services\Media\StoryboardImageNormalizer;
 use App\Services\AiGateway\AiGatewayService;
 use App\Services\ApiKeyProvisioner;
@@ -19,7 +20,7 @@ use Throwable;
 
 class ImageStudioController extends Controller
 {
-    public function generate(Request $request, AiGatewayService $gateway, ApiKeyProvisioner $provisioner): JsonResponse
+    public function generate(Request $request, AiGatewayService $gateway, ApiKeyProvisioner $provisioner, CharacterReferenceComposer $referenceComposer): JsonResponse
     {
         $validated = $request->validate([
             'prompt' => 'required|string|min:5|max:5000',
@@ -99,16 +100,16 @@ class ImageStudioController extends Controller
         try {
             @set_time_limit(300);
             if (count($referenceUrls) > 0) {
-                $referenceFiles = [];
-                foreach ($referenceUrls as $index => $referenceUrl) {
-                    $referencePath = tempnam(sys_get_temp_dir(), 'storybook-character-');
-                    if (! is_string($referencePath) || file_put_contents($referencePath, $this->readGeneratedImageBytes($referenceUrl)) === false) {
-                        throw new RuntimeException('Unable to prepare the confirmed character reference image.');
-                    }
-                    $referencePaths[] = $referencePath;
-                    $referenceFiles[] = new UploadedFile($referencePath, 'character-identity-reference-'.($index + 1).'.png', 'image/png', null, true);
+                $referenceBytes = [];
+                foreach ($referenceUrls as $referenceUrl) {
+                    $referenceBytes[] = $this->readGeneratedImageBytes($referenceUrl);
                 }
-                $request->files->set('images', $referenceFiles);
+                $referencePath = tempnam(sys_get_temp_dir(), 'storybook-character-');
+                if (! is_string($referencePath) || file_put_contents($referencePath, $referenceComposer->compose($referenceBytes)) === false) {
+                    throw new RuntimeException('Unable to prepare the confirmed character reference image.');
+                }
+                $referencePaths[] = $referencePath;
+                $request->files->set('image', new UploadedFile($referencePath, 'current-shot-character-references.png', 'image/png', null, true));
             }
 
             [$limit, $policy] = $gateway->prepareAccess($apiKey, $requestType, $request->input('model'), $request);

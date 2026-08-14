@@ -81,18 +81,6 @@ class AiGatewayService
             ->withToken($this->integrationApiKey($integration, $this->imageProviderFallbackKey($integration)))
             ->withHeaders(['Expect' => '']);
 
-        $images = $request->file('images', []);
-        if (! is_array($images)) {
-            $images = [$images];
-        }
-        foreach (array_slice(array_filter($images), 0, 3) as $file) {
-            $client = $client->attach(
-                'image[]',
-                file_get_contents($file->getRealPath()),
-                $file->getClientOriginalName()
-            );
-        }
-
         foreach (['image', 'mask'] as $field) {
             if ($request->hasFile($field)) {
                 $file = $request->file($field);
@@ -104,7 +92,7 @@ class AiGatewayService
             }
         }
 
-        $payload = $request->except(['image', 'images', 'mask', 'model']);
+        $payload = $request->except(['image', 'mask', 'model']);
         $payload['model'] = $policy->upstream_model;
 
         return $client->post($url, $payload);
