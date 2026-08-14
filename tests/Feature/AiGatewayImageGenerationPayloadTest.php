@@ -101,6 +101,9 @@ it('sends the prepared current-shot character reference as a compatible image fi
         'size' => '1536x1024',
         'response_format' => 'url',
     ]);
+    // Validation reads and caches the original empty upload bag before the controller
+    // prepares its generated character reference file.
+    $request->allFiles();
     $request->files->set('image', UploadedFile::fake()->createWithContent('shot-characters.png', 'combined-reference'));
 
     $response = app(AiGatewayService::class)->forwardImageEdit($request, $policy);

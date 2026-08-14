@@ -83,7 +83,9 @@ class AiGatewayService
 
         $multipart = [];
         foreach (['image', 'mask'] as $field) {
-            $file = $request->file($field);
+            // The controller creates reference files after validation has cached
+            // Request::allFiles(), so read the live Symfony FileBag directly.
+            $file = $request->files->get($field);
             if (! $file) continue;
             $multipart[] = [
                 'name' => $field,
