@@ -563,6 +563,10 @@ class AiGatewayService
         if ($proxy !== '') {
             $options['proxy'] = $proxy;
             $options['curl'][CURLOPT_NOPROXY] = '';
+            $options['curl'][CURLOPT_HTTP_VERSION] = CURL_HTTP_VERSION_1_1;
+            $options['curl'][CURLOPT_TCP_KEEPALIVE] = 1;
+            $options['curl'][CURLOPT_TCP_KEEPIDLE] = 30;
+            $options['curl'][CURLOPT_TCP_KEEPINTVL] = 15;
         } else {
             $options['curl'][CURLOPT_NOPROXY] = $imageHost;
         }

@@ -60,6 +60,13 @@ type CharacterCard = {
   personality: string;
   notes: string;
   seriesDefault?: boolean;
+  identitySheetUrl?: string;
+  identitySheetApproved?: boolean;
+  identitySheetLoading?: boolean;
+  identitySheetError?: string;
+  identitySheetTaskId?: string;
+  identitySheetTaskStatus?: string;
+  identitySheetRefreshing?: boolean;
 };
 
 type AssetCard = {
@@ -448,6 +455,13 @@ function addAsset(tab: AssetTab = activeAssetTab.value) {
       personality: '请填写性格和表演特点。',
       notes: '',
       seriesDefault: false,
+      identitySheetUrl: '',
+      identitySheetApproved: false,
+      identitySheetLoading: false,
+      identitySheetError: '',
+      identitySheetTaskId: '',
+      identitySheetTaskStatus: '',
+      identitySheetRefreshing: false,
     });
   } else {
     const item: AssetCard = {
@@ -1238,6 +1252,122 @@ function currentShotAssetSummary(shot: Partial<Pick<Shot, 'linkedAssets' | 'engl
   ].filter(Boolean).join('\n\n');
 }
 
+function charactersForShot(shot: Partial<Pick<Shot, 'linkedAssets' | 'english' | 'scene' | 'prompt' | 'storyFact' | 'animationBeats'>>) {
+  const source = shotAssetSource(shot);
+  return characters.value.filter((item) => assetAppearsInCurrentShot(item, source));
+}
+
+function approvedCharacterReferenceForShot(shot: Partial<Pick<Shot, 'linkedAssets' | 'english' | 'scene' | 'prompt' | 'storyFact' | 'animationBeats'>>) {
+  return charactersForShot(shot).find((item) => item.identitySheetApproved && item.identitySheetUrl)?.identitySheetUrl || '';
+}
+
+function characterIdentityPrompt(item: CharacterCard) {
+  return [
+    '生成一张儿童动画角色四视图身份设定表，横向四栏排布，四栏必须是完全同一个角色。',
+    '从左到右依次为：正脸头肩特写、全身正面、全身侧面、全身背面。',
+    '四个视图必须严格保持相同的头身比例、体型胖瘦、脸型、五官间距、毛色或肤色、发型、服装款式、服装颜色、鞋子和配饰。',
+    '角色保持自然站姿和中性友好表情，不做剧情动作；背景使用干净的浅灰白纯色，不放场景、道具、文字、标注、边框、logo或水印。',
+    `角色名称：${item.name}`,
+    `角色身份：${item.role}`,
+    `固定外观：${item.visual}`,
+    `性格气质：${item.personality}`,
+    item.notes ? `补充约束：${item.notes}` : '',
+    `统一视觉风格：${styleAnchor.value}`,
+    '这张图是后续所有分镜的角色身份锁定依据，优先保证角色可辨识度和跨视图一致性，不要生成四个不同角色。',
+  ].filter(Boolean).join('\n');
+}
+
+function markCharacterIdentityEdited(item: CharacterCard) {
+  item.identitySheetApproved = false;
+  persistAssetEdits();
+}
+
+async function generateCharacterIdentitySheet(item: CharacterCard) {
+  if (item.identitySheetLoading) return;
+  if (item.identitySheetTaskStatus === 'uncertain' && !item.identitySheetUrl) {
+    const confirmed = window.confirm('上一条四视图请求的返回连接已中断，重新生成可能再次产生费用。请先点击“刷新结果”；确认仍要重新生成吗？');
+    if (!confirmed) return;
+  }
+  item.identitySheetLoading = true;
+  item.identitySheetError = '';
+  item.identitySheetApproved = false;
+  const clientRequestId = createClientRequestId();
+  item.identitySheetTaskId = clientRequestId;
+  item.identitySheetTaskStatus = 'processing';
+  saveDraft(false);
+
+  try {
+    const response = await fetch('/user/image-studio/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        prompt: characterIdentityPrompt(item),
+        model: imageModel.value,
+        size: '1536x1024',
+        quality: imageQuality.value,
+        response_format: 'url',
+        client_request_id: clientRequestId,
+        aspect_ratio: '16:9',
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    item.identitySheetTaskId = data.data?.client_request_id || clientRequestId;
+    item.identitySheetTaskStatus = data.data?.result_status || (response.ok ? 'completed' : 'uncertain');
+    if (!response.ok || data.code !== 200) throw new Error(data.msg || '角色四视图生成失败');
+    const image = data.data?.images?.[0];
+    if (!image?.url) throw new Error('角色四视图结果为空');
+    item.identitySheetUrl = image.url;
+    item.identitySheetTaskStatus = 'completed';
+    item.identitySheetApproved = false;
+    showNotice(`${item.name} 四视图已生成，请确认`);
+  } catch (error: any) {
+    item.identitySheetError = error?.message || '角色四视图生成失败，请稍后重试';
+    if (!item.identitySheetTaskStatus || item.identitySheetTaskStatus === 'processing') item.identitySheetTaskStatus = 'uncertain';
+  } finally {
+    item.identitySheetLoading = false;
+    saveDraft(false);
+  }
+}
+
+async function refreshCharacterIdentitySheet(item: CharacterCard) {
+  if (!item.identitySheetTaskId || item.identitySheetRefreshing) return;
+  item.identitySheetRefreshing = true;
+  try {
+    const response = await fetch(`/user/image-studio/results/${encodeURIComponent(item.identitySheetTaskId)}`, {
+      headers: { Accept: 'application/json' },
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.code !== 200) throw new Error(data.msg || '四视图任务查询失败');
+    item.identitySheetTaskStatus = data.data?.status || item.identitySheetTaskStatus;
+    const image = data.data?.images?.[0];
+    if (image?.url) {
+      item.identitySheetUrl = image.url;
+      item.identitySheetError = '';
+      item.identitySheetTaskStatus = 'completed';
+      showNotice(`${item.name} 四视图结果已恢复`);
+    } else {
+      item.identitySheetError = data.msg || '网站暂未保存到可用图片，请不要立即重复生成';
+    }
+  } catch (error: any) {
+    item.identitySheetError = error?.message || '四视图任务查询失败';
+  } finally {
+    item.identitySheetRefreshing = false;
+    saveDraft(false);
+  }
+}
+
+async function generateMissingCharacterIdentitySheets() {
+  const pending = characters.value.filter((item) => !item.identitySheetUrl && !item.identitySheetLoading);
+  for (const item of pending) await generateCharacterIdentitySheet(item);
+}
+
+function approveCharacterIdentitySheet(item: CharacterCard) {
+  if (!item.identitySheetUrl) return;
+  item.identitySheetApproved = true;
+  saveDraft(false);
+  showNotice(`${item.name} 四视图已确认`);
+}
+
 function currentShotAnimationAssetConstraints(shot: Partial<Pick<Shot, 'linkedAssets' | 'english' | 'scene' | 'prompt' | 'storyFact' | 'animationBeats'>>) {
   const assetBlock = currentShotAssetSummary(shot);
 
@@ -1705,6 +1835,13 @@ function normalizeAiCharacters(items: unknown): CharacterCard[] {
       personality: String(source.personality || ''),
       notes: String(source.notes || ''),
       seriesDefault: false,
+      identitySheetUrl: String(source.identitySheetUrl || ''),
+      identitySheetApproved: Boolean(source.identitySheetApproved),
+      identitySheetLoading: false,
+      identitySheetError: '',
+      identitySheetTaskId: String(source.identitySheetTaskId || ''),
+      identitySheetTaskStatus: String(source.identitySheetTaskStatus || ''),
+      identitySheetRefreshing: false,
     };
   }).filter((item) => item.visual.trim() !== '');
 }
@@ -1732,7 +1869,22 @@ function applyAiStoryAssets(rawAssets: unknown) {
   const aiCostumes = normalizeAiAssetCards(assets.costumes, 'costume');
   const defaults = relevantSeriesDefaults(scriptText.value);
 
-  characters.value = mergeAssetsById(defaults?.characters || [], aiCharacters);
+  const previousCharacters = characters.value;
+  const charactersWithPreservedIdentity = aiCharacters.map((item) => {
+    const previous = previousCharacters.find((candidate) => candidate.id === item.id || candidate.name.trim().toLowerCase() === item.name.trim().toLowerCase());
+    if (!previous?.identitySheetUrl) return item;
+    return {
+      ...item,
+      identitySheetUrl: previous.identitySheetUrl,
+      identitySheetApproved: previous.identitySheetApproved,
+      identitySheetLoading: false,
+      identitySheetError: '',
+      identitySheetTaskId: previous.identitySheetTaskId,
+      identitySheetTaskStatus: previous.identitySheetTaskStatus,
+      identitySheetRefreshing: false,
+    };
+  });
+  characters.value = mergeAssetsById(defaults?.characters || [], charactersWithPreservedIdentity);
   scenes.value = mergeAssetsById(defaults?.scenes || [], aiScenes);
   props.value = mergeAssetsById(defaults?.props || [], aiProps);
   costumes.value = mergeAssetsById(defaults?.costumes || [], aiCostumes);
@@ -1981,6 +2133,7 @@ async function rebuildShots(trigger = 'manual') {
     }
     saveDraft(false);
     showNotice('AI 已生成完整故事计划，后续流程和发布素材已更新');
+    void generateMissingCharacterIdentitySheets();
   } catch (error: any) {
     const message = error?.message || 'AI 故事计划生成失败';
     storyPlanError.value = message;
@@ -2065,6 +2218,11 @@ async function generateShotImage(shot: Shot) {
   }
 
   const clientRequestId = createClientRequestId();
+  const characterReferenceUrl = approvedCharacterReferenceForShot(shot);
+  const shotPrompt = [
+    characterReferenceUrl ? '输入参考图是一张角色四视图身份表。请只继承该角色的脸型、五官、头身比例、体型、毛色或肤色、服装和配饰，不要复制四栏排版、纯色背景或设定表构图；请生成下面描述的全新剧情画面。' : '',
+    promptWithCurrentAssetConstraints(shot),
+  ].filter(Boolean).join('\n\n');
   shot.imageTaskId = clientRequestId;
   shot.imageTaskStatus = 'processing';
   shot.imageLoading = true;
@@ -2084,13 +2242,14 @@ async function generateShotImage(shot: Shot) {
       },
       signal: controller.signal,
       body: JSON.stringify({
-        prompt: promptWithCurrentAssetConstraints(shot),
+        prompt: shotPrompt,
         model: imageModel.value,
         size: imageSize.value,
         quality: imageQuality.value,
         response_format: 'url',
         client_request_id: clientRequestId,
         aspect_ratio: videoAspectRatioValue(),
+        reference_url: characterReferenceUrl,
       }),
     });
 
@@ -3261,6 +3420,10 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
               <button class="rounded-xl border border-violet-200 bg-violet-50 px-4 py-2 text-sm font-black text-violet-700 transition hover:bg-violet-100" :disabled="storyPlanning" @click="rebuildShots('manual')">
                 AI 重建完整计划
               </button>
+              <button v-if="activeAssetTab === 'characters'" class="inline-flex items-center gap-2 rounded-xl border border-cyan-200 bg-cyan-50 px-4 py-2 text-sm font-black text-cyan-700 transition hover:bg-cyan-100" @click="generateMissingCharacterIdentitySheets">
+                <Sparkles :size="16" />
+                生成缺失的角色四视图
+              </button>
             </div>
 
             <div v-if="activeAssetTab === 'characters'" class="mt-4 grid gap-4 lg:grid-cols-3">
@@ -3275,9 +3438,38 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                     删除
                   </button>
                 </div>
-                <input v-model="item.name" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-black outline-none" @input="persistAssetEdits" />
-                <textarea v-model="item.visual" rows="3" class="mt-3 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs leading-5 outline-none" @input="persistAssetEdits"></textarea>
-                <textarea v-model="item.personality" rows="2" class="mt-3 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs leading-5 outline-none" @input="persistAssetEdits"></textarea>
+                <input v-model="item.name" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-black outline-none" @input="markCharacterIdentityEdited(item)" />
+                <textarea v-model="item.visual" rows="3" class="mt-3 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs leading-5 outline-none" @input="markCharacterIdentityEdited(item)"></textarea>
+                <textarea v-model="item.personality" rows="2" class="mt-3 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs leading-5 outline-none" @input="markCharacterIdentityEdited(item)"></textarea>
+
+                <div class="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-white">
+                  <div class="flex aspect-video items-center justify-center bg-slate-100">
+                    <Loader2 v-if="item.identitySheetLoading" :size="24" class="animate-spin text-cyan-600" />
+                    <img v-else-if="item.identitySheetUrl" :src="item.identitySheetUrl" :alt="`${item.name} 四视图`" class="h-full w-full object-contain" />
+                    <div v-else class="px-4 text-center text-xs leading-5 text-slate-400">AI 将生成正脸特写、正面、侧面和背面四视图</div>
+                  </div>
+                  <div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 p-3">
+                    <span class="text-xs font-black" :class="item.identitySheetApproved ? 'text-emerald-600' : 'text-amber-600'">
+                      {{ item.identitySheetApproved ? '四视图已确认' : (item.identitySheetUrl ? '四视图待确认' : (item.identitySheetTaskStatus === 'uncertain' ? '返回中断，待刷新' : '四视图待生成')) }}
+                    </span>
+                    <div class="flex gap-2">
+                      <button v-if="item.identitySheetTaskId && !item.identitySheetUrl" class="inline-flex items-center gap-1 rounded-lg border border-cyan-200 bg-cyan-50 px-3 py-2 text-xs font-black text-cyan-700 disabled:opacity-50" :disabled="item.identitySheetRefreshing" @click="refreshCharacterIdentitySheet(item)">
+                        <Loader2 v-if="item.identitySheetRefreshing" :size="14" class="animate-spin" />
+                        <RefreshCw v-else :size="14" />
+                        刷新结果
+                      </button>
+                      <button class="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-700 disabled:opacity-50" :disabled="item.identitySheetLoading" @click="generateCharacterIdentitySheet(item)">
+                        <RefreshCw :size="14" />
+                        {{ item.identitySheetUrl ? '重新生成' : '生成' }}
+                      </button>
+                      <button v-if="item.identitySheetUrl" class="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-black text-white disabled:bg-slate-300" :disabled="item.identitySheetApproved" @click="approveCharacterIdentitySheet(item)">
+                        <CheckCircle2 :size="14" />
+                        {{ item.identitySheetApproved ? '已确认' : '确认' }}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <p v-if="item.identitySheetError" class="mt-2 text-xs leading-5 text-red-600">{{ item.identitySheetError }}</p>
               </article>
             </div>
 

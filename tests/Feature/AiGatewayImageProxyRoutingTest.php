@@ -20,7 +20,9 @@ it('routes yunwu image generation through the configured server proxy', function
     );
 
     expect($options['proxy'] ?? null)->toBe('http://127.0.0.1:7890')
-        ->and(data_get($options, 'curl.'.CURLOPT_NOPROXY))->toBe('');
+        ->and(data_get($options, 'curl.'.CURLOPT_NOPROXY))->toBe('')
+        ->and(data_get($options, 'curl.'.CURLOPT_HTTP_VERSION))->toBe(CURL_HTTP_VERSION_1_1)
+        ->and(data_get($options, 'curl.'.CURLOPT_TCP_KEEPALIVE))->toBe(1);
 });
 
 it('keeps direct yunwu access when no application proxy is configured', function () {

@@ -9,6 +9,7 @@ use App\Services\AiGateway\AiGatewayService;
 use App\Services\ApiKeyProvisioner;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -30,6 +31,7 @@ class ImageStudioController extends Controller
             'response_format' => 'nullable|in:url,b64_json',
             'client_request_id' => 'nullable|uuid',
             'aspect_ratio' => 'nullable|in:16:9,9:16,1:1,3:2,2:3,5:4,4:5,4:3,3:4,21:9,9:21,2:1,1:2',
+            'reference_url' => 'nullable|string|max:10000',
         ], [
             'prompt.required' => '请输入图片提示词',
             'prompt.min' => '图片提示词至少需要 5 个字',
@@ -67,6 +69,8 @@ class ImageStudioController extends Controller
             ], 403);
         }
 
+        $referenceUrl = trim((string) ($validated['reference_url'] ?? ''));
+        $referencePath = null;
         $request->replace([
             'prompt' => trim((string) $validated['prompt']),
             'model' => $validated['model'] ?? config('ai_gateway.default_image_model', 'gpt-image-2'),
@@ -77,15 +81,26 @@ class ImageStudioController extends Controller
             'response_format' => $validated['response_format'] ?? 'url',
         ]);
 
+        if ($referenceUrl !== '') {
+            $referencePath = tempnam(sys_get_temp_dir(), 'storybook-character-');
+            if (! is_string($referencePath) || file_put_contents($referencePath, $this->readGeneratedImageBytes($referenceUrl)) === false) {
+                throw new RuntimeException('Unable to prepare the confirmed character reference image.');
+            }
+            $request->files->set('image', new UploadedFile($referencePath, 'character-identity-reference.png', 'image/png', null, true));
+        }
+
         $startedAt = microtime(true);
         $limit = null;
         $policy = null;
+        $requestType = $referenceUrl !== '' ? 'image_edit' : 'image_generation';
 
         try {
             @set_time_limit(300);
-            [$limit, $policy] = $gateway->prepareAccess($apiKey, 'image_generation', $request->input('model'), $request);
-            $response = $gateway->forwardImageGeneration($request, $policy);
-            $log = $gateway->recordResult($request, $apiKey, $limit, $policy, 'image_generation', '/user/image-studio/generate', $startedAt, $response);
+            [$limit, $policy] = $gateway->prepareAccess($apiKey, $requestType, $request->input('model'), $request);
+            $response = $requestType === 'image_edit'
+                ? $gateway->forwardImageEdit($request, $policy)
+                : $gateway->forwardImageGeneration($request, $policy);
+            $log = $gateway->recordResult($request, $apiKey, $limit, $policy, $requestType, '/user/image-studio/generate', $startedAt, $response);
 
             if (!$response->successful()) {
                 $errorMessage = $this->extractImageErrorMessage($response->json(), $response->body());
@@ -217,7 +232,7 @@ class ImageStudioController extends Controller
             ]);
         } catch (RuntimeException $e) {
             if ($limit && $policy) {
-                $gateway->recordResult($request, $apiKey, $limit, $policy, 'image_generation', '/user/image-studio/generate', $startedAt, null, $e->getMessage());
+                $gateway->recordResult($request, $apiKey, $limit, $policy, $requestType, '/user/image-studio/generate', $startedAt, null, $e->getMessage());
             }
 
             $status = $this->runtimeImageFailureStatus($e->getMessage());
@@ -264,6 +279,10 @@ class ImageStudioController extends Controller
                     'result_status' => 'uncertain',
                 ],
             ], 503);
+        } finally {
+            if (is_string($referencePath) && is_file($referencePath)) {
+                @unlink($referencePath);
+            }
         }
     }
 
