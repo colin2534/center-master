@@ -81,21 +81,28 @@ class AiGatewayService
             ->withToken($this->integrationApiKey($integration, $this->imageProviderFallbackKey($integration)))
             ->withHeaders(['Expect' => '']);
 
+        $multipart = [];
         foreach (['image', 'mask'] as $field) {
-            if ($request->hasFile($field)) {
-                $file = $request->file($field);
-                $client = $client->attach(
-                    $field,
-                    file_get_contents($file->getRealPath()),
-                    $file->getClientOriginalName()
-                );
-            }
+            $file = $request->file($field);
+            if (! $file) continue;
+            $multipart[] = [
+                'name' => $field,
+                'contents' => file_get_contents($file->getRealPath()),
+                'filename' => $file->getClientOriginalName(),
+            ];
         }
 
         $payload = $request->except(['image', 'mask', 'model']);
         $payload['model'] = $policy->upstream_model;
+        foreach ($payload as $name => $value) {
+            if ($value === null) continue;
+            $multipart[] = [
+                'name' => $name,
+                'contents' => is_scalar($value) ? (string) $value : json_encode($value, JSON_UNESCAPED_UNICODE),
+            ];
+        }
 
-        return $client->post($url, $payload);
+        return $client->asMultipart()->send('POST', $url, ['multipart' => $multipart]);
     }
 
     public function forwardImageGeneration(Request $request, AiGatewayModelPolicy $policy): Response

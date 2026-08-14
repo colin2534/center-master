@@ -110,6 +110,7 @@ it('sends the prepared current-shot character reference as a compatible image fi
         $body = $request->body();
 
         return $request->url() === 'https://yunwu.example.test/v1/images/edits'
+            && str_starts_with((string) $request->header('Content-Type')[0], 'multipart/form-data; boundary=')
             && substr_count($body, 'name="image"') === 1
             && ! str_contains($body, 'name="image[]"')
             && str_contains($body, 'shot-characters.png');
