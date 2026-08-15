@@ -61,7 +61,7 @@ return [
         [
             'model' => 'gpt-image-2',
             'label' => 'GPT Image 2',
-            'provider' => 'yunwu',
+            'provider' => 'openlux',
             'upstream_model' => 'gpt-image-2',
             'type' => 'image',
             'visible' => true,

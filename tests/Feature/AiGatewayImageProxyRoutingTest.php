@@ -55,11 +55,14 @@ it('builds the default image integration from openlux settings', function () {
 
     $image = collect(AiApiIntegration::defaultDefinitions())
         ->firstWhere('category', AiApiIntegration::CATEGORY_IMAGE);
+    $model = collect(config('ai_gateway.model_catalog'))
+        ->firstWhere('model', 'gpt-image-2');
 
     expect($image['name'])->toBe('OpenLux GPT Image 2')
         ->and($image['provider'])->toBe('openlux')
         ->and($image['base_url'])->toBe('https://api.openlux.ai/v1')
-        ->and($image['api_key'])->toBe('openlux-test-key');
+        ->and($image['api_key'])->toBe('openlux-test-key')
+        ->and($model['provider'])->toBe('openlux');
 });
 
 it('keeps direct yunwu access when no application proxy is configured', function () {
