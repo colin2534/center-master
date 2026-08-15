@@ -258,6 +258,13 @@ function uid(prefix: string) {
   return `${prefix}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
+function clientRequestId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return '10000000-1000-4000-8000-'.concat(Math.random().toString(16).slice(2, 14).padEnd(12, '0'));
+}
+
 function showNotice(message: string) {
   notice.value = message;
   window.setTimeout(() => {
@@ -548,8 +555,8 @@ async function generateCharacterIdentitySheet(asset: AssetItem) {
   asset.identitySheetLoading = true;
   asset.identitySheetError = '';
   asset.identitySheetApproved = false;
-  const clientRequestId = uid('lead-character-sheet');
-  asset.identitySheetTaskId = clientRequestId;
+  const requestId = clientRequestId();
+  asset.identitySheetTaskId = requestId;
   asset.identitySheetTaskStatus = 'processing';
   saveDraft(false);
 
@@ -563,12 +570,12 @@ async function generateCharacterIdentitySheet(asset: AssetItem) {
         size: '1536x1024',
         quality: 'medium',
         response_format: 'url',
-        client_request_id: clientRequestId,
+        client_request_id: requestId,
         aspect_ratio: '16:9',
       }),
     });
     const data = await response.json().catch(() => ({}));
-    asset.identitySheetTaskId = data.data?.client_request_id || clientRequestId;
+    asset.identitySheetTaskId = data.data?.client_request_id || requestId;
     asset.identitySheetTaskStatus = data.data?.result_status || (response.ok ? 'completed' : 'uncertain');
     if (!response.ok || data.code !== 200) throw new Error(data.msg || '角色四视图生成失败');
     const image = data.data?.images?.[0];
