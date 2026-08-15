@@ -63,6 +63,13 @@ type AssetItem = {
   aliases: string;
   imageUrl: string;
   locked: boolean;
+  identitySheetUrl?: string;
+  identitySheetApproved?: boolean;
+  identitySheetLoading?: boolean;
+  identitySheetError?: string;
+  identitySheetTaskId?: string;
+  identitySheetTaskStatus?: string;
+  identitySheetRefreshing?: boolean;
 };
 
 type ShotItem = {
@@ -121,8 +128,8 @@ const isLeadVideo = computed(() => workbenchProps.mode === 'lead-video');
 const storageKey = workbenchProps.mode === 'lead-video' ? 'jingbei_lead_video_studio_draft_v1' : 'jingbei_short_drama_studio_draft_v1';
 
 const textModelOptions = [
-  { label: 'GPT 5.5锛堥粯璁わ級', value: 'gpt-5.5' },
-  { label: 'DeepSeek V4 Fast锛堝揩閫熷閫夛級', value: 'deepseek-v4-fast' },
+  { label: 'GPT 5.5（默认）', value: 'gpt-5.5' },
+  { label: 'DeepSeek V4 Fast（快速备选）', value: 'deepseek-v4-fast' },
 ] as const;
 
 const imageModelOptions = [{ label: 'GPT Image 2', value: 'gpt-image-2' }] as const;
@@ -317,23 +324,36 @@ function normalizeShotFields(shot: any): ShotItem {
   } as ShotItem;
 }
 
+function normalizeAssetFields(item: any, kind: AssetKind): AssetItem {
+  return {
+    id: String(item?.id || uid(kind)),
+    kind,
+    name: String(item?.name || '').trim(),
+    description: String(item?.description || '').trim(),
+    visual: String(item?.visual || '').trim(),
+    aliases: Array.isArray(item?.aliases) ? item.aliases.join(',') : String(item?.aliases || ''),
+    imageUrl: String(item?.imageUrl || item?.image_url || '').trim(),
+    locked: Boolean(item?.locked),
+    identitySheetUrl: String(item?.identitySheetUrl || ''),
+    identitySheetApproved: Boolean(item?.identitySheetApproved),
+    identitySheetLoading: false,
+    identitySheetError: '',
+    identitySheetTaskId: String(item?.identitySheetTaskId || ''),
+    identitySheetTaskStatus: String(item?.identitySheetTaskStatus || ''),
+    identitySheetRefreshing: false,
+  };
+}
+
 function mapAssets(items: any, kind: AssetKind): AssetItem[] {
   if (!Array.isArray(items)) return [];
-  return items.filter((item) => item && String(item.name || '').trim()).map((item) => ({
-    id: uid(kind),
-    kind,
-    name: String(item.name).trim(),
-    description: String(item.description || '').trim(),
-    visual: String(item.visual || '').trim(),
-    aliases: Array.isArray(item.aliases) ? item.aliases.join(',') : String(item.aliases || ''),
-    imageUrl: '',
-    locked: false,
-  }));
+  return items
+    .filter((item) => item && String(item.name || '').trim())
+    .map((item) => normalizeAssetFields(item, kind));
 }
 
 async function runBreakdown() {
   if (!rawScript.value.trim()) {
-    showNotice(isLeadVideo.value ? '璇峰厛杈撳叆鍗曟潯瑙嗛鑴氭湰' : '璇峰厛杈撳叆绔犺妭姝ｆ枃');
+    showNotice(isLeadVideo.value ? '请先输入单条视频脚本' : '请先输入章节正文');
     return;
   }
   breakdownLoading.value = true;
@@ -448,16 +468,14 @@ function addAsset(kind: AssetKind) {
     prop: '新道具',
     costume: '新服装',
   };
-  const item: AssetItem = {
-    id: uid(kind),
-    kind,
+  const item: AssetItem = normalizeAssetFields({
     name: `${defaults[kind]} ${currentAssets.value.length + 1}`,
     description: '',
     visual: '',
     aliases: '',
     imageUrl: '',
     locked: false,
-  };
+  }, kind);
   if (kind === 'scene') scenes.value.push(item);
   else if (kind === 'prop') props.value.push(item);
   else if (kind === 'costume') costumes.value.push(item);
@@ -499,6 +517,125 @@ function refreshFramePrompt(shot: ShotItem) {
 function refreshVideoPrompt(shot: ShotItem) {
   shot.videoPrompt = buildVideoPrompt(shot.scriptExcerpt, shot.index, shot);
   showNotice('视频提示词已刷新');
+}
+
+function markCharacterIdentityEdited(asset: AssetItem) {
+  if (asset.kind !== 'character') return;
+  asset.identitySheetApproved = false;
+}
+
+function characterIdentityPrompt(asset: AssetItem) {
+  return [
+    '生成一张短视频角色四视图身份设定表，横向四栏排布，四栏必须是完全同一个角色。',
+    '从左到右依次为：正脸头肩特写、全身正面、全身侧面、全身背面。',
+    '四个视图必须严格保持相同的年龄、体型胖瘦、脸型、五官间距、肤色或发色、发型、服装款式、服装颜色、鞋子和配饰。',
+    '角色保持自然站姿和中性友好表情，不做剧情动作；背景使用干净的浅灰白纯色，不放场景、道具、文字、标注、边框、logo 或水印。',
+    `角色名称：${asset.name}`,
+    asset.description ? `角色说明：${asset.description}` : '',
+    asset.visual ? `固定外观：${asset.visual}` : '',
+    asset.aliases ? `别名：${asset.aliases}` : '',
+    `统一视觉风格：${project.value.visualStyle}，${project.value.style}`,
+    '这张图是后续所有分镜的角色身份锁定依据，优先保证角色可辨识度和跨视图一致性，不要生成四个不同角色。',
+  ].filter(Boolean).join('\n');
+}
+
+async function generateCharacterIdentitySheet(asset: AssetItem) {
+  if (asset.identitySheetLoading) return;
+  if (asset.identitySheetTaskStatus === 'uncertain' && !asset.identitySheetUrl) {
+    const confirmed = window.confirm('上一条四视图请求的返回连接已中断，重新生成可能再次产生费用。请先点击“刷新结果”；确认仍要重新生成吗？');
+    if (!confirmed) return;
+  }
+  asset.identitySheetLoading = true;
+  asset.identitySheetError = '';
+  asset.identitySheetApproved = false;
+  const clientRequestId = uid('lead-character-sheet');
+  asset.identitySheetTaskId = clientRequestId;
+  asset.identitySheetTaskStatus = 'processing';
+  saveDraft(false);
+
+  try {
+    const response = await fetch('/user/image-studio/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        prompt: characterIdentityPrompt(asset),
+        model: modelSettings.value.imageModel,
+        size: '1536x1024',
+        quality: 'medium',
+        response_format: 'url',
+        client_request_id: clientRequestId,
+        aspect_ratio: '16:9',
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    asset.identitySheetTaskId = data.data?.client_request_id || clientRequestId;
+    asset.identitySheetTaskStatus = data.data?.result_status || (response.ok ? 'completed' : 'uncertain');
+    if (!response.ok || data.code !== 200) throw new Error(data.msg || '角色四视图生成失败');
+    const image = data.data?.images?.[0];
+    if (!image?.url) throw new Error('角色四视图结果为空');
+    asset.identitySheetUrl = image.url;
+    asset.imageUrl = asset.imageUrl || image.url;
+    asset.identitySheetTaskStatus = 'completed';
+    showNotice(`${asset.name} 四视图已生成，请确认`);
+  } catch (error: any) {
+    asset.identitySheetError = error?.message || '角色四视图生成失败，请稍后重试';
+    if (!asset.identitySheetTaskStatus || asset.identitySheetTaskStatus === 'processing') asset.identitySheetTaskStatus = 'uncertain';
+  } finally {
+    asset.identitySheetLoading = false;
+    saveDraft(false);
+  }
+}
+
+async function refreshCharacterIdentitySheet(asset: AssetItem) {
+  if (!asset.identitySheetTaskId || asset.identitySheetRefreshing) return;
+  asset.identitySheetRefreshing = true;
+  try {
+    const response = await fetch(`/user/image-studio/results/${encodeURIComponent(asset.identitySheetTaskId)}`, {
+      headers: { Accept: 'application/json' },
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.code !== 200) throw new Error(data.msg || '四视图任务查询失败');
+    asset.identitySheetTaskStatus = data.data?.status || asset.identitySheetTaskStatus;
+    const image = data.data?.images?.[0];
+    if (image?.url) {
+      asset.identitySheetUrl = image.url;
+      asset.imageUrl = asset.imageUrl || image.url;
+      asset.identitySheetError = '';
+      asset.identitySheetTaskStatus = 'completed';
+      showNotice(`${asset.name} 四视图结果已恢复`);
+    } else {
+      asset.identitySheetError = data.msg || '网站暂未保存到可用图片，请不要立即重复生成';
+    }
+  } catch (error: any) {
+    asset.identitySheetError = error?.message || '四视图任务查询失败';
+  } finally {
+    asset.identitySheetRefreshing = false;
+    saveDraft(false);
+  }
+}
+
+async function generateMissingCharacterIdentitySheets() {
+  const pending = characters.value.filter((item) => !item.identitySheetUrl && !item.identitySheetLoading);
+  for (const item of pending) await generateCharacterIdentitySheet(item);
+}
+
+function approveCharacterIdentitySheet(asset: AssetItem) {
+  if (!asset.identitySheetUrl) return;
+  asset.identitySheetApproved = true;
+  asset.imageUrl = asset.imageUrl || asset.identitySheetUrl;
+  saveDraft(false);
+  showNotice(`${asset.name} 四视图已确认`);
+}
+
+function approvedCharacterReferencesForShot(shot: ShotItem) {
+  const names = new Set(shot.linkedCharacters.map((item) => item.trim()).filter(Boolean));
+  return characters.value
+    .filter((asset) => names.has(asset.name) && asset.identitySheetApproved && asset.identitySheetUrl)
+    .map((asset) => asset.identitySheetUrl as string);
+}
+
+function videoReferenceImagesForShot(shot: ShotItem) {
+  return [...new Set([...approvedCharacterReferencesForShot(shot), ...shot.referenceUrls])];
 }
 
 function simulateImageTask(shot: ShotItem) {
@@ -562,7 +699,7 @@ async function simulateVideoTask(shot: ShotItem) {
       model: modelRoute.model,
       model_config: modelRoute.config,
       image_url: imageUrl,
-      reference_images: shot.referenceUrls,
+      reference_images: videoReferenceImagesForShot(shot),
       prompt: `${shot.videoPrompt}\n\n${modelSettings.value.defaultPrompt}`,
       aspect_ratio: project.value.defaultVideoRatio,
       duration: modelRoute.duration,
@@ -605,30 +742,30 @@ function productionPackage() {
   return [
     `# ${project.value.name}`,
     '',
-    `椤圭洰璇存槑锛?{project.value.description}`,
-    `瑙嗚椋庢牸锛?{project.value.visualStyle} / ${project.value.style}`,
-    `姣斾緥锛?{project.value.defaultVideoRatio}`,
+    `项目说明：${project.value.description}`,
+    `视觉风格：${project.value.visualStyle} / ${project.value.style}`,
+    `画面比例：${project.value.defaultVideoRatio}`,
     '',
-    isLeadVideo.value ? '## 鍗曟潯瑙嗛鑴氭湰' : '## 绔犺妭鑴氭湰',
-    `鏍囬锛?{chapterTitle.value}`,
+    isLeadVideo.value ? '## 单条视频脚本' : '## 章节脚本',
+    `标题：${chapterTitle.value}`,
     rawScript.value,
     '',
-    '## 璧勪骇',
+    '## 资产',
     ...[...characters.value, ...scenes.value, ...props.value, ...costumes.value].map(
-      (item) => `- [${item.kind}] ${item.name}锛?{item.description || item.visual}`,
+      (item) => `- [${item.kind}] ${item.name}：${item.description || item.visual}${item.identitySheetApproved && item.identitySheetUrl ? `\n  四视图：${item.identitySheetUrl}` : ''}`,
     ),
     '',
-    '## 鍒嗛暅',
+    '## 分镜',
     ...shots.value.map(
       (shot) =>
-        `${shot.index}. ${shot.title} / ${shot.status}\n鍙拌瘝锛?{shot.scriptExcerpt}\n鍔ㄤ綔锛?{shot.actionBeats}\n棣栧抚鎻愮ず璇嶏細${shot.framePrompt}\n瑙嗛鎻愮ず璇嶏細${shot.videoPrompt}`,
+        `${shot.index}. ${shot.title} / ${shot.status}\n台词/脚本：${shot.scriptExcerpt}\n动作：${shot.actionBeats}\n运镜：${shot.cameraMovement}\n转场：${shot.transitionDesign}\n首帧提示词：${shot.framePrompt}\n视频提示词：${shot.videoPrompt}`,
     ),
   ].join('\n');
 }
 
 async function copyPackage() {
   await navigator.clipboard.writeText(productionPackage());
-  showNotice('鐢熶骇鍖呭凡澶嶅埗');
+  showNotice('生产包已复制');
 }
 
 function saveDraft(withNotice = true) {
@@ -663,10 +800,10 @@ function normalizeModelSettings(value: any) {
   };
   const textValues = textModelOptions.map((item) => item.value);
   const imageValues = imageModelOptions.map((item) => item.value);
-const videoValues = videoModelOptions.map((item) => item.value);
+  const videoValues = videoModelOptions.map((item) => item.value);
 
   if (settings.textModel === 'deepseek-chat') settings.textModel = 'deepseek-v4-fast';
-  if (settings.videoModel === 'wan2.5 / happyhorse 澶囬€?' || settings.videoModel === 'happyhorse-1.0-video-edit') settings.videoModel = H3_COMFY_MODEL;
+  if (settings.videoModel === 'wan2.5 / happyhorse 备选' || settings.videoModel === 'happyhorse-1.0-video-edit') settings.videoModel = H3_COMFY_MODEL;
 
   return {
     ...settings,
@@ -769,10 +906,10 @@ function loadDraft() {
     activeStage.value = data.activeStage ?? activeStage.value;
     assetTab.value = data.assetTab ?? assetTab.value;
     selectedShotId.value = data.selectedShotId ?? selectedShotId.value;
-    characters.value = Array.isArray(data.characters) ? data.characters : characters.value;
-    scenes.value = Array.isArray(data.scenes) ? data.scenes : scenes.value;
-    props.value = Array.isArray(data.props) ? data.props : props.value;
-    costumes.value = Array.isArray(data.costumes) ? data.costumes : costumes.value;
+    characters.value = Array.isArray(data.characters) ? data.characters.map((item: any) => normalizeAssetFields(item, 'character')) : characters.value;
+    scenes.value = Array.isArray(data.scenes) ? data.scenes.map((item: any) => normalizeAssetFields(item, 'scene')) : scenes.value;
+    props.value = Array.isArray(data.props) ? data.props.map((item: any) => normalizeAssetFields(item, 'prop')) : props.value;
+    costumes.value = Array.isArray(data.costumes) ? data.costumes.map((item: any) => normalizeAssetFields(item, 'costume')) : costumes.value;
     shots.value = Array.isArray(data.shots) ? data.shots.map(normalizeShotFields) : shots.value;
     tasks.value = Array.isArray(data.tasks) ? data.tasks : tasks.value;
     modelSettings.value = normalizeModelSettings(data.modelSettings);
@@ -923,7 +1060,7 @@ onMounted(() => {
               </div>
             </div>
             <label>
-              <span class="text-xs font-black text-slate-400">{{ isLeadVideo ? '瑙嗛鏍囬' : '绔犺妭鏍囬' }}</span>
+              <span class="text-xs font-black text-slate-400">{{ isLeadVideo ? '视频标题' : '章节标题' }}</span>
               <input v-model="chapterTitle" class="mt-2 w-full rounded-2xl border border-slate-200 px-4 py-3 text-sm font-bold outline-none focus:border-cyan-300" />
             </label>
             <label class="mt-4 block">
@@ -966,7 +1103,7 @@ onMounted(() => {
                   @click="selectedShotId = shot.id"
                 >
                   <div class="flex items-center justify-between gap-2">
-                    <span class="text-xs font-black text-slate-400">闀滃ご {{ shot.index }}</span>
+                    <span class="text-xs font-black text-slate-400">镜头 {{ shot.index }}</span>
                     <span class="rounded-full px-2 py-1 text-[10px] font-black" :class="shot.status === 'ready' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'">
                       {{ shot.status }}
                     </span>
@@ -979,7 +1116,7 @@ onMounted(() => {
               <div v-if="selectedShot" class="space-y-4">
                 <div class="grid gap-3 md:grid-cols-2">
                   <label>
-                    <span class="text-xs font-black text-slate-400">闀滃ご鏍囬</span>
+                    <span class="text-xs font-black text-slate-400">镜头标题</span>
                     <input v-model="selectedShot.title" class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm font-bold outline-none focus:border-cyan-300" />
                   </label>
                   <label>
@@ -1057,10 +1194,20 @@ onMounted(() => {
                   <p class="mt-1 text-xs text-slate-400">角色、场景、道具、服装统一管理，降低跨镜头漂移。</p>
                 </div>
               </div>
-              <button class="inline-flex items-center gap-2 rounded-xl bg-cyan-600 px-4 py-3 text-sm font-black text-white" @click="addAsset(assetTab)">
-                <Plus :size="16" />
-                新增{{ assetTabs.find((item) => item.key === assetTab)?.label }}
-              </button>
+              <div class="flex flex-wrap gap-2">
+                <button
+                  v-if="assetTab === 'character'"
+                  class="inline-flex items-center gap-2 rounded-xl border border-cyan-200 bg-cyan-50 px-4 py-3 text-sm font-black text-cyan-700"
+                  @click="generateMissingCharacterIdentitySheets"
+                >
+                  <ScanFace :size="16" />
+                  生成缺失四视图
+                </button>
+                <button class="inline-flex items-center gap-2 rounded-xl bg-cyan-600 px-4 py-3 text-sm font-black text-white" @click="addAsset(assetTab)">
+                  <Plus :size="16" />
+                  新增{{ assetTabs.find((item) => item.key === assetTab)?.label }}
+                </button>
+              </div>
             </div>
             <div class="mb-4 flex flex-wrap gap-2">
               <button v-for="tab in assetTabs" :key="tab.key" class="rounded-xl px-4 py-2 text-sm font-black" :class="assetTab === tab.key ? 'bg-cyan-600 text-white' : 'bg-slate-100 text-slate-500'" @click="assetTab = tab.key">
@@ -1070,29 +1217,64 @@ onMounted(() => {
             <div class="grid gap-4 lg:grid-cols-2">
               <article v-for="asset in currentAssets" :key="asset.id" class="rounded-2xl border border-slate-100 bg-slate-50 p-4">
                 <div class="mb-3 flex items-center justify-between gap-3">
-                  <input v-model="asset.name" class="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-black outline-none focus:border-cyan-300" />
+                  <input v-model="asset.name" class="min-w-0 flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-black outline-none focus:border-cyan-300" @input="markCharacterIdentityEdited(asset)" />
                   <button class="rounded-xl bg-white p-2 text-red-500 disabled:text-slate-300" :disabled="asset.locked" @click="deleteAsset(asset.kind, asset.id)">
                     <Trash2 :size="16" />
                   </button>
                 </div>
                 <div class="grid gap-3 md:grid-cols-2">
                   <label>
-                    <span class="text-xs font-black text-slate-400">鍒悕</span>
-                    <input v-model="asset.aliases" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-cyan-300" />
+                    <span class="text-xs font-black text-slate-400">别名</span>
+                    <input v-model="asset.aliases" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-cyan-300" @input="markCharacterIdentityEdited(asset)" />
                   </label>
                   <label>
-                    <span class="text-xs font-black text-slate-400">鍥剧墖 URL</span>
+                    <span class="text-xs font-black text-slate-400">图片 URL</span>
                     <input v-model="asset.imageUrl" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-cyan-300" />
                   </label>
                 </div>
                 <label class="mt-3 block">
                   <span class="text-xs font-black text-slate-400">描述</span>
-                  <textarea v-model="asset.description" rows="2" class="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm leading-6 outline-none focus:border-cyan-300"></textarea>
+                  <textarea v-model="asset.description" rows="2" class="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm leading-6 outline-none focus:border-cyan-300" @input="markCharacterIdentityEdited(asset)"></textarea>
                 </label>
                 <label class="mt-3 block">
                   <span class="text-xs font-black text-slate-400">视觉设定</span>
-                  <textarea v-model="asset.visual" rows="2" class="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm leading-6 outline-none focus:border-cyan-300"></textarea>
+                  <textarea v-model="asset.visual" rows="2" class="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm leading-6 outline-none focus:border-cyan-300" @input="markCharacterIdentityEdited(asset)"></textarea>
                 </label>
+                <div v-if="asset.kind === 'character'" class="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-white">
+                  <div class="flex aspect-video items-center justify-center bg-slate-100">
+                    <Loader2 v-if="asset.identitySheetLoading" :size="24" class="animate-spin text-cyan-600" />
+                    <img v-else-if="asset.identitySheetUrl" :src="asset.identitySheetUrl" :alt="`${asset.name} 四视图`" class="h-full w-full object-contain" />
+                    <div v-else class="px-4 text-center text-xs leading-5 text-slate-400">
+                      AI 将生成正脸特写、正面、侧面和背面四视图，作为后续首帧和 H3 视频的角色参考。
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 p-3">
+                    <span class="text-xs font-black" :class="asset.identitySheetApproved ? 'text-emerald-600' : 'text-amber-600'">
+                      {{ asset.identitySheetApproved ? '四视图已确认' : (asset.identitySheetUrl ? '四视图待确认' : (asset.identitySheetTaskStatus === 'uncertain' ? '返回中断，待刷新' : '四视图待生成')) }}
+                    </span>
+                    <div class="flex flex-wrap gap-2">
+                      <button
+                        v-if="asset.identitySheetTaskId && !asset.identitySheetUrl"
+                        class="inline-flex items-center gap-1 rounded-lg border border-cyan-200 bg-cyan-50 px-3 py-2 text-xs font-black text-cyan-700 disabled:opacity-50"
+                        :disabled="asset.identitySheetRefreshing"
+                        @click="refreshCharacterIdentitySheet(asset)"
+                      >
+                        <Loader2 v-if="asset.identitySheetRefreshing" :size="14" class="animate-spin" />
+                        <RefreshCw v-else :size="14" />
+                        刷新结果
+                      </button>
+                      <button class="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-700 disabled:opacity-50" :disabled="asset.identitySheetLoading" @click="generateCharacterIdentitySheet(asset)">
+                        <RefreshCw :size="14" />
+                        {{ asset.identitySheetUrl ? '重新生成' : '生成' }}
+                      </button>
+                      <button v-if="asset.identitySheetUrl" class="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-black text-white disabled:bg-slate-300" :disabled="asset.identitySheetApproved" @click="approveCharacterIdentitySheet(asset)">
+                        <CheckCircle2 :size="14" />
+                        {{ asset.identitySheetApproved ? '已确认' : '确认' }}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <p v-if="asset.identitySheetError" class="mt-2 text-xs leading-5 text-red-600">{{ asset.identitySheetError }}</p>
               </article>
             </div>
           </section>
@@ -1412,7 +1594,8 @@ onMounted(() => {
             </div>
             <button class="mt-5 inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-3 text-sm font-black text-white" @click="copyPackage">
               <Copy :size="16" />
-              澶嶅埗鍓緫鐢熶骇鍖?            </button>
+              复制剪辑生产包
+            </button>
           </section>
         </main>
       </div>
