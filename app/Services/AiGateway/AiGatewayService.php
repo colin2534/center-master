@@ -641,11 +641,14 @@ class AiGatewayService
             $body['quality'] = 'medium';
         }
 
+        if (in_array($model, ['gpt-image-2', 'gpt-image-2-official'], true)) {
+            unset($body['style'], $body['background']);
+        }
+
         if ($model === 'gpt-image-2-official') {
             $body['model'] = 'gpt-image-2';
             $body['size'] = $this->toapisImageAspectRatio((string) ($body['size'] ?? '1:1'));
             $body['resolution'] = '1k';
-            unset($body['style'], $body['background']);
         }
 
         return array_filter(

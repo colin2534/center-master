@@ -232,6 +232,55 @@ it('keeps auto quality for gpt image 2 generation requests', function () {
     });
 });
 
+it('omits unsupported style fields from gpt image 2 generation requests', function () {
+    AiApiIntegration::query()->updateOrCreate(
+        ['category' => AiApiIntegration::CATEGORY_IMAGE, 'is_default' => true],
+        [
+            'name' => 'Test Image Gateway',
+            'provider' => 'yunwu',
+            'base_url' => 'https://example.test/v1',
+            'api_key' => 'test-key',
+            'model' => 'gpt-image-2',
+            'endpoint_path' => '/images/generations',
+            'enabled' => true,
+        ]
+    );
+
+    $policy = AiGatewayModelPolicy::query()->updateOrCreate(
+        ['model' => 'gpt-image-2'],
+        [
+            'provider' => 'yunwu',
+            'upstream_model' => 'gpt-image-2',
+            'type' => 'image',
+            'enabled' => true,
+            'image_price' => 0.3,
+        ]
+    );
+
+    Http::fake([
+        'example.test/*' => Http::response(['data' => [['url' => 'https://example.test/image.png']]]),
+    ]);
+
+    app(AiGatewayService::class)->forwardImageGeneration(
+        Request::create('/user/image-studio/generate', 'POST', [
+            'prompt' => 'test prompt',
+            'size' => '1536x1024',
+            'quality' => 'medium',
+            'style' => 'vivid',
+            'background' => 'transparent',
+            'response_format' => 'url',
+        ]),
+        $policy
+    );
+
+    Http::assertSent(function ($request) {
+        return $request->url() === 'https://example.test/v1/images/generations'
+            && $request['model'] === 'gpt-image-2'
+            && ! array_key_exists('style', $request->data())
+            && ! array_key_exists('background', $request->data());
+    });
+});
+
 it('returns the primary error when image gateway rejects gpt image 2', function () {
     AiApiIntegration::query()->updateOrCreate(
         ['category' => AiApiIntegration::CATEGORY_IMAGE, 'is_default' => true],
