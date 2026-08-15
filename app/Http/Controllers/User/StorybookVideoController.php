@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AiApiIntegration;
 use App\Models\UserTransaction;
 use App\Models\UserWallet;
+use App\Services\Audio\FishAudioTextMarkup;
 use App\Services\UserActions;
 use App\Services\VoiceBillingService;
 use App\Services\Media\StoryboardImageNormalizer;
@@ -1489,6 +1490,7 @@ class StorybookVideoController extends Controller
                 'image_path' => $imagePath,
                 'english' => trim((string) ($shot['english'] ?? '')),
                 'chinese' => trim((string) ($shot['chinese'] ?? '')),
+                'emotion' => trim((string) ($shot['emotion'] ?? '')),
                 'story_fact' => trim((string) ($shot['story_fact'] ?? $shot['storyFact'] ?? '')),
                 'animation_beats' => trim((string) ($shot['animation_beats'] ?? $shot['animationBeats'] ?? '')),
                 'duration' => max(1.5, min(12, $duration)),
@@ -2373,7 +2375,7 @@ class StorybookVideoController extends Controller
                 continue;
             }
 
-            $text = trim((string) $shot['english']);
+            $text = app(FishAudioTextMarkup::class)->forStorybookShot($shot);
             if ($text === '') {
                 $files[] = '';
                 continue;

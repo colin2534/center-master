@@ -2845,6 +2845,7 @@ function animatedOutputPayload() {
       kind: shot.kind,
       english: shot.english,
       chinese: shot.chinese,
+      emotion: shot.emotion,
       duration: shot.duration,
       image_url: shot.imageUrl,
       video_url: shot.videoUrl,
