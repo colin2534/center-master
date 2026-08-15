@@ -550,6 +550,7 @@ class AiGatewayService
     {
         return match (strtolower(trim((string) ($integration?->provider ?? '')))) {
             'toapis' => (string) config('ai_gateway.toapis_api_key', ''),
+            'openlux' => (string) config('ai_gateway.openlux_image_api_key', ''),
             default => (string) config('ai_gateway.yunwu_api_key', ''),
         };
     }
@@ -565,11 +566,14 @@ class AiGatewayService
             ],
         ];
         $imageHost = strtolower((string) parse_url($url, PHP_URL_HOST));
-        $isYunwu = strtolower(trim((string) ($integration?->provider ?? ''))) === 'yunwu'
+        $provider = strtolower(trim((string) ($integration?->provider ?? '')));
+        $requiresProxy = in_array($provider, ['yunwu', 'openlux'], true)
             || $imageHost === 'yunwu.ai'
-            || str_ends_with($imageHost, '.yunwu.ai');
+            || str_ends_with($imageHost, '.yunwu.ai')
+            || $imageHost === 'openlux.ai'
+            || str_ends_with($imageHost, '.openlux.ai');
 
-        if (! $isYunwu) {
+        if (! $requiresProxy) {
             return $options;
         }
 

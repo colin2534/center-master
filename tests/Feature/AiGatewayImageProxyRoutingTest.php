@@ -25,6 +25,43 @@ it('routes yunwu image generation through the configured server proxy', function
         ->and(data_get($options, 'curl.'.CURLOPT_TCP_KEEPALIVE))->toBe(1);
 });
 
+it('routes openlux image generation through the configured server proxy', function () {
+    config(['ai_gateway.proxy' => 'http://127.0.0.1:7897']);
+
+    $integration = new AiApiIntegration([
+        'provider' => 'openlux',
+        'base_url' => 'https://api.openlux.ai/v1',
+    ]);
+    $method = new ReflectionMethod(AiGatewayService::class, 'imageRequestOptions');
+    $method->setAccessible(true);
+    $options = $method->invoke(
+        app(AiGatewayService::class),
+        'https://api.openlux.ai/v1/images/generations',
+        $integration,
+        180
+    );
+
+    expect($options['proxy'] ?? null)->toBe('http://127.0.0.1:7897')
+        ->and(data_get($options, 'curl.'.CURLOPT_NOPROXY))->toBe('')
+        ->and(data_get($options, 'curl.'.CURLOPT_HTTP_VERSION))->toBe(CURL_HTTP_VERSION_1_1);
+});
+
+it('builds the default image integration from openlux settings', function () {
+    config([
+        'ai_gateway.openlux_image_base_url' => 'https://api.openlux.ai/v1',
+        'ai_gateway.openlux_image_api_key' => 'openlux-test-key',
+        'ai_gateway.default_image_model' => 'gpt-image-2',
+    ]);
+
+    $image = collect(AiApiIntegration::defaultDefinitions())
+        ->firstWhere('category', AiApiIntegration::CATEGORY_IMAGE);
+
+    expect($image['name'])->toBe('OpenLux GPT Image 2')
+        ->and($image['provider'])->toBe('openlux')
+        ->and($image['base_url'])->toBe('https://api.openlux.ai/v1')
+        ->and($image['api_key'])->toBe('openlux-test-key');
+});
+
 it('keeps direct yunwu access when no application proxy is configured', function () {
     config(['ai_gateway.proxy' => '']);
 

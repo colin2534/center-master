@@ -4,6 +4,8 @@ return [
     'yunwu_base_url' => rtrim(env('YUNWU_BASE_URL', env('YUNWU_API_BASE_URL', 'https://yunwu.ai/v1')), '/'),
     'yunwu_api_key' => env('YUNWU_API_KEY'),
     'yunwu_no_proxy' => env('YUNWU_NO_PROXY', 'yunwu.ai,.yunwu.ai'),
+    'openlux_image_base_url' => rtrim(env('OPENLUX_IMAGE_BASE_URL', 'https://api.openlux.ai/v1'), '/'),
+    'openlux_image_api_key' => env('OPENLUX_IMAGE_API_KEY'),
     'proxy' => env('AI_GATEWAY_PROXY', ''),
     'toapis_base_url' => rtrim(env('TOAPIS_BASE_URL', 'https://toapis.com/v1'), '/'),
     'toapis_api_key' => env('TOAPIS_API_KEY'),

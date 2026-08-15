@@ -157,6 +157,8 @@ class AiApiIntegration extends Model
     {
         $yunwuBaseUrl = rtrim((string) config('ai_gateway.yunwu_base_url', 'https://yunwu.ai/v1'), '/');
         $yunwuApiKey = (string) config('ai_gateway.yunwu_api_key', '');
+        $openluxImageBaseUrl = rtrim((string) config('ai_gateway.openlux_image_base_url', 'https://api.openlux.ai/v1'), '/');
+        $openluxImageApiKey = (string) config('ai_gateway.openlux_image_api_key', '');
 
         return [
             [
@@ -171,10 +173,10 @@ class AiApiIntegration extends Model
             ],
             [
                 'category' => self::CATEGORY_IMAGE,
-                'name' => 'Yunwu GPT Image 2',
-                'provider' => 'yunwu',
-                'base_url' => $yunwuBaseUrl,
-                'api_key' => $yunwuApiKey,
+                'name' => 'OpenLux GPT Image 2',
+                'provider' => 'openlux',
+                'base_url' => $openluxImageBaseUrl,
+                'api_key' => $openluxImageApiKey,
                 'model' => (string) config('ai_gateway.default_image_model', 'gpt-image-2'),
                 'endpoint_path' => '/images/generations',
                 'notes' => 'Default image upstream.',
