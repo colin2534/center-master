@@ -189,12 +189,12 @@ const modelSettings = ref({
 
 const promptTemplates = ref([
   {
-    name: '分镜首帧提示词',
-    content: '根据镜头摘要、角色资产、场景资产生成首帧图提示词，突出人物情绪和画面钩子。',
+    name: '画面参考提示词',
+    content: '根据镜头摘要、角色资产、场景资产生成可选首帧或参考图提示词；关键镜头突出人物情绪和画面钩子，普通镜头可直接使用资产参考。',
   },
   {
     name: '视频提示词',
-    content: '根据首帧图和动作节拍生成低幅度自然动作，镜头控制在 3-5 秒，避免夸张变形。',
+    content: '根据角色四视图、场景参考、可选首帧和动作节拍生成自然表演，镜头控制在 3-6 秒，避免夸张变形。',
   },
   {
     name: '一致性检查',
@@ -208,7 +208,7 @@ const stageItems = computed(() => (isLeadVideo.value
       { number: '02', key: 'chapter', label: '线索脚本', icon: FolderOpen },
       { number: '03', key: 'prep', label: '导演分镜', icon: ListChecks },
       { number: '04', key: 'assets', label: '角色与场景资产', icon: Boxes },
-      { number: '05', key: 'studio', label: '分镜首帧', icon: ImageIcon },
+      { number: '05', key: 'studio', label: '画面参考', icon: ImageIcon },
       { number: '06', key: 'performance', label: '表演与运镜', icon: Move3d },
       { number: '07', key: 'voice', label: '多角色配音', icon: AudioLines },
       { number: '08', key: 'lipsync', label: '口型同步', icon: ScanFace },
@@ -289,7 +289,9 @@ function buildVideoPrompt(line: string, index: number, shot?: Partial<ShotItem>)
   const dialogueMode = shot?.shotType === 'dialogue' || Boolean(shot?.dialogue);
   return [
     `第 ${index} 镜视频提示词。`,
-    '保持首帧角色和场景一致，动作自然，时长按镜头设置控制。',
+    isLeadVideo.value
+      ? '保持角色四视图、场景参考和可选首帧一致；如果没有首帧，以参考资产中的角色身份、服装和场景设定为准，动作自然，时长按镜头设置控制。'
+      : '保持首帧角色和场景一致，动作自然，时长按镜头设置控制。',
     `动作节拍：${shot?.actionBeats || (isQuietMoment ? '轻微停顿、低头、眼神变化' : '自然表演、轻微转头、手部小动作')}。`,
     `镜头语言：${shot?.cameraMovement || (index === 1 ? '开场钩子，中近景缓慢推进，快速建立冲突' : '中近景或近景，稳定跟随主体，服务剧情推进')}。`,
     `转场设计：${shot?.transitionDesign || '动作匹配或视线匹配，保持方向连续，不使用花哨模板转场'}。`,
@@ -637,12 +639,39 @@ function approveCharacterIdentitySheet(asset: AssetItem) {
 function approvedCharacterReferencesForShot(shot: ShotItem) {
   const names = new Set(shot.linkedCharacters.map((item) => item.trim()).filter(Boolean));
   return characters.value
-    .filter((asset) => names.has(asset.name) && asset.identitySheetApproved && asset.identitySheetUrl)
-    .map((asset) => asset.identitySheetUrl as string);
+    .filter((asset) => names.has(asset.name))
+    .flatMap((asset) => [
+      asset.identitySheetApproved && asset.identitySheetUrl ? asset.identitySheetUrl : '',
+      asset.imageUrl,
+    ])
+    .map((url) => String(url || '').trim())
+    .filter(Boolean);
+}
+
+function imageAssetReferencesForShot(shot: ShotItem) {
+  const linkedNames = new Set([
+    ...shot.linkedScenes,
+    ...shot.linkedProps,
+    ...shot.linkedCostumes,
+  ].map((item) => item.trim()).filter(Boolean));
+  return [...scenes.value, ...props.value, ...costumes.value]
+    .filter((asset) => linkedNames.has(asset.name))
+    .map((asset) => String(asset.imageUrl || '').trim())
+    .filter(Boolean);
 }
 
 function videoReferenceImagesForShot(shot: ShotItem) {
-  return [...new Set([...approvedCharacterReferencesForShot(shot), ...shot.referenceUrls])];
+  return [...new Set([
+    ...shot.referenceUrls,
+    ...approvedCharacterReferencesForShot(shot),
+    ...imageAssetReferencesForShot(shot),
+  ])];
+}
+
+function firstFrameImageForShot(shot: ShotItem) {
+  const keyframe = String(shot.keyframeUrl || '').trim();
+  if (keyframe && !keyframe.startsWith('mock://')) return keyframe;
+  return videoReferenceImagesForShot(shot)[0] || '';
 }
 
 function simulateImageTask(shot: ShotItem) {
@@ -679,9 +708,11 @@ async function pollVideoTask(task: RuntimeTask, shot: ShotItem, rawTaskId: strin
 }
 
 async function simulateVideoTask(shot: ShotItem) {
-  const imageUrl = String(shot.keyframeUrl || '').trim();
+  const imageUrl = isLeadVideo.value ? firstFrameImageForShot(shot) : String(shot.keyframeUrl || '').trim();
   if (!imageUrl || imageUrl.startsWith('mock://')) {
-    showNotice('请先填入有效的关键帧图片 URL，再创建视频任务');
+    showNotice(isLeadVideo.value
+      ? '请先在 04 确认角色四视图，或在 05 上传关键帧/参考图，再生成视频'
+      : '请先填入有效的关键帧图片 URL，再创建视频任务');
     return;
   }
 
@@ -1291,8 +1322,8 @@ onMounted(() => {
               <div class="flex items-center gap-3">
                 <Clapperboard class="text-cyan-600" :size="22" />
                 <div>
-                  <h2 class="font-black text-slate-950">{{ isLeadVideo ? '分镜首帧' : '分镜工作台' }}</h2>
-                  <p class="mt-1 text-xs text-slate-400">{{ isLeadVideo ? '只确认每个镜头的构图、人物状态、资产一致性和参考图。' : '生成区负责关键帧、参考图、视频提示词和任务创建。' }}</p>
+                  <h2 class="font-black text-slate-950">{{ isLeadVideo ? '画面参考' : '分镜工作台' }}</h2>
+                  <p class="mt-1 text-xs text-slate-400">{{ isLeadVideo ? '默认用已确认角色四视图和场景参考直出视频；关键镜头再生成或上传首帧精修。' : '生成区负责关键帧、参考图、视频提示词和任务创建。' }}</p>
                 </div>
               </div>
               <span class="rounded-full px-3 py-1 text-xs font-black" :class="canEnterStudio ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'">
@@ -1310,16 +1341,30 @@ onMounted(() => {
               <div class="space-y-4">
                 <div class="grid gap-4 md:grid-cols-2">
                   <label class="block">
-                    <span class="text-xs font-black text-slate-400">关键帧 URL</span>
+                    <span class="text-xs font-black text-slate-400">{{ isLeadVideo ? '可选首帧 URL' : '关键帧 URL' }}</span>
                     <input v-model="selectedShot.keyframeUrl" class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-cyan-300" />
                   </label>
                   <label class="block">
-                    <span class="text-xs font-black text-slate-400">参考图 URL，逗号分隔</span>
+                    <span class="text-xs font-black text-slate-400">补充参考图 URL，逗号分隔</span>
                     <input :value="selectedShot.referenceUrls.join(', ')" class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-cyan-300" @input="selectedShot.referenceUrls = ($event.target as HTMLInputElement).value.split(/[,，\\s]+/).map((item) => item.trim()).filter(Boolean)" />
                   </label>
                 </div>
+                <div v-if="isLeadVideo" class="grid gap-3 rounded-2xl border border-cyan-100 bg-cyan-50 p-4 text-xs leading-5 text-cyan-800 md:grid-cols-3">
+                  <div>
+                    <div class="font-black">当前启动图</div>
+                    <p class="mt-1 break-all">{{ firstFrameImageForShot(selectedShot) || '暂无。请先确认角色四视图，或填写首帧/参考图。' }}</p>
+                  </div>
+                  <div>
+                    <div class="font-black">自动参考图</div>
+                    <p class="mt-1">{{ videoReferenceImagesForShot(selectedShot).length }} 张，将随视频提示词一起提交。</p>
+                  </div>
+                  <div>
+                    <div class="font-black">推荐用法</div>
+                    <p class="mt-1">普通镜头走资产直出；开头钩子、变身、强构图镜头再补首帧。</p>
+                  </div>
+                </div>
                 <label class="block">
-                  <span class="text-xs font-black text-slate-400">首帧提示词</span>
+                  <span class="text-xs font-black text-slate-400">{{ isLeadVideo ? '可选首帧/参考图提示词' : '首帧提示词' }}</span>
                   <textarea v-model="selectedShot.framePrompt" rows="5" class="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm leading-6 outline-none focus:border-cyan-300 focus:bg-white"></textarea>
                 </label>
                 <label v-if="!isLeadVideo" class="block">
@@ -1337,7 +1382,7 @@ onMounted(() => {
                   </button>
                   <button class="inline-flex items-center gap-2 rounded-xl bg-cyan-600 px-4 py-3 text-sm font-black text-white" :disabled="selectedShot.status !== 'ready'" @click="simulateImageTask(selectedShot)">
                     <ImageIcon :size="16" />
-                    创建首帧图任务
+                    {{ isLeadVideo ? '生成关键首帧' : '创建首帧图任务' }}
                   </button>
                   <button v-if="!isLeadVideo" class="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-3 text-sm font-black text-white" :disabled="selectedShot.status !== 'ready'" @click="simulateVideoTask(selectedShot)">
                     <PlayCircle :size="16" />
@@ -1390,6 +1435,9 @@ onMounted(() => {
                   <span class="text-xs font-black text-slate-400">视频提示词</span>
                   <textarea v-model="selectedShot.videoPrompt" rows="7" class="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm leading-6 outline-none focus:border-cyan-300 focus:bg-white"></textarea>
                 </label>
+                <p class="rounded-xl bg-cyan-50 px-4 py-3 text-xs font-bold leading-6 text-cyan-700">
+                  线索视频默认走资产直出：优先使用可选首帧，其次使用补充参考图、已确认角色四视图和场景资产图。只有开头钩子、变身、强构图等关键镜头需要先补首帧。
+                </p>
                 <div class="grid gap-3 md:grid-cols-[1fr_auto_auto] md:items-end">
                   <label>
                     <span class="text-xs font-black text-slate-400">生成视频 URL</span>

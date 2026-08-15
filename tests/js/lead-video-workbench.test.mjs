@@ -18,7 +18,7 @@ test('lead video uses a production SOP instead of infrastructure menus', () => {
   for (const number of ['01', '02', '03', '04', '05', '06', '07', '08', '09']) {
     assert.match(source, new RegExp(`number: '${number}'`));
   }
-  for (const label of ['转化目标', '线索脚本', '导演分镜', '角色与场景资产', '分镜首帧', '表演与运镜', '多角色配音', '口型同步', '组装输出']) {
+  for (const label of ['转化目标', '线索脚本', '导演分镜', '角色与场景资产', '画面参考', '表演与运镜', '多角色配音', '口型同步', '组装输出']) {
     assert.match(source, new RegExp(label));
   }
   assert.match(source, /v-for="item in stageItems"/);
@@ -40,4 +40,11 @@ test('dialogue shots have separate voice and lip-sync state', () => {
   assert.match(source, /audio:\s*false/);
   assert.match(source, /\/user\/voice-clone\/tts/);
   assert.match(source, /H3.*无声表演底片/);
+});
+
+test('lead video can generate from asset references without a dedicated first frame', () => {
+  assert.match(source, /function firstFrameImageForShot/);
+  assert.match(source, /videoReferenceImagesForShot\(shot\)\[0\]/);
+  assert.match(source, /普通镜头走资产直出/);
+  assert.match(source, /请先在 04 确认角色四视图/);
 });
