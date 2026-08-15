@@ -1,7 +1,7 @@
 ﻿<script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
 import axios from 'axios';
 import {
+  AudioLines,
   Boxes,
   CheckCircle2,
   ChevronRight,
@@ -14,18 +14,22 @@ import {
   LibraryBig,
   ListChecks,
   Loader2,
+  Move3d,
   PackageCheck,
   PlayCircle,
   Plus,
   RefreshCw,
+  ScanFace,
   Scissors,
   Settings2,
-  Sparkles,
   Trash2,
-  Upload,
+  Volume2,
   Wand2,
 } from 'lucide-vue-next';
-import CopywritingLibraryImporter, { type CopywritingLibraryItem } from '../../components/CopywritingLibraryImporter.vue';
+import { computed, onMounted, ref, watch } from 'vue';
+import CopywritingLibraryImporter from '../../components/CopywritingLibraryImporter.vue';
+import type { CopywritingLibraryItem } from '../../components/CopywritingLibraryImporter.vue';
+import { compileFishAudioTags } from '../../lib/fish-audio-tags.mjs';
 import {
   GEMINI_OMNI_FLASH_MODEL,
   H3_COMFY_MODEL,
@@ -33,10 +37,12 @@ import {
   buildShotVideoModelConfig,
 } from '../../lib/video-model-routing.mjs';
 
-type StageKey = 'project' | 'chapter' | 'prep' | 'assets' | 'studio' | 'tasks' | 'models' | 'editor';
+type StageKey = 'project' | 'chapter' | 'prep' | 'assets' | 'studio' | 'performance' | 'voice' | 'lipsync' | 'tasks' | 'models' | 'editor';
 type AssetKind = 'character' | 'scene' | 'prop' | 'costume';
 type ShotStatus = 'pending' | 'ready';
 type TaskStatus = 'queued' | 'running' | 'success' | 'failed' | 'cancelled';
+type ShotType = 'dialogue' | 'narration' | 'performance' | 'transition';
+type LipSyncStatus = 'pending' | 'ready' | 'not_required';
 
 type StudioProject = {
   name: string;
@@ -81,6 +87,18 @@ type ShotItem = {
   framePrompt: string;
   videoPrompt: string;
   outputVideoUrl: string;
+  shotType: ShotType;
+  speaker: string;
+  emotion: string;
+  cameraMovement: string;
+  transitionDesign: string;
+  voiceId: string;
+  voiceText: string;
+  voiceUrl: string;
+  voiceLoading?: boolean;
+  lipSyncRequired: boolean;
+  lipSyncStatus: LipSyncStatus;
+  lipSyncVideoUrl: string;
 };
 
 type RuntimeTask = {
@@ -92,6 +110,9 @@ type RuntimeTask = {
   startedAt: string;
   result: string;
 };
+
+type VoiceOption = { id: string; title: string };
+type GalleryVoiceOption = { id: number; name: string; voice_id: string; favorite: boolean };
 
 const workbenchProps = withDefaults(defineProps<{
   mode?: 'short-drama' | 'lead-video';
@@ -140,6 +161,8 @@ const notice = ref('');
 const copywritingImporterOpen = ref(false);
 const importedCopywriting = ref<CopywritingLibraryItem | null>(null);
 const breakdownLoading = ref(false);
+const voices = ref<VoiceOption[]>([]);
+const favoriteVoices = ref<GalleryVoiceOption[]>([]);
 
 const characters = ref<AssetItem[]>([]);
 const scenes = ref<AssetItem[]>([]);
@@ -172,16 +195,28 @@ const promptTemplates = ref([
   },
 ]);
 
-const stageItems = computed(() => ([
-  { number: '01', key: 'project', label: '项目总览', icon: LayoutDashboard },
-  { number: '02', key: 'chapter', label: isLeadVideo.value ? '单条视频脚本' : '章节脚本', icon: FolderOpen },
-  { number: '03', key: 'prep', label: '分镜准备', icon: ListChecks },
-  { number: '04', key: 'assets', label: '资产管理', icon: Boxes },
-  { number: '05', key: 'studio', label: '分镜工作台', icon: Clapperboard },
-  { number: '06', key: 'tasks', label: '任务中心', icon: PackageCheck },
-  { number: '07', key: 'models', label: '模型与提示词', icon: Settings2 },
-  { number: '08', key: 'editor', label: '后期剪辑', icon: Scissors },
-] as const));
+const stageItems = computed(() => (isLeadVideo.value
+  ? [
+      { number: '01', key: 'project', label: '转化目标', icon: LayoutDashboard },
+      { number: '02', key: 'chapter', label: '线索脚本', icon: FolderOpen },
+      { number: '03', key: 'prep', label: '导演分镜', icon: ListChecks },
+      { number: '04', key: 'assets', label: '角色与场景资产', icon: Boxes },
+      { number: '05', key: 'studio', label: '分镜首帧', icon: ImageIcon },
+      { number: '06', key: 'performance', label: '表演与运镜', icon: Move3d },
+      { number: '07', key: 'voice', label: '多角色配音', icon: AudioLines },
+      { number: '08', key: 'lipsync', label: '口型同步', icon: ScanFace },
+      { number: '09', key: 'editor', label: '组装输出', icon: Scissors },
+    ]
+  : [
+      { number: '01', key: 'project', label: '项目总览', icon: LayoutDashboard },
+      { number: '02', key: 'chapter', label: '章节脚本', icon: FolderOpen },
+      { number: '03', key: 'prep', label: '分镜准备', icon: ListChecks },
+      { number: '04', key: 'assets', label: '资产管理', icon: Boxes },
+      { number: '05', key: 'studio', label: '分镜工作台', icon: Clapperboard },
+      { number: '06', key: 'tasks', label: '任务中心', icon: PackageCheck },
+      { number: '07', key: 'models', label: '模型与提示词', icon: Settings2 },
+      { number: '08', key: 'editor', label: '后期剪辑', icon: Scissors },
+    ] as const));
 
 const assetTabs = [
   { key: 'character', label: '角色' },
@@ -235,14 +270,51 @@ function buildFramePrompt(line: string, index: number, shot?: ShotItem) {
   ].join('\n');
 }
 
-function buildVideoPrompt(line: string, index: number) {
+function buildVideoPrompt(line: string, index: number, shot?: Partial<ShotItem>) {
   const isQuietMoment = line.includes('沉默') || line.includes('停顿') || line.includes('犹豫');
+  const dialogueMode = shot?.shotType === 'dialogue' || Boolean(shot?.dialogue);
   return [
     `第 ${index} 镜视频提示词。`,
     '保持首帧角色和场景一致，动作自然，时长按镜头设置控制。',
-    `动作节拍：${isQuietMoment ? '轻微停顿、低头、眼神变化' : '自然对话、轻微转头、手部小动作'}。`,
-    `镜头语言：${index === 1 ? '开场钩子，中近景，快速建立冲突' : '中近景或近景，服务剧情推进'}。`,
+    `动作节拍：${shot?.actionBeats || (isQuietMoment ? '轻微停顿、低头、眼神变化' : '自然表演、轻微转头、手部小动作')}。`,
+    `镜头语言：${shot?.cameraMovement || (index === 1 ? '开场钩子，中近景缓慢推进，快速建立冲突' : '中近景或近景，稳定跟随主体，服务剧情推进')}。`,
+    `转场设计：${shot?.transitionDesign || '动作匹配或视线匹配，保持方向连续，不使用花哨模板转场'}。`,
+    dialogueMode
+      ? '本镜头是人物对白镜头：H3 只生成无声表演底片，人物保持正脸或四分之三侧脸，嘴部只做轻微自然待机，不尝试随机说话口型，保留清楚稳定的面部供后续音频驱动口型同步。'
+      : '本镜头不需要精确口型，重点表现姿态、眼神、情绪和镜头运动。',
   ].join('\n');
+}
+
+function inferShotType(shot: any): ShotType {
+  if (String(shot?.dialogue || '').trim()) return 'dialogue';
+  const text = `${shot?.script_excerpt || ''} ${shot?.summary || ''}`;
+  if (/旁白|画外音|解说|narration/i.test(text)) return 'narration';
+  if (/转场|切到|镜头切换|transition/i.test(text)) return 'transition';
+  return 'performance';
+}
+
+function normalizeShotFields(shot: any): ShotItem {
+  const shotType = (['dialogue', 'narration', 'performance', 'transition'] as ShotType[]).includes(shot?.shotType)
+    ? shot.shotType
+    : inferShotType(shot);
+  const lipSyncRequired = typeof shot?.lipSyncRequired === 'boolean' ? shot.lipSyncRequired : shotType === 'dialogue';
+  return {
+    ...shot,
+    shotType,
+    speaker: String(shot?.speaker || shot?.linkedCharacters?.[0] || ''),
+    emotion: String(shot?.emotion || '自然'),
+    cameraMovement: String(shot?.cameraMovement || (Number(shot?.index || 1) === 1
+      ? '中近景缓慢推进，第一秒建立钩子'
+      : '稳定中近景，按角色动作轻微跟随')),
+    transitionDesign: String(shot?.transitionDesign || '动作匹配或视线匹配，保持空间方向连续'),
+    voiceId: String(shot?.voiceId || ''),
+    voiceText: String(shot?.voiceText || shot?.dialogue || (shotType === 'narration' ? shot?.scriptExcerpt : '')),
+    voiceUrl: String(shot?.voiceUrl || ''),
+    voiceLoading: false,
+    lipSyncRequired,
+    lipSyncStatus: shot?.lipSyncStatus || (lipSyncRequired ? 'pending' : 'not_required'),
+    lipSyncVideoUrl: String(shot?.lipSyncVideoUrl || ''),
+  } as ShotItem;
 }
 
 function mapAssets(items: any, kind: AssetKind): AssetItem[] {
@@ -285,7 +357,7 @@ async function runBreakdown() {
       const linkedScenes = Array.isArray(shot.linked_scenes) ? shot.linked_scenes : [];
       const linkedProps = Array.isArray(shot.linked_props) ? shot.linked_props : [];
       const linkedCostumes = Array.isArray(shot.linked_costumes) ? shot.linked_costumes : [];
-      const item: ShotItem = {
+      const item = normalizeShotFields({
         id: uid('shot'), index: index + 1, title: String(shot.title || `镜头 ${index + 1}`),
         scriptExcerpt: String(shot.script_excerpt || ''), summary: String(shot.summary || ''),
         duration: Number(shot.duration || 4), actionBeats: String(shot.action_beats || ''),
@@ -294,9 +366,16 @@ async function runBreakdown() {
         candidateDialogue: shot.dialogue ? [String(shot.dialogue)] : [], ignoredCandidates: [], status: 'pending',
         keyframeUrl: '', referenceUrls: [], framePrompt: String(shot.frame_prompt || ''),
         videoPrompt: String(shot.video_prompt || ''), outputVideoUrl: '',
-      };
+        shotType: shot.shot_type,
+        speaker: shot.speaker,
+        emotion: shot.emotion,
+        cameraMovement: shot.camera_movement,
+        transitionDesign: shot.transition_design,
+        voiceText: shot.voice_text,
+        lipSyncRequired: shot.lip_sync_required,
+      });
       if (!item.framePrompt) item.framePrompt = buildFramePrompt(item.scriptExcerpt, item.index, item);
-      if (!item.videoPrompt) item.videoPrompt = buildVideoPrompt(item.scriptExcerpt, item.index);
+      if (!item.videoPrompt) item.videoPrompt = buildVideoPrompt(item.scriptExcerpt, item.index, item);
       return item;
     });
     if (!shots.value.length) throw new Error('AI 未返回有效分镜');
@@ -418,7 +497,7 @@ function refreshFramePrompt(shot: ShotItem) {
 }
 
 function refreshVideoPrompt(shot: ShotItem) {
-  shot.videoPrompt = buildVideoPrompt(shot.scriptExcerpt, shot.index);
+  shot.videoPrompt = buildVideoPrompt(shot.scriptExcerpt, shot.index, shot);
   showNotice('视频提示词已刷新');
 }
 
@@ -606,6 +685,75 @@ function withH3Hint(message: string) {
   return hint && !message.includes('联系管理员开机') ? `${message}${hint}` : message;
 }
 
+async function loadVoiceOptions() {
+  if (!isLeadVideo.value) return;
+  try {
+    const [mineResponse, galleryResponse] = await Promise.all([
+      axios.get('/user/voice-clone/voices'),
+      axios.get('/user/voice-gallery'),
+    ]);
+    voices.value = mineResponse.data?.data?.voices || [];
+    favoriteVoices.value = (galleryResponse.data?.data?.voices || []).filter(
+      (item: GalleryVoiceOption) => item.favorite,
+    );
+  } catch {
+    voices.value = [];
+    favoriteVoices.value = [];
+  }
+}
+
+function emotionTag(emotion: string) {
+  const value = String(emotion || '').toLowerCase();
+  if (/生气|愤怒|angry/.test(value)) return '[生气]';
+  if (/难过|悲伤|失落|sad/.test(value)) return '[悲伤]';
+  if (/兴奋|激动|惊喜|开心|excited/.test(value)) return '[兴奋]';
+  if (/轻柔|温柔|安慰|soft/.test(value)) return '[轻柔]';
+  if (/耳语|小声|whisper/.test(value)) return '[耳语]';
+  return '';
+}
+
+async function generateShotVoice(shot: ShotItem) {
+  if (!shot.voiceId) {
+    showNotice(`请先为镜头 ${shot.index} 选择角色音色`);
+    return;
+  }
+  if (!shot.voiceText.trim()) {
+    showNotice(`镜头 ${shot.index} 没有需要合成的台词`);
+    return;
+  }
+  shot.voiceLoading = true;
+  try {
+    const tag = /^\s*\[/.test(shot.voiceText) ? '' : emotionTag(shot.emotion);
+    const response = await axios.post('/user/voice-clone/tts', {
+      voice_id: shot.voiceId,
+      text: compileFishAudioTags(`${tag} ${shot.voiceText}`.trim()),
+      format: 'mp3',
+      speed: 1,
+      latency: 'normal',
+    });
+    shot.voiceUrl = String(response.data?.data?.url || '');
+    if (!shot.voiceUrl) throw new Error('语音生成成功但未返回音频');
+    showNotice(`镜头 ${shot.index} 的${shot.speaker || '角色'}配音已生成`);
+    saveDraft(false);
+  } catch (error: any) {
+    showNotice(error?.response?.data?.msg || error?.message || '角色配音生成失败');
+  } finally {
+    shot.voiceLoading = false;
+  }
+}
+
+function updateLipSyncStatus(shot: ShotItem) {
+  shot.lipSyncStatus = shot.lipSyncRequired
+    ? (shot.lipSyncVideoUrl.trim() ? 'ready' : 'pending')
+    : 'not_required';
+}
+
+function finalShotVideo(shot: ShotItem) {
+  return shot.lipSyncRequired && shot.lipSyncVideoUrl.trim()
+    ? shot.lipSyncVideoUrl.trim()
+    : shot.outputVideoUrl.trim();
+}
+
 function loadDraft() {
   const raw = localStorage.getItem(storageKey);
   if (!raw) {
@@ -625,7 +773,7 @@ function loadDraft() {
     scenes.value = Array.isArray(data.scenes) ? data.scenes : scenes.value;
     props.value = Array.isArray(data.props) ? data.props : props.value;
     costumes.value = Array.isArray(data.costumes) ? data.costumes : costumes.value;
-    shots.value = Array.isArray(data.shots) ? data.shots : shots.value;
+    shots.value = Array.isArray(data.shots) ? data.shots.map(normalizeShotFields) : shots.value;
     tasks.value = Array.isArray(data.tasks) ? data.tasks : tasks.value;
     modelSettings.value = normalizeModelSettings(data.modelSettings);
     promptTemplates.value = Array.isArray(data.promptTemplates) ? data.promptTemplates : promptTemplates.value;
@@ -642,7 +790,10 @@ watch(
   { deep: true },
 );
 
-onMounted(loadDraft);
+onMounted(() => {
+  loadDraft();
+  loadVoiceOptions();
+});
 </script>
 
 <template>
@@ -660,7 +811,7 @@ onMounted(loadDraft);
           </div>
           <h1 class="mt-3 text-3xl font-black tracking-tight">{{ isLeadVideo ? '线索类视频' : '短剧生成' }}</h1>
           <p class="mt-2 max-w-4xl text-sm leading-7 text-slate-500">
-            {{ isLeadVideo ? '按完整生产流程组织一条短视频：文案输入、脚本理解、分镜准备、资产一致性、分镜工作台、任务中心和剪辑输出；每个项目只对应一条视频，不拆成多集。' : '按完整短剧生产流程组织：项目与章节、脚本理解、分镜准备、资产一致性、分镜工作台、任务中心、模型提示词和剪辑输出。' }}
+            {{ isLeadVideo ? '从转化目标出发，依次完成线索脚本、导演分镜、统一资产、首帧、表演运镜、多角色配音、口型同步和组装输出；每个项目只对应一条视频。' : '按完整短剧生产流程组织：项目与章节、脚本理解、分镜准备、资产一致性、分镜工作台、任务中心、模型提示词和剪辑输出。' }}
           </p>
         </div>
         <div class="flex flex-wrap gap-2">
@@ -836,6 +987,25 @@ onMounted(loadDraft);
                     <input v-model.number="selectedShot.duration" type="range" min="2" max="8" step="0.5" class="mt-4 w-full accent-cyan-600" />
                   </label>
                 </div>
+                <div v-if="isLeadVideo" class="grid gap-3 md:grid-cols-3">
+                  <label>
+                    <span class="text-xs font-black text-slate-400">镜头类型</span>
+                    <select v-model="selectedShot.shotType" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold outline-none focus:border-cyan-300" @change="selectedShot.lipSyncRequired = selectedShot.shotType === 'dialogue'; updateLipSyncStatus(selectedShot)">
+                      <option value="dialogue">人物对白</option>
+                      <option value="narration">旁白画面</option>
+                      <option value="performance">纯表演</option>
+                      <option value="transition">转场镜头</option>
+                    </select>
+                  </label>
+                  <label>
+                    <span class="text-xs font-black text-slate-400">说话角色</span>
+                    <input v-model="selectedShot.speaker" class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-cyan-300" placeholder="例如：旅人 / 灯神" />
+                  </label>
+                  <label>
+                    <span class="text-xs font-black text-slate-400">表演情绪</span>
+                    <input v-model="selectedShot.emotion" class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-cyan-300" placeholder="例如：错愕转为恼火" />
+                  </label>
+                </div>
                 <label class="block">
                   <span class="text-xs font-black text-slate-400">原文片段</span>
                   <textarea v-model="selectedShot.scriptExcerpt" rows="3" class="mt-1 w-full resize-none rounded-xl border border-slate-200 p-3 text-sm leading-6 outline-none focus:border-cyan-300"></textarea>
@@ -844,6 +1014,16 @@ onMounted(loadDraft);
                   <span class="text-xs font-black text-slate-400">动作节拍</span>
                   <textarea v-model="selectedShot.actionBeats" rows="2" class="mt-1 w-full resize-none rounded-xl border border-slate-200 p-3 text-sm leading-6 outline-none focus:border-cyan-300"></textarea>
                 </label>
+                <div v-if="isLeadVideo" class="grid gap-3 md:grid-cols-2">
+                  <label>
+                    <span class="text-xs font-black text-slate-400">镜头运动</span>
+                    <textarea v-model="selectedShot.cameraMovement" rows="2" class="mt-1 w-full resize-none rounded-xl border border-slate-200 p-3 text-sm leading-6 outline-none focus:border-cyan-300"></textarea>
+                  </label>
+                  <label>
+                    <span class="text-xs font-black text-slate-400">转场设计</span>
+                    <textarea v-model="selectedShot.transitionDesign" rows="2" class="mt-1 w-full resize-none rounded-xl border border-slate-200 p-3 text-sm leading-6 outline-none focus:border-cyan-300"></textarea>
+                  </label>
+                </div>
                 <div class="rounded-2xl bg-slate-50 p-4">
                   <div class="mb-3 text-sm font-black text-slate-800">候选资产 / 对白</div>
                   <div class="flex flex-wrap gap-2">
@@ -922,8 +1102,8 @@ onMounted(loadDraft);
               <div class="flex items-center gap-3">
                 <Clapperboard class="text-cyan-600" :size="22" />
                 <div>
-                  <h2 class="font-black text-slate-950">分镜工作台</h2>
-                  <p class="mt-1 text-xs text-slate-400">生成区负责关键帧、参考图、视频提示词和任务创建。</p>
+                  <h2 class="font-black text-slate-950">{{ isLeadVideo ? '分镜首帧' : '分镜工作台' }}</h2>
+                  <p class="mt-1 text-xs text-slate-400">{{ isLeadVideo ? '只确认每个镜头的构图、人物状态、资产一致性和参考图。' : '生成区负责关键帧、参考图、视频提示词和任务创建。' }}</p>
                 </div>
               </div>
               <span class="rounded-full px-3 py-1 text-xs font-black" :class="canEnterStudio ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'">
@@ -953,7 +1133,7 @@ onMounted(loadDraft);
                   <span class="text-xs font-black text-slate-400">首帧提示词</span>
                   <textarea v-model="selectedShot.framePrompt" rows="5" class="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm leading-6 outline-none focus:border-cyan-300 focus:bg-white"></textarea>
                 </label>
-                <label class="block">
+                <label v-if="!isLeadVideo" class="block">
                   <span class="text-xs font-black text-slate-400">视频提示词</span>
                   <textarea v-model="selectedShot.videoPrompt" rows="5" class="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm leading-6 outline-none focus:border-cyan-300 focus:bg-white"></textarea>
                 </label>
@@ -962,7 +1142,7 @@ onMounted(loadDraft);
                     <RefreshCw :size="16" />
                     刷新首帧提示词
                   </button>
-                  <button class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-black text-slate-700" @click="refreshVideoPrompt(selectedShot)">
+                  <button v-if="!isLeadVideo" class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-black text-slate-700" @click="refreshVideoPrompt(selectedShot)">
                     <RefreshCw :size="16" />
                     刷新视频提示词
                   </button>
@@ -970,11 +1150,159 @@ onMounted(loadDraft);
                     <ImageIcon :size="16" />
                     创建首帧图任务
                   </button>
-                  <button class="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-3 text-sm font-black text-white" :disabled="selectedShot.status !== 'ready'" @click="simulateVideoTask(selectedShot)">
+                  <button v-if="!isLeadVideo" class="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-3 text-sm font-black text-white" :disabled="selectedShot.status !== 'ready'" @click="simulateVideoTask(selectedShot)">
                     <PlayCircle :size="16" />
                     创建视频任务
                   </button>
                 </div>
+              </div>
+            </div>
+          </section>
+
+          <section v-if="activeStage === 'performance' && isLeadVideo" class="rounded-[2rem] border border-slate-100 bg-white p-5 shadow-sm">
+            <div class="mb-5 flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+              <div class="flex items-center gap-3">
+                <Move3d class="text-cyan-600" :size="22" />
+                <div>
+                  <h2 class="font-black text-slate-950">表演与运镜</h2>
+                  <p class="mt-1 text-xs text-slate-400">H3 生成无声表演底片；运镜、动作节拍和转场在这里逐镜头确认。</p>
+                </div>
+              </div>
+              <label class="min-w-[260px]">
+                <span class="text-xs font-black text-slate-400">视频模型</span>
+                <select v-model="modelSettings.videoModel" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold outline-none focus:border-cyan-300">
+                  <option v-for="item in videoModelOptions" :key="item.value" :value="item.value">{{ item.label }}</option>
+                </select>
+              </label>
+            </div>
+
+            <div v-if="selectedShot" class="grid gap-5 xl:grid-cols-[300px_1fr]">
+              <div class="space-y-2">
+                <button v-for="shot in shots" :key="`performance-${shot.id}`" class="w-full rounded-2xl border p-4 text-left" :class="selectedShotId === shot.id ? 'border-cyan-300 bg-cyan-50' : 'border-slate-100 bg-white'" @click="selectedShotId = shot.id">
+                  <div class="flex items-center justify-between text-xs font-black text-slate-400">
+                    <span>镜头 {{ shot.index }}</span>
+                    <span>{{ shot.shotType === 'dialogue' ? '对白' : shot.shotType === 'narration' ? '旁白' : shot.shotType === 'transition' ? '转场' : '表演' }}</span>
+                  </div>
+                  <div class="mt-1 text-sm font-black">{{ shot.title }}</div>
+                </button>
+              </div>
+              <div class="space-y-4">
+                <div class="grid gap-3 md:grid-cols-2">
+                  <label>
+                    <span class="text-xs font-black text-slate-400">镜头运动</span>
+                    <textarea v-model="selectedShot.cameraMovement" rows="2" class="mt-1 w-full resize-none rounded-xl border border-slate-200 p-3 text-sm leading-6 outline-none focus:border-cyan-300"></textarea>
+                  </label>
+                  <label>
+                    <span class="text-xs font-black text-slate-400">转场设计</span>
+                    <textarea v-model="selectedShot.transitionDesign" rows="2" class="mt-1 w-full resize-none rounded-xl border border-slate-200 p-3 text-sm leading-6 outline-none focus:border-cyan-300"></textarea>
+                  </label>
+                </div>
+                <label class="block">
+                  <span class="text-xs font-black text-slate-400">视频提示词</span>
+                  <textarea v-model="selectedShot.videoPrompt" rows="7" class="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm leading-6 outline-none focus:border-cyan-300 focus:bg-white"></textarea>
+                </label>
+                <div class="grid gap-3 md:grid-cols-[1fr_auto_auto] md:items-end">
+                  <label>
+                    <span class="text-xs font-black text-slate-400">生成视频 URL</span>
+                    <input v-model="selectedShot.outputVideoUrl" class="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm outline-none focus:border-cyan-300" />
+                  </label>
+                  <button class="inline-flex items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm font-black" @click="refreshVideoPrompt(selectedShot)">
+                    <RefreshCw :size="16" />刷新提示词
+                  </button>
+                  <button class="inline-flex items-center justify-center gap-2 rounded-xl bg-slate-950 px-4 py-3 text-sm font-black text-white" :disabled="selectedShot.status !== 'ready'" @click="simulateVideoTask(selectedShot)">
+                    <PlayCircle :size="16" />生成本镜视频
+                  </button>
+                </div>
+                <p v-if="selectedShot.lipSyncRequired" class="rounded-xl bg-amber-50 px-4 py-3 text-xs font-bold leading-6 text-amber-700">
+                  这是人物对白镜头。当前 H3 只生成无声表演底片，提示词会抑制随机口型；完成角色配音后，请在第 08 步生成或上传口型同步版。
+                </p>
+              </div>
+            </div>
+          </section>
+
+          <section v-if="activeStage === 'voice' && isLeadVideo" class="rounded-[2rem] border border-slate-100 bg-white p-5 shadow-sm">
+            <div class="mb-5 flex items-center gap-3">
+              <AudioLines class="text-cyan-600" :size="22" />
+              <div>
+                <h2 class="font-black text-slate-950">多角色配音</h2>
+                <p class="mt-1 text-xs text-slate-400">每个说话角色绑定独立音色；中文情绪标签会在提交时转换为语音模型可识别的标签。</p>
+              </div>
+            </div>
+            <div class="space-y-4">
+              <article v-for="shot in shots.filter((item) => item.shotType === 'dialogue' || item.shotType === 'narration' || item.voiceText)" :key="`voice-${shot.id}`" class="rounded-2xl border border-slate-100 bg-slate-50 p-4">
+                <div class="grid gap-3 lg:grid-cols-[90px_150px_180px_1fr_auto] lg:items-end">
+                  <div>
+                    <div class="text-xs font-black text-slate-400">镜头 {{ shot.index }}</div>
+                    <div class="mt-1 text-sm font-black">{{ shot.speaker || (shot.shotType === 'narration' ? '旁白' : '未指定角色') }}</div>
+                  </div>
+                  <label>
+                    <span class="text-xs font-black text-slate-400">说话角色</span>
+                    <input v-model="shot.speaker" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-cyan-300" />
+                  </label>
+                  <label>
+                    <span class="text-xs font-black text-slate-400">角色音色</span>
+                    <select v-model="shot.voiceId" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-cyan-300">
+                      <option value="">请选择音色</option>
+                      <optgroup label="我的音色">
+                        <option v-for="voice in voices" :key="voice.id" :value="voice.id">{{ voice.title }}</option>
+                      </optgroup>
+                      <optgroup label="我的收藏">
+                        <option v-for="voice in favoriteVoices" :key="voice.id" :value="voice.voice_id">{{ voice.name }}</option>
+                      </optgroup>
+                    </select>
+                  </label>
+                  <label>
+                    <span class="text-xs font-black text-slate-400">情绪化台词</span>
+                    <textarea v-model="shot.voiceText" rows="2" class="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-white p-3 text-sm leading-6 outline-none focus:border-cyan-300" placeholder="[轻柔] 台词 [短停顿] 后半句"></textarea>
+                  </label>
+                  <button class="inline-flex items-center justify-center gap-2 rounded-xl bg-cyan-600 px-4 py-3 text-sm font-black text-white disabled:opacity-50" :disabled="shot.voiceLoading" @click="generateShotVoice(shot)">
+                    <Volume2 :size="16" />{{ shot.voiceLoading ? '生成中' : '生成配音' }}
+                  </button>
+                </div>
+                <audio v-if="shot.voiceUrl" class="mt-3 w-full" :src="shot.voiceUrl" controls></audio>
+              </article>
+            </div>
+          </section>
+
+          <section v-if="activeStage === 'lipsync' && isLeadVideo" class="rounded-[2rem] border border-slate-100 bg-white p-5 shadow-sm">
+            <div class="mb-5 flex items-center gap-3">
+              <ScanFace class="text-cyan-600" :size="22" />
+              <div>
+                <h2 class="font-black text-slate-950">口型同步</h2>
+                <p class="mt-1 text-xs text-slate-400">对白镜头使用“无声表演底片 + 已确认角色音频”进行口型驱动，非对白镜头直接跳过。</p>
+              </div>
+            </div>
+            <div class="mb-4 rounded-xl border border-cyan-100 bg-cyan-50 p-4 text-sm leading-7 text-cyan-900">
+              当前生产原则：先确认配音，再做最终口型。H3 原始视频不得作为人物说话成片直接使用。口型服务接入前，可在外部完成同步后把结果 URL 填回；组装输出会优先使用口型同步版。
+            </div>
+            <div class="space-y-4">
+              <article v-for="shot in shots.filter((item) => item.lipSyncRequired)" :key="`lip-${shot.id}`" class="rounded-2xl border border-slate-100 bg-slate-50 p-4">
+                <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                  <div>
+                    <div class="text-xs font-black text-slate-400">镜头 {{ shot.index }} · {{ shot.speaker || '未指定角色' }}</div>
+                    <div class="mt-1 text-sm font-black">{{ shot.title }}</div>
+                  </div>
+                  <span class="rounded-full px-3 py-1 text-xs font-black" :class="shot.lipSyncStatus === 'ready' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'">
+                    {{ shot.lipSyncStatus === 'ready' ? '口型已完成' : '等待口型同步' }}
+                  </span>
+                </div>
+                <div class="mt-3 grid gap-3 lg:grid-cols-3">
+                  <label>
+                    <span class="text-xs font-black text-slate-400">H3 无声表演底片</span>
+                    <input v-model="shot.outputVideoUrl" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-cyan-300" />
+                  </label>
+                  <label>
+                    <span class="text-xs font-black text-slate-400">角色配音</span>
+                    <input v-model="shot.voiceUrl" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-cyan-300" />
+                  </label>
+                  <label>
+                    <span class="text-xs font-black text-slate-400">口型同步成片 URL</span>
+                    <input v-model="shot.lipSyncVideoUrl" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-cyan-300" @input="updateLipSyncStatus(shot)" />
+                  </label>
+                </div>
+              </article>
+              <div v-if="!shots.some((item) => item.lipSyncRequired)" class="rounded-2xl border border-dashed border-slate-200 p-8 text-center text-sm font-bold text-slate-400">
+                当前没有需要口型同步的对白镜头。
               </div>
             </div>
           </section>
@@ -1065,8 +1393,8 @@ onMounted(loadDraft);
             <div class="mb-5 flex items-center gap-3">
               <Scissors class="text-cyan-600" :size="22" />
               <div>
-                <h2 class="font-black text-slate-950">后期剪辑</h2>
-                <p class="mt-1 text-xs text-slate-400">先输出生产包和时间线，后续再接真实合成与剪辑服务。</p>
+                <h2 class="font-black text-slate-950">{{ isLeadVideo ? '组装输出' : '后期剪辑' }}</h2>
+                <p class="mt-1 text-xs text-slate-400">{{ isLeadVideo ? '按镜头顺序汇总最终视频、角色配音和时长；对白镜头优先采用口型同步版。' : '先输出生产包和时间线，后续再接真实合成与剪辑服务。' }}</p>
               </div>
             </div>
             <div class="space-y-3">
@@ -1075,6 +1403,9 @@ onMounted(loadDraft);
                 <div>
                   <div class="font-black">{{ shot.title }}</div>
                   <div class="mt-1 text-xs leading-5 text-slate-500">{{ shot.scriptExcerpt }}</div>
+                  <div v-if="isLeadVideo" class="mt-1 truncate text-xs font-bold text-cyan-700">
+                    最终视频：{{ finalShotVideo(shot) || '尚未生成' }}
+                  </div>
                 </div>
                 <div class="text-sm font-black text-slate-600">{{ shot.duration }}s</div>
               </article>

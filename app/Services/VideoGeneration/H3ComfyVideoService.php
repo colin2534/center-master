@@ -20,6 +20,10 @@ class H3ComfyVideoService
             throw new RuntimeException('H3 first frame image is required.');
         }
 
+        if ($this->usesPipeline()) {
+            return $this->submitPipeline($input, $prompt, $firstFrame);
+        }
+
         $uploaded = $this->uploadImage($firstFrame);
         $promptId = $this->submitPrompt($this->buildImageToVideoPrompt([
             'uploaded_image' => $uploaded['name'],
@@ -47,6 +51,10 @@ class H3ComfyVideoService
         $promptId = trim($promptId);
         if ($promptId === '') {
             throw new RuntimeException('H3 task ID is required.');
+        }
+
+        if ($this->usesPipeline()) {
+            return $this->pipelineStatus($promptId);
         }
 
         $response = $this->http()->get($this->url('/history/'.rawurlencode($promptId)));
@@ -92,6 +100,84 @@ class H3ComfyVideoService
             'video_url' => $videoUrl,
             'error' => '',
             'raw_status' => 'completed',
+        ];
+    }
+
+    private function submitPipeline(array $input, string $prompt, string $firstFrame): array
+    {
+        [$bytes, $name, $mime] = $this->imagePayload($firstFrame);
+        $width = (int) ($input['width'] ?? 736);
+        $height = (int) ($input['height'] ?? 416);
+
+        $response = $this->pipelineHttp()
+            ->attach('first_frame', $bytes, $name, ['Content-Type' => $mime])
+            ->post($this->pipelineUrl('/v1/video/generations'), [
+                'prompt' => $prompt,
+                'width' => $width,
+                'height' => $height,
+                'duration' => (float) ($input['duration'] ?? 5),
+                'steps' => (int) ($input['steps'] ?? 8),
+                'seed' => (int) ($input['seed'] ?? random_int(1, PHP_INT_MAX)),
+                'orientation' => (string) ($input['orientation'] ?? ($height > $width ? 'portrait' : 'landscape')),
+            ]);
+
+        if (! $response->successful()) {
+            throw new RuntimeException('H3 final video pipeline submission failed.');
+        }
+
+        $json = $response->json();
+        $taskId = is_array($json) ? trim((string) ($json['task_id'] ?? $json['job_id'] ?? '')) : '';
+        if ($taskId === '') {
+            throw new RuntimeException('H3 final video pipeline returned no task ID.');
+        }
+
+        return [
+            'task_id' => $taskId,
+            'raw_task_id' => $taskId,
+            'status' => 'queued',
+            'progress' => 0,
+            'model' => 'minimax-h3-1k',
+        ];
+    }
+
+    private function pipelineStatus(string $taskId): array
+    {
+        $response = $this->pipelineHttp()->get($this->pipelineUrl('/v1/video/generations/'.rawurlencode($taskId)));
+        if (! $response->successful()) {
+            throw new RuntimeException('H3 final video pipeline query failed.');
+        }
+
+        $json = $response->json();
+        if (! is_array($json)) {
+            throw new RuntimeException('H3 final video pipeline returned an invalid response.');
+        }
+
+        $rawStatus = strtolower(trim((string) ($json['status'] ?? 'unknown')));
+        $status = match ($rawStatus) {
+            'completed', 'succeeded', 'success' => 'completed',
+            'failed', 'error', 'cancelled', 'canceled' => 'failed',
+            default => 'processing',
+        };
+        $videoUrl = $status === 'completed'
+            ? trim((string) ($json['video_url'] ?? $json['url'] ?? ''))
+            : '';
+
+        if ($status === 'completed' && $videoUrl === '') {
+            $status = 'failed';
+        }
+
+        return [
+            'task_id' => $taskId,
+            'raw_task_id' => $taskId,
+            'status' => $status,
+            'progress' => $status === 'completed' ? 100 : max(0, min(99, (int) ($json['progress'] ?? 0))),
+            'url' => $videoUrl,
+            'video_url' => $videoUrl,
+            'error' => $status === 'failed'
+                ? trim((string) ($json['error'] ?? 'H3 final 1K video generation failed.'))
+                : '',
+            'raw_status' => $rawStatus,
+            'stage' => (string) ($json['stage'] ?? ''),
         ];
     }
 
@@ -269,6 +355,35 @@ class H3ComfyVideoService
         }
 
         return $request;
+    }
+
+    private function pipelineHttp(): PendingRequest
+    {
+        $request = Http::connectTimeout((int) config('services.h3_pipeline.connect_timeout', 15))
+            ->timeout((int) config('services.h3_pipeline.timeout', 300))
+            ->acceptJson();
+
+        $token = trim((string) config('services.h3_pipeline.token', ''));
+        if ($token !== '') {
+            $request = $request->withToken($token);
+        }
+
+        return $request;
+    }
+
+    private function usesPipeline(): bool
+    {
+        return trim((string) config('services.h3_pipeline.base_url', '')) !== '';
+    }
+
+    private function pipelineUrl(string $path): string
+    {
+        $baseUrl = rtrim((string) config('services.h3_pipeline.base_url', ''), '/');
+        if ($baseUrl === '') {
+            throw new RuntimeException('H3 final video pipeline Base URL is not configured.');
+        }
+
+        return $baseUrl.'/'.ltrim($path, '/');
     }
 
     private function url(string $path): string

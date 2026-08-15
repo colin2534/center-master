@@ -57,4 +57,11 @@ return [
         'timeout' => env('H3_COMFY_TIMEOUT', 300),
     ],
 
+    'h3_pipeline' => [
+        'base_url' => env('H3_PIPELINE_BASE_URL', ''),
+        'token' => env('H3_PIPELINE_TOKEN', ''),
+        'connect_timeout' => env('H3_PIPELINE_CONNECT_TIMEOUT', 15),
+        'timeout' => env('H3_PIPELINE_TIMEOUT', 300),
+    ],
+
 ];

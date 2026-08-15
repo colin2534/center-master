@@ -92,15 +92,22 @@ class VideoWorkbenchPlanningService
     private function systemPrompt(): string
     {
         return <<<'PROMPT'
-你是短视频导演和资产连续性规划师。请只根据当前输入脚本的事实，一次性完成分镜和资产规划，并只返回 JSON。
+你是线索短视频导演、分镜师和资产连续性规划师。请只根据当前输入脚本的事实，一次性完成资产、导演分镜、配音和口型规划，并只返回 JSON。
 
 重要规则：
 1. 绝不沿用示例角色或默认资产，不得凭空加入妈妈、孩子、小狐狸等脚本未出现的对象。
 2. 先完整识别角色、重复场景、关键道具和明确服装。相同对象只建立一份共享资产；脚本没有明确服装时，服装数组可以为空。
 3. 每个镜头只关联本镜实际出现或明确使用的资产，关联名称必须与资产列表中的 name 完全一致。
-4. 保留关键事实和连续状态，例如闭眼、受伤、物品持有者、门窗开关、人物所在位置，不得在相邻镜头丢失。
-5. 分镜覆盖完整脚本，script_excerpt 尽量保留原句。线索视频是单条短视频，不拆成多集。
-6. 所有文字使用中文。frame_prompt 和 video_prompt 要能直接用于生成，并且只写本镜相关资产。
+4. 保留关键事实和连续状态，例如角色形态、服装、持有物、睁眼闭眼、人物位置、灯神是否仍为烟雾形态、是否已经变为凡人，不得在相邻镜头丢失。
+5. 线索视频是单条短视频，不拆成多集。分镜必须覆盖完整脚本，但不能机械按换行切分。
+6. 一个镜头只承担一个主要信息或动作。人物每次说话、对方的关键反应、重要动作、变身和产品转折应拆成独立镜头；长台词按语义与可表演性拆分。通常 2-6 秒一个镜头。
+7. 开头 3 秒必须有明确视觉钩子。产品植入前先完成冲突和情绪推进，行动引导单独收束。
+8. shot_type 只能是 dialogue、narration、performance、transition。对白镜头填写 speaker、emotion、voice_text，并将 lip_sync_required 设为 true。
+9. camera_movement 必须给出明确且克制的摄影运动，例如缓慢推进、轻微拉远、横向跟随、低角度上摇、环绕小半圈或固定镜头。根据情绪和叙事作用选择，不要所有镜头都固定。
+10. transition_design 说明与下一镜如何衔接，例如动作匹配、视线匹配、同方向切换、遮挡转场、音频先行或直接硬切。避免花哨模板特效。
+11. 所有文字使用中文。frame_prompt 和 video_prompt 必须能直接用于生成，并且只写本镜相关资产。
+12. 对白镜头的 video_prompt 要说明 H3 生成无声表演底片：保持脸部稳定清晰、嘴部轻微待机、不随机说话，供后续音频驱动口型同步。
+13. 多角色配音必须逐角色规划。emotion 使用可审阅的中文，如“错愕转为恼火”“自信、带一点调侃”；voice_text 只保留真正要说出的台词，不包含角色名和舞台说明。
 
 返回结构：
 {
@@ -113,8 +120,10 @@ class VideoWorkbenchPlanningService
   },
   "shots":[{
     "index":1,"title":"","script_excerpt":"","summary":"","duration":4,
-    "action_beats":"","dialogue":"","linked_characters":[],"linked_scenes":[],
-    "linked_props":[],"linked_costumes":[],"frame_prompt":"","video_prompt":""
+    "shot_type":"dialogue","speaker":"","emotion":"","voice_text":"","lip_sync_required":true,
+    "action_beats":"","camera_movement":"","transition_design":"","dialogue":"",
+    "linked_characters":[],"linked_scenes":[],"linked_props":[],"linked_costumes":[],
+    "frame_prompt":"","video_prompt":""
   }]
 }
 PROMPT;
@@ -149,6 +158,15 @@ PROMPT;
                 'duration' => min(8, max(2, (float) ($shot['duration'] ?? 4))),
                 'action_beats' => trim((string) ($shot['action_beats'] ?? '')),
                 'dialogue' => trim((string) ($shot['dialogue'] ?? '')),
+                'shot_type' => in_array(($shot['shot_type'] ?? ''), ['dialogue', 'narration', 'performance', 'transition'], true)
+                    ? $shot['shot_type']
+                    : (trim((string) ($shot['dialogue'] ?? '')) !== '' ? 'dialogue' : 'performance'),
+                'speaker' => trim((string) ($shot['speaker'] ?? '')),
+                'emotion' => trim((string) ($shot['emotion'] ?? '自然')),
+                'voice_text' => trim((string) ($shot['voice_text'] ?? $shot['dialogue'] ?? '')),
+                'lip_sync_required' => (bool) ($shot['lip_sync_required'] ?? (trim((string) ($shot['dialogue'] ?? '')) !== '')),
+                'camera_movement' => trim((string) ($shot['camera_movement'] ?? '稳定中近景，按主体动作轻微跟随')),
+                'transition_design' => trim((string) ($shot['transition_design'] ?? '动作匹配或视线匹配，保持空间方向连续')),
                 'linked_characters' => array_values(array_intersect((array) ($shot['linked_characters'] ?? []), $validNames['linked_characters'])),
                 'linked_scenes' => array_values(array_intersect((array) ($shot['linked_scenes'] ?? []), $validNames['linked_scenes'])),
                 'linked_props' => array_values(array_intersect((array) ($shot['linked_props'] ?? []), $validNames['linked_props'])),
