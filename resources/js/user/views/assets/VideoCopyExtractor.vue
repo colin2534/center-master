@@ -327,9 +327,11 @@ onMounted(loadHistory);
                   </div>
                 </div>
               </div>
-              <div class="mt-3 grid grid-cols-2 gap-2">
+              <div class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3">
                 <a v-if="previewStatus === 'ready'" :href="`/user/content-materials/${material.id}/download`" class="flex h-10 items-center justify-center gap-2 border border-slate-200 text-xs font-black text-slate-700 hover:bg-slate-50"><Download :size="15" />下载视频</a>
                 <button v-else class="flex h-10 cursor-wait items-center justify-center gap-2 border border-slate-200 text-xs font-black text-slate-400" disabled><LoaderCircle class="animate-spin" :size="15" />视频缓存中</button>
+                <a v-if="previewStatus === 'ready'" :href="`/user/content-materials/${material.id}/download/audio`" class="flex h-10 items-center justify-center gap-2 border border-slate-200 text-xs font-black text-slate-700 hover:bg-slate-50"><Download :size="15" />下载音频</a>
+                <button v-else class="flex h-10 cursor-wait items-center justify-center gap-2 border border-slate-200 text-xs font-black text-slate-400" disabled><LoaderCircle class="animate-spin" :size="15" />音频准备中</button>
                 <button class="flex h-10 items-center justify-center gap-2 border border-slate-200 text-xs font-black text-slate-700 hover:bg-slate-50" :disabled="material.status === 'library' || saving" @click="saveToLibrary"><LibraryBig :size="15" />{{ material.status === 'library' ? '已在素材库' : '审核入库' }}</button>
               </div>
             </div>

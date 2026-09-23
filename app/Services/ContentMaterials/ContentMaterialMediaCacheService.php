@@ -6,6 +6,7 @@ use App\Models\ContentMaterial;
 use App\Services\ContentSources\DouyinMediaUrlSelector;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
+use Symfony\Component\Process\Process;
 
 class ContentMaterialMediaCacheService
 {
@@ -25,6 +26,11 @@ class ContentMaterialMediaCacheService
         return $this->directory().'/'.$material->id.'.mp4';
     }
 
+    public function audioPath(ContentMaterial $material): string
+    {
+        return $this->directory().'/'.$material->id.'.mp3';
+    }
+
     public function lockPath(ContentMaterial $material): string
     {
         return $this->path($material).'.lock';
@@ -39,7 +45,40 @@ class ContentMaterialMediaCacheService
     {
         $path = $this->path($material);
 
-        return is_file($path) && filesize($path) > 1024;
+        return is_file($path) && filesize($path) > 1024 && $this->hasVideoStream($path);
+    }
+
+    public function isAudioCached(ContentMaterial $material): bool
+    {
+        $path = $this->audioPath($material);
+
+        return is_file($path) && filesize($path) > 256;
+    }
+
+    public function cacheAudio(ContentMaterial $material): void
+    {
+        if ($this->isAudioCached($material)) {
+            return;
+        }
+
+        if (!$this->isCached($material)) {
+            $this->cache($material);
+        }
+
+        $this->ensureDirectory();
+        $temporaryPath = $this->audioPath($material).'.'.uniqid('', true).'.part';
+        $process = new Process([
+            'ffmpeg', '-y', '-i', $this->path($material), '-vn', '-codec:a', 'libmp3lame',
+            '-q:a', '2', '-f', 'mp3', $temporaryPath,
+        ]);
+        $process->setTimeout(180)->run();
+
+        if (!$process->isSuccessful() || !is_file($temporaryPath) || filesize($temporaryPath) < 256) {
+            @unlink($temporaryPath);
+            throw new RuntimeException('视频音频暂时无法提取，请稍后重试。');
+        }
+
+        rename($temporaryPath, $this->audioPath($material));
     }
 
     public function status(ContentMaterial $material): array
@@ -145,8 +184,9 @@ class ContentMaterialMediaCacheService
     {
         $lastException = null;
 
-        foreach ($this->candidateUrls($material) as $url) {
-            @unlink($temporaryPath);
+        foreach ($this->candidateUrls($material) as $index => $url) {
+            $candidatePath = $temporaryPath.'.'.$index;
+            @unlink($candidatePath);
 
             try {
                 $response = Http::connectTimeout(8)
@@ -155,25 +195,51 @@ class ContentMaterialMediaCacheService
                         'User-Agent' => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126 Safari/537.36',
                         'Referer' => $material->source_platform === 'douyin' ? 'https://www.douyin.com/' : (string) $material->source_url,
                     ])
-                    ->sink($temporaryPath)
+                    ->sink($candidatePath)
                     ->get($url);
 
-                if (!$response->successful() || !is_file($temporaryPath) || filesize($temporaryPath) < 1024) {
+                if (!$response->successful() || !is_file($candidatePath) || filesize($candidatePath) < 1024) {
                     throw new RuntimeException('视频地址暂时无法缓存，可能是平台临时地址已过期。');
                 }
 
-                rename($temporaryPath, $path);
+                if (!$this->hasVideoStream($candidatePath)) {
+                    throw new RuntimeException('该地址只包含音频，没有可下载的视频画面。');
+                }
+
+                @unlink($path);
+                rename($candidatePath, $path);
                 if ($url !== $material->media_url) {
                     $material->forceFill(['media_url' => $url])->save();
                 }
                 return;
             } catch (\Throwable $exception) {
                 $lastException = $exception;
-                @unlink($temporaryPath);
+                unset($response);
+                @unlink($candidatePath);
             }
         }
 
         throw $lastException ?: new RuntimeException('视频地址暂时无法缓存，可能是平台临时地址已过期。');
+    }
+
+    private function hasVideoStream(string $path): bool
+    {
+        $process = new Process([
+            'ffprobe', '-v', 'error', '-select_streams', 'v:0',
+            '-show_entries', 'stream=codec_name,codec_type', '-of', 'json', $path,
+        ]);
+        $process->setTimeout(20)->run();
+
+        if (!$process->isSuccessful()) {
+            return false;
+        }
+
+        $stream = json_decode($process->getOutput(), true)['streams'][0] ?? [];
+
+        // Downloads must play in browsers and ordinary editors. ByteDance's bvc2
+        // stream is reported as video but has no public decoder, so it is unusable.
+        return ($stream['codec_type'] ?? null) === 'video'
+            && ($stream['codec_name'] ?? null) === 'h264';
     }
 
     private function candidateUrls(ContentMaterial $material): array

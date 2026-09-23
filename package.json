@@ -36,6 +36,10 @@
         "vue-tsc": "^2.2.4"
     },
     "dependencies": {
+        "@vue-flow/background": "^1.3.2",
+        "@vue-flow/controls": "^1.1.3",
+        "@vue-flow/core": "^1.48.2",
+        "@vue-flow/minimap": "^1.5.4",
         "@vueuse/core": "^12.8.2",
         "axios": "^1.13.6",
         "class-variance-authority": "^0.7.1",

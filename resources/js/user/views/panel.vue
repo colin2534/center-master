@@ -88,6 +88,8 @@ const menuItems: MenuItem[] = [
     title: 'AI+新媒体',
     icon: Bot,
     children: [
+      { title: '创作画布', icon: Sparkles, route: '/ai/canvas' },
+      { title: '智能体', icon: Bot, route: '/ai/agents' },
       { title: '视频工作台', icon: Video, route: '/ai/video' },
       {
         title: '图片视频生成',

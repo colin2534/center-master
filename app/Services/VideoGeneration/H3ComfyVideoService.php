@@ -25,6 +25,10 @@ class H3ComfyVideoService
         }
 
         $uploaded = $this->uploadImage($firstFrame);
+        $audioNames = [];
+        foreach ($this->normalizePayloadList($input['reference_audios'] ?? []) as $index => $source) {
+            $audioNames[] = $this->stageLocalReference($source, 'reference_audio_'.$index.'.mp3', 'audio/mpeg');
+        }
         $promptId = $this->submitPrompt($this->buildImageToVideoPrompt([
             'uploaded_image' => $uploaded['name'],
             'prompt' => $prompt,
@@ -35,6 +39,7 @@ class H3ComfyVideoService
             'seed' => (int) ($input['seed'] ?? random_int(1, PHP_INT_MAX)),
             'filename_prefix' => (string) ($input['filename_prefix'] ?? 'video/h3_comfy'),
             'native_audio' => (bool) ($input['native_audio'] ?? false),
+            'reference_audios' => $audioNames,
         ]));
 
         return [
@@ -43,6 +48,98 @@ class H3ComfyVideoService
             'status' => 'queued',
             'progress' => 0,
             'model' => 'minimax-h3-comfy',
+        ];
+    }
+
+    public function submitReferenceToVideo(array $input): array
+    {
+        $prompt = trim((string) ($input['prompt'] ?? ''));
+        if ($prompt === '') {
+            throw new RuntimeException('H3 reference video prompt is required.');
+        }
+        $images = $this->normalizePayloadList($input['reference_images'] ?? []);
+        $videos = $this->normalizePayloadList($input['reference_videos'] ?? []);
+        $audios = $this->normalizePayloadList($input['reference_audios'] ?? []);
+        if (count($images) > 9 || count($videos) > 3 || count($audios) > 3 || (count($images) + count($videos) + count($audios)) > 12) {
+            throw new RuntimeException('H3 reference file limit exceeded.');
+        }
+
+        if (! $this->usesPipeline()) {
+            if (count($videos) > 0) {
+                throw new RuntimeException('Local H3 storybook currently supports image and audio references only.');
+            }
+            $imageNames = [];
+            foreach ($images as $index => $source) {
+                $imageNames[] = $this->stageLocalReference($source, 'reference_image_'.$index.'.png', 'image/png');
+            }
+            $audioNames = [];
+            foreach ($audios as $index => $source) {
+                $audioNames[] = $this->stageLocalReference($source, 'reference_audio_'.$index.'.mp3', 'audio/mpeg');
+            }
+            $promptId = $this->submitPrompt($this->buildReferenceToVideoPrompt([
+                'reference_images' => $imageNames,
+                'reference_audios' => $audioNames,
+                'prompt' => $prompt,
+                'width' => (int) ($input['width'] ?? 736),
+                'height' => (int) ($input['height'] ?? 416),
+                'duration' => (float) ($input['duration'] ?? 5),
+                'steps' => (int) ($input['steps'] ?? 8),
+                'seed' => (int) ($input['seed'] ?? random_int(1, PHP_INT_MAX)),
+                'filename_prefix' => (string) ($input['filename_prefix'] ?? 'video/h3_local_storybook'),
+            ]));
+
+            return [
+                'task_id' => $promptId,
+                'raw_task_id' => $promptId,
+                'status' => 'queued',
+                'progress' => 0,
+                'model' => 'minimax-h3-local-reference',
+            ];
+        }
+
+        $width = (int) ($input['width'] ?? 736);
+        $height = (int) ($input['height'] ?? 416);
+        $request = $this->pipelineHttp();
+
+        foreach ($images as $index => $source) {
+            [$bytes, $name, $mime] = $this->filePayload($source, 'h3_reference_image_'.$index.'.png', 'image/png');
+            $request = $request->attach('ref_images', $bytes, $name, ['Content-Type' => $mime]);
+        }
+        foreach ($videos as $index => $source) {
+            [$bytes, $name, $mime] = $this->filePayload($source, 'h3_reference_video_'.$index.'.mp4', 'video/mp4');
+            $request = $request->attach('ref_videos', $bytes, $name, ['Content-Type' => $mime]);
+        }
+        foreach ($audios as $index => $source) {
+            [$bytes, $name, $mime] = $this->filePayload($source, 'h3_reference_audio_'.$index.'.mp3', 'audio/mpeg');
+            $request = $request->attach('ref_audios', $bytes, $name, ['Content-Type' => $mime]);
+        }
+
+        $response = $request->post($this->pipelineUrl('/v1/video/reference-generations'), [
+            'prompt' => $prompt,
+            'width' => $width,
+            'height' => $height,
+            'duration' => (float) ($input['duration'] ?? 5),
+            'steps' => (int) ($input['steps'] ?? 8),
+            'seed' => (int) ($input['seed'] ?? random_int(1, PHP_INT_MAX)),
+            'orientation' => (string) ($input['orientation'] ?? ($height > $width ? 'portrait' : 'landscape')),
+        ]);
+
+        if (! $response->successful()) {
+            throw new RuntimeException('H3 reference video pipeline submission failed.');
+        }
+
+        $json = $response->json();
+        $taskId = is_array($json) ? trim((string) ($json['task_id'] ?? $json['job_id'] ?? '')) : '';
+        if ($taskId === '') {
+            throw new RuntimeException('H3 reference video pipeline returned no task ID.');
+        }
+
+        return [
+            'task_id' => $taskId,
+            'raw_task_id' => $taskId,
+            'status' => 'queued',
+            'progress' => 0,
+            'model' => 'minimax-h3-ref2va-2k',
         ];
     }
 
@@ -136,7 +233,7 @@ class H3ComfyVideoService
             'raw_task_id' => $taskId,
             'status' => 'queued',
             'progress' => 0,
-            'model' => 'minimax-h3-1k',
+            'model' => 'minimax-h3-2k',
         ];
     }
 
@@ -174,7 +271,7 @@ class H3ComfyVideoService
             'url' => $videoUrl,
             'video_url' => $videoUrl,
             'error' => $status === 'failed'
-                ? trim((string) ($json['error'] ?? 'H3 final 1K video generation failed.'))
+                ? trim((string) ($json['error'] ?? 'H3 final 2K video generation failed.'))
                 : '',
             'raw_status' => $rawStatus,
             'stage' => (string) ($json['stage'] ?? ''),
@@ -244,8 +341,12 @@ class H3ComfyVideoService
         $prompt = [
             '1' => ['class_type' => 'LoadImage', 'inputs' => ['image' => (string) $input['uploaded_image']]],
             '6' => ['class_type' => 'UNETLoader', 'inputs' => ['unet_name' => 'minimax_h3_fl2va_pruned_int8_convrot.safetensors', 'weight_dtype' => 'default']],
+            '128' => ['class_type' => 'LoraLoaderModelOnly', 'inputs' => ['model' => ['6', 0], 'lora_name' => 'minimax_h3_turbo_4step_ema_ckpt850_pruned_comfyui.safetensors', 'strength_model' => 1.0]],
+            '129' => ['class_type' => 'MiniMaxH3SigmaShift', 'inputs' => ['model' => ['128', 0], 'shift_video' => 12.0, 'shift_audio' => 5.0]],
+            '112' => ['class_type' => 'EasyCache', 'inputs' => ['model' => ['129', 0], 'reuse_threshold' => 0.3, 'start_percent' => 0.2, 'end_percent' => 0.9, 'verbose' => false]],
+            '125' => ['class_type' => 'ModelPreviewOverrideKJ', 'inputs' => ['model' => ['112', 0], 'max_resolution' => 512, 'jpeg_quality' => 80, 'suppress_default_preview' => true, 'preview_frames' => 12, 'preview_fps' => 12, 'tiny_vae' => 'taeh3.safetensors']],
             '13' => ['class_type' => 'CLIPLoader', 'inputs' => ['clip_name' => 'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors', 'type' => 'minimax', 'device' => 'default']],
-            '11' => ['class_type' => 'VAELoader', 'inputs' => ['vae_name' => 'minimax_h3_video_vae_fp16.safetensors']],
+            '11' => ['class_type' => 'VAELoader', 'inputs' => ['vae_name' => 'minimax_h3_video_vae_int8_convrot.safetensors']],
             '104' => ['class_type' => 'MiniMaxH3ImageToVideo', 'inputs' => [
                 'clip' => ['13', 0],
                 'vae' => ['11', 0],
@@ -257,15 +358,32 @@ class H3ComfyVideoService
             ]],
             '15' => ['class_type' => 'RandomNoise', 'inputs' => ['noise_seed' => $seed]],
             '17' => ['class_type' => 'KSamplerSelect', 'inputs' => ['sampler_name' => 'res_multistep']],
-            '9' => ['class_type' => 'BasicScheduler', 'inputs' => ['model' => ['6', 0], 'scheduler' => 'simple', 'steps' => $steps, 'denoise' => 1.0]],
-            '16' => ['class_type' => 'BasicGuider', 'inputs' => ['model' => ['6', 0], 'conditioning' => ['104', 0]]],
+            '9' => ['class_type' => 'BasicScheduler', 'inputs' => ['model' => ['125', 0], 'scheduler' => 'simple', 'steps' => $steps, 'denoise' => 1.0]],
+            '16' => ['class_type' => 'BasicGuider', 'inputs' => ['model' => ['125', 0], 'conditioning' => ['104', 0]]],
             '14' => ['class_type' => 'SamplerCustomAdvanced', 'inputs' => ['noise' => ['15', 0], 'guider' => ['16', 0], 'sampler' => ['17', 0], 'sigmas' => ['9', 0], 'latent_image' => ['104', 1]]],
             '10' => ['class_type' => 'VAEDecode', 'inputs' => ['samples' => ['14', 0], 'vae' => ['11', 0]]],
             '91' => ['class_type' => 'CreateVideo', 'inputs' => ['images' => ['10', 0], 'fps' => 24, 'bit_depth' => 8]],
             '92' => ['class_type' => 'SaveVideo', 'inputs' => ['video' => ['91', 0], 'filename_prefix' => (string) $input['filename_prefix'], 'format' => 'mp4', 'codec' => 'auto']],
         ];
 
-        if ((bool) ($input['native_audio'] ?? false)) {
+        $conditioning = ['104', 0];
+        foreach ((array) ($input['reference_audios'] ?? []) as $index => $name) {
+            $prompt['24'] ??= ['class_type' => 'VAELoader', 'inputs' => ['vae_name' => 'minimax_h3_audio_vae_fp32.safetensors']];
+            $audioNode = (string) (401 + $index);
+            $guideNode = (string) (501 + $index);
+            $prompt[$audioNode] = ['class_type' => 'LoadAudio', 'inputs' => ['audio' => $name]];
+            $prompt[$guideNode] = ['class_type' => 'MiniMaxH3AddGuide', 'inputs' => [
+                'positive' => $conditioning,
+                'latent' => ['104', 1],
+                'frame_idx' => 0,
+                'audio_vae' => ['24', 0],
+                'audio' => [$audioNode, 0],
+            ]];
+            $conditioning = [$guideNode, 0];
+        }
+        $prompt['16']['inputs']['conditioning'] = $conditioning;
+
+        if ((bool) ($input['native_audio'] ?? false) || ! empty($input['reference_audios'])) {
             $prompt['24'] = ['class_type' => 'VAELoader', 'inputs' => ['vae_name' => 'minimax_h3_audio_vae_fp32.safetensors']];
             $prompt['23'] = ['class_type' => 'VAEDecodeAudio', 'inputs' => ['samples' => ['14', 0], 'vae' => ['24', 0]]];
             $prompt['91']['inputs']['audio'] = ['23', 0];
@@ -274,23 +392,151 @@ class H3ComfyVideoService
         return $prompt;
     }
 
+    private function buildReferenceToVideoPrompt(array $input): array
+    {
+        $length = $this->frameLength((float) $input['duration']);
+        $workflow = [
+            '6' => ['class_type' => 'UNETLoader', 'inputs' => ['unet_name' => 'minimax_h3_ref2va_pruned_int8_convrot.safetensors', 'weight_dtype' => 'default']],
+            '128' => ['class_type' => 'LoraLoaderModelOnly', 'inputs' => ['model' => ['6', 0], 'lora_name' => 'minimax_h3_turbo_4step_ema_ckpt850_pruned_comfyui.safetensors', 'strength_model' => 1.0]],
+            '129' => ['class_type' => 'MiniMaxH3SigmaShift', 'inputs' => ['model' => ['128', 0], 'shift_video' => 12.0, 'shift_audio' => 5.0]],
+            '13' => ['class_type' => 'CLIPLoader', 'inputs' => ['clip_name' => 'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors', 'type' => 'minimax', 'device' => 'default']],
+            '11' => ['class_type' => 'VAELoader', 'inputs' => ['vae_name' => 'minimax_h3_video_vae_int8_convrot.safetensors']],
+            '24' => ['class_type' => 'VAELoader', 'inputs' => ['vae_name' => 'minimax_h3_audio_vae_fp32.safetensors']],
+            '104' => ['class_type' => 'MiniMaxH3ReferenceToVideo', 'inputs' => [
+                'clip' => ['13', 0], 'vae' => ['11', 0], 'audio_vae' => ['24', 0],
+                'prompt' => (string) $input['prompt'],
+                'width' => $this->multipleOf32((int) $input['width']),
+                'height' => $this->multipleOf32((int) $input['height']),
+                'length' => $length,
+                'ref_image_size' => 'match',
+            ]],
+            '15' => ['class_type' => 'RandomNoise', 'inputs' => ['noise_seed' => max(1, (int) $input['seed'])]],
+            '17' => ['class_type' => 'KSamplerSelect', 'inputs' => ['sampler_name' => 'res_multistep']],
+            '9' => ['class_type' => 'BasicScheduler', 'inputs' => ['model' => ['129', 0], 'scheduler' => 'simple', 'steps' => max(4, min(30, (int) $input['steps'])), 'denoise' => 1.0]],
+            '16' => ['class_type' => 'BasicGuider', 'inputs' => ['model' => ['129', 0], 'conditioning' => ['104', 0]]],
+            '14' => ['class_type' => 'SamplerCustomAdvanced', 'inputs' => ['noise' => ['15', 0], 'guider' => ['16', 0], 'sampler' => ['17', 0], 'sigmas' => ['9', 0], 'latent_image' => ['104', 1]]],
+            '10' => ['class_type' => 'VAEDecode', 'inputs' => ['samples' => ['14', 0], 'vae' => ['11', 0]]],
+            '23' => ['class_type' => 'VAEDecodeAudio', 'inputs' => ['samples' => ['14', 0], 'vae' => ['24', 0]]],
+            '91' => ['class_type' => 'CreateVideo', 'inputs' => ['images' => ['10', 0], 'audio' => ['23', 0], 'fps' => 24, 'bit_depth' => 8]],
+            '92' => ['class_type' => 'SaveVideo', 'inputs' => ['video' => ['91', 0], 'filename_prefix' => (string) $input['filename_prefix'], 'format' => 'mp4', 'codec' => 'auto']],
+        ];
+
+        foreach ((array) $input['reference_images'] as $index => $name) {
+            $node = (string) (201 + $index);
+            $workflow[$node] = ['class_type' => 'LoadImage', 'inputs' => ['image' => $name]];
+            // ComfyUI V3 expands these dotted dynamic input names during execution.
+            $workflow['104']['inputs']['ref_images.ref_image_'.$index] = [$node, 0];
+        }
+
+        $conditioning = ['104', 0];
+        foreach ((array) $input['reference_audios'] as $index => $name) {
+            $audioNode = (string) (401 + $index);
+            $guideNode = (string) (501 + $index);
+            $workflow[$audioNode] = ['class_type' => 'LoadAudio', 'inputs' => ['audio' => $name]];
+            $workflow[$guideNode] = ['class_type' => 'MiniMaxH3AddGuide', 'inputs' => [
+                'positive' => $conditioning,
+                'latent' => ['104', 1],
+                'frame_idx' => 0,
+                'audio_vae' => ['24', 0],
+                'audio' => [$audioNode, 0],
+            ]];
+            $conditioning = [$guideNode, 0];
+        }
+        $workflow['16']['inputs']['conditioning'] = $conditioning;
+
+        return $workflow;
+    }
+
+    private function stageLocalReference(string $source, string $fallbackName, string $fallbackMime): string
+    {
+        [$bytes, $name, $mime] = $this->filePayload($source, $fallbackName, $fallbackMime);
+        $extension = pathinfo($name, PATHINFO_EXTENSION) ?: pathinfo($fallbackName, PATHINFO_EXTENSION);
+        $relative = 'h3_local/'.Str::lower(Str::random(16)).'.'.$extension;
+        $inputRoot = trim((string) config('services.h3_comfy.input_path', ''));
+        if ($inputRoot !== '') {
+            $target = rtrim($inputRoot, '/\\').DIRECTORY_SEPARATOR.str_replace('/', DIRECTORY_SEPARATOR, $relative);
+            $directory = dirname($target);
+            if (! is_dir($directory) && ! mkdir($directory, 0775, true) && ! is_dir($directory)) {
+                throw new RuntimeException('Unable to create local H3 input directory.');
+            }
+            if (file_put_contents($target, $bytes) === false) {
+                throw new RuntimeException('Unable to stage local H3 reference file.');
+            }
+
+            return $relative;
+        }
+
+        $response = $this->http()
+            ->attach('image', $bytes, basename($relative), ['Content-Type' => $mime])
+            ->post($this->url('/upload/image'), ['overwrite' => 'true', 'type' => 'input']);
+        if (! $response->successful()) {
+            throw new RuntimeException('H3 reference upload failed.');
+        }
+
+        return trim((string) data_get($response->json(), 'name', basename($relative)));
+    }
+
     private function imagePayload(string $source): array
+    {
+        return $this->filePayload($source, 'h3_first_frame_'.Str::random(10).'.png', 'image/png');
+    }
+
+    private function filePayload(string $source, string $fallbackName, string $fallbackMime): array
     {
         if (preg_match('/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/s', $source, $matches)) {
             $bytes = base64_decode($matches[2], true);
             if (! is_string($bytes)) {
-                throw new RuntimeException('Invalid H3 first frame base64 data.');
+                throw new RuntimeException('Invalid H3 base64 data.');
             }
 
-            return [$bytes, 'h3_first_frame_'.Str::random(10).'.png', strtolower($matches[1])];
+            return [$bytes, $fallbackName, strtolower($matches[1])];
         }
 
-        $bytes = @file_get_contents($source);
+        if (preg_match('/^data:([a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+);base64,(.+)$/s', $source, $matches)) {
+            $bytes = base64_decode($matches[2], true);
+            if (! is_string($bytes)) {
+                throw new RuntimeException('Invalid H3 base64 data.');
+            }
+
+            return [$bytes, $fallbackName, strtolower($matches[1])];
+        }
+
+        $localPath = $this->localPublicReferencePath($source);
+        $bytes = $localPath !== null ? @file_get_contents($localPath) : @file_get_contents($source);
         if (! is_string($bytes) || $bytes === '') {
-            throw new RuntimeException('Unable to read H3 first frame image.');
+            throw new RuntimeException('Unable to read H3 reference file: '.mb_substr($source, 0, 160));
         }
 
-        return [$bytes, basename(parse_url($source, PHP_URL_PATH) ?: 'h3_first_frame.png'), 'image/png'];
+        return [$bytes, basename(parse_url($source, PHP_URL_PATH) ?: $fallbackName), $fallbackMime];
+    }
+
+    private function localPublicReferencePath(string $source): ?string
+    {
+        $host = strtolower((string) parse_url($source, PHP_URL_HOST));
+        $appHost = strtolower((string) parse_url((string) config('app.url', ''), PHP_URL_HOST));
+        if ($host !== '' && ! in_array($host, array_filter(['127.0.0.1', 'localhost', $appHost]), true)) {
+            return null;
+        }
+        $urlPath = rawurldecode((string) parse_url($source, PHP_URL_PATH));
+        if (! str_starts_with($urlPath, '/uploads/')) {
+            return null;
+        }
+        $relative = ltrim(str_replace(['../', '..\\'], '', $urlPath), '/');
+        $candidate = public_path(str_replace('/', DIRECTORY_SEPARATOR, $relative));
+
+        return is_file($candidate) ? $candidate : null;
+    }
+
+    private function normalizePayloadList(mixed $value): array
+    {
+        if (! is_array($value)) {
+            return [];
+        }
+
+        return array_values(array_filter(array_map(
+            fn ($item) => trim((string) $item),
+            $value
+        ), fn (string $item) => $item !== ''));
     }
 
     private function videoUrlFromHistory(array $task): string

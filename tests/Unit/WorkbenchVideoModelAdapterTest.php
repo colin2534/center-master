@@ -124,3 +124,63 @@ it('builds apiz task payload and post status request', function () {
         ->and($status['method'])->toBe('post')
         ->and($status['payload'])->toBe(['task_id' => 'task-123']);
 });
+
+it('builds youkou multi reference video payload in picture order', function () {
+    $adapter = new WorkbenchVideoModelAdapter();
+    $config = $adapter->normalizeConfig([
+        'provider' => 'youkou',
+        'base_url' => 'https://youkou.cc/v1',
+        'api_key' => 'secret-key',
+        'model' => 'hailuo-h3-cankaosheng-fast',
+        'submit_path' => '/videos',
+        'query_path' => '/videos/{task_id}',
+        'image_field' => 'images',
+        'image_transport' => 'url',
+    ], 'fallback-model');
+
+    $request = $adapter->buildSubmitRequest($config, [
+        'prompt' => 'strictly follow Picture 1 and Picture 2',
+        'first_frame_url' => 'https://cdn.example.com/first.png',
+        'reference_images' => ['https://cdn.example.com/first.png', 'https://cdn.example.com/scene.png'],
+        'aspect_ratio' => '16:9',
+        'duration' => 9,
+        'resolution' => '720p',
+        'audio' => false,
+    ], fn (string $source, string $transport) => $source.'?transport='.$transport);
+
+    expect($request['url'])->toBe('https://youkou.cc/v1/videos')
+        ->and($request['payload']['images'])->toBe([
+            'https://cdn.example.com/first.png?transport=url',
+            'https://cdn.example.com/scene.png?transport=url',
+        ])
+        ->and($request['payload']['duration'])->toBe(9)
+        ->and($request['payload']['ratio'])->toBe('16:9')
+        ->and($request['payload'])->not->toHaveKey('aspect_ratio')
+        ->and($request['payload']['videos'])->toBe([])
+        ->and($request['payload']['audios'])->toBe([])
+        ->and($request['payload'])->not->toHaveKey('audio');
+});
+
+it('extracts the authenticated content endpoint from a completed youkou video task', function () {
+    $adapter = new WorkbenchVideoModelAdapter();
+    $config = $adapter->normalizeConfig([
+        'provider' => 'youkou',
+        'base_url' => 'https://youkou.cc/v1',
+        'api_key' => 'secret-key',
+        'model' => 'seedance2.0特惠版',
+        'query_path' => '/videos/{task_id}',
+    ], 'fallback-model');
+
+    $task = $adapter->normalizeTask([
+        'id' => 'task-123',
+        'status' => 'completed',
+        'progress' => 100,
+        'content_url' => 'https://youkou.cc/v1/videos/task-123/content',
+        'metadata' => [
+            'url' => 'https://youkou.cc/v1/videos/task-123/content',
+        ],
+    ], $config);
+
+    expect($task['status'])->toBe('completed')
+        ->and($task['video_url'])->toBe('https://youkou.cc/v1/videos/task-123/content');
+});

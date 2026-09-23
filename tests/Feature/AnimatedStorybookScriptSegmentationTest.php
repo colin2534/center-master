@@ -47,7 +47,7 @@ it('applies the configured proxy to animated story planning requests', function 
     $property->setAccessible(true);
     $options = $property->getValue($request);
 
-    expect($options['proxy'] ?? null)->toBe('http://127.0.0.1:7890')
+    expect($options['proxy'] ?? null)->toBe('http://127.0.0.1:7897')
         ->and(data_get($options, 'curl.'.CURLOPT_NOPROXY))->toBe('');
 });
 
@@ -89,4 +89,35 @@ it('accepts semantic shot counts that differ from source sentence counts', funct
 
     expect($plan['shots'])->toHaveCount(1)
         ->and($plan['shots'][0]['english'])->toBe(implode(' ', $lines));
+});
+
+it('estimates production shots by four-to-five-second spoken units instead of punctuation count', function () {
+    $script = "One day, little fox stared at his plate. Broccoli again? Hmm. I don't want vegetables. Sparkle, sparkle! The broccoli turned into a big cake. Jump. Yummy!";
+    $lines = invokeStorybookPrivate('splitStoryScript', [$script]);
+    $target = invokeStorybookPrivate('estimateAnimatedStoryShotCount', [$lines]);
+
+    expect($lines)->toHaveCount(8)
+        ->and($target)->toBeLessThan(8)
+        ->and($target)->toBeGreaterThanOrEqual(2);
+});
+
+it('rejects three-second storybook shots', function () {
+    $lines = ['Little Fox waved.'];
+    $shot = [
+        'recommended_edit_duration' => 3,
+        'english' => $lines[0],
+        'chinese' => '小狐狸挥了挥手。',
+        'scene' => '小狐狸在餐厅挥手。',
+        'emotion' => '开心',
+        'linked_assets' => '小狐狸、餐厅',
+        'image_prompt' => '儿童绘本画面，小狐狸在餐厅挥手，不要文字。',
+        'story_fact' => '只表现小狐狸挥手。',
+        'animation_beats' => '0-3秒挥手。',
+    ];
+
+    expect(fn () => invokeStorybookPrivate('normalizeAnimatedStoryPlan', [[
+        'assets' => ['characters' => [], 'scenes' => [], 'props' => [], 'costumes' => []],
+        'shots' => [$shot],
+        'publish' => ['title' => '小狐狸挥手', 'description' => '小狐狸开心挥手的故事。', 'tags' => ['绘本']],
+    ], $lines]))->toThrow(RuntimeException::class, 'AI 返回分镜缺少必要字段');
 });

@@ -50,8 +50,8 @@ return [
     'exchange_rate' => 1000,
     'coze_token' => env('COZE_TOKEN'),
     'yunwu' => [
-        'api_key' => env('YUNWU_API_KEY'),
-        'base_url' => rtrim(env('YUNWU_API_BASE_URL', 'https://yunwu.ai/v1'), '/'),
+        'api_key' => env('OPENLUX_IMAGE_API_KEY', env('YUNWU_API_KEY')),
+        'base_url' => rtrim(env('YUNWU_API_BASE_URL', 'https://api.openlux.ai/v1'), '/'),
         'default_model' => env('YUNWU_DEFAULT_MODEL', 'gpt-5.5'),
         'chat_model' => env('YUNWU_CHAT_MODEL', env('YUNWU_DEFAULT_MODEL', 'gpt-5.5')),
         'image_model' => env('YUNWU_IMAGE_MODEL', 'gpt-image-2'),

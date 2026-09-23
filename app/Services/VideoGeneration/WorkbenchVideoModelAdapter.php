@@ -48,10 +48,20 @@ class WorkbenchVideoModelAdapter
         ];
 
         $source = $this->clean($internal['first_frame_url'] ?? '');
-        if ($source !== '') {
-            $imageValue = $imageResolver($source, $config['image_transport']);
+        $sources = array_values(array_filter(array_map(
+            fn ($value): string => $this->clean($value),
+            (array) ($internal['reference_images'] ?? [])
+        )));
+        if ($sources === [] && $source !== '') {
+            $sources = [$source];
+        }
+        if ($sources !== []) {
+            $imageValues = array_map(
+                fn (string $value): string => $imageResolver($value, $config['image_transport']),
+                $sources
+            );
             foreach ($this->imageFields($config['image_field']) as $field) {
-                $this->setPayloadValue($payload, $field, $this->imageFieldWantsArray($field) ? [$imageValue] : $imageValue);
+                $this->setPayloadValue($payload, $field, $this->imageFieldWantsArray($field) ? $imageValues : $imageValues[0]);
             }
         }
 
@@ -65,6 +75,14 @@ class WorkbenchVideoModelAdapter
             if (! array_key_exists('watermark', $payload)) {
                 $payload['watermark'] = false;
             }
+        }
+
+        if ($config['provider'] === 'youkou') {
+            $payload['ratio'] = $payload['aspect_ratio'];
+            unset($payload['aspect_ratio']);
+            $payload['videos'] = array_values((array) ($internal['reference_videos'] ?? []));
+            $payload['audios'] = array_values((array) ($internal['reference_audios'] ?? []));
+            unset($payload['audio']);
         }
 
         if ($config['provider'] === 'apiz') {
@@ -92,9 +110,9 @@ class WorkbenchVideoModelAdapter
                 'submit_path' => $config['submit_path'],
                 'image_field' => $config['image_field'],
                 'image_transport' => $config['image_transport'],
-                'has_image' => $source !== '',
-                'payload_audio' => $config['provider'] === 'apiz' ? data_get($payload, 'params.audio') : $payload['audio'],
-                'payload_audio_type' => gettype($config['provider'] === 'apiz' ? data_get($payload, 'params.audio') : $payload['audio']),
+                'has_image' => $sources !== [],
+                'payload_audio' => $config['provider'] === 'apiz' ? data_get($payload, 'params.audio') : ($payload['audio'] ?? null),
+                'payload_audio_type' => gettype($config['provider'] === 'apiz' ? data_get($payload, 'params.audio') : ($payload['audio'] ?? null)),
             ],
         ];
     }
@@ -210,6 +228,10 @@ class WorkbenchVideoModelAdapter
             'data.video.url',
             'videos.0.url',
             'data.videos.0.url',
+            'content_url',
+            'data.content_url',
+            'metadata.content_url',
+            'metadata.url',
             'url',
             'output.0.url',
             'data.output.0.url',

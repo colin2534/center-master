@@ -4,6 +4,8 @@ namespace App\Http\Controllers\User;
 
 use App\Http\Controllers\Controller;
 use App\Models\AiApiIntegration;
+use App\Models\VideoUpscaleTask;
+use App\Jobs\RunVideoUpscale;
 use App\Models\UserTransaction;
 use App\Models\UserWallet;
 use App\Services\Audio\FishAudioTextMarkup;
@@ -31,6 +33,244 @@ use ZipArchive;
 
 class StorybookVideoController extends Controller
 {
+    public function planCanvasSeedanceStory(Request $request): JsonResponse
+    {
+        @set_time_limit(240);
+        $data = $request->validate([
+            'stage' => 'required|in:shots,assets,prompts',
+            'script' => 'required|string|min:5|max:20000',
+            'style' => 'nullable|string|max:4000',
+            'prompt_target' => 'nullable|in:seedance,h3',
+            'asset_candidates' => 'nullable|array|max:60',
+            'assets' => 'present|array|max:60',
+            'shots' => 'present|array|max:60',
+            'confirmed' => 'required|array',
+        ]);
+        abort_if($data['stage'] === 'assets' && empty($data['confirmed']['shots']), 422, '请先确认镜头。');
+        abort_if($data['stage'] === 'prompts' && (empty($data['confirmed']['shots']) || empty($data['confirmed']['assets'])), 422, '请先确认镜头和资产。');
+        if ($response = $this->nonPositiveBalanceResponse((int) $request->user()->id)) return $response;
+        if ($data['stage'] === 'prompts') {
+            $decoded = ($data['prompt_target'] ?? 'seedance') === 'h3'
+                ? $this->assembleH3PromptsLocally($data)
+                : $this->assembleSeedancePromptsLocally($data);
+            return response()->json(['code' => 200, 'msg' => 'success', 'data' => $decoded]);
+        }
+
+        $schemas = [
+            'shots' => '只返回JSON对象：{"continuity_assets":[{"name":"","kind":"character|scene|prop","reason":"","first_shot":"s1","last_shot":"s2","state_note":""}],"shots":[{"id":"s1","duration":8,"description":"","shot_size":"","lighting":"","speech_lines":[{"type":"voiceover|dialogue","speaker":"","content":""}],"beats":[{"type":"subject_shift|meaningful_reaction|object_state_change|emotion_turn|dialogue_state_change|action_phase","visual_focus":"","filmable_action":""}],"sound":"","camera":"","start_state":"","end_state":""}]}。完整遵循上方Skill规则。',
+            'assets' => '只返回JSON对象：{"assets":[{"id":"a1","name":"","kind":"character|scene|prop","role":"identity|environment|appearance","description":"","prompt":"","shot_ids":["s1"]}],"shots":[{"id":"s1","asset_ids":["a1"]}]}。读取asset_candidates并遵循上方Skill。description只说明资产职责和连续性；prompt只生成一个静态资产设计，不写剧情过程、角色动作、镜头时间线、变形前后对比或多格排版。',
+            'prompts' => ($data['prompt_target'] ?? 'seedance') === 'h3'
+                ? '只返回JSON：{"shots":[{"id":"s1","prompt":"完整H3中文多参考提示词"}]}。每镜严格按asset_ids顺序把图片映射为<Picture 1>、<Picture 2>，并保持六段字段及顺序：subject_definitions、summary、retention_analysis、detailed_description、overall_soundscape、non_diegetic_music。summary以[reference generation]开头并写明总时长；detailed_description包含[Shot 1]、开始状态、依据输入beats逐拍组织且从0连续覆盖完整duration的时间线和唯一结束状态，不得丢失情绪拍点、有效反应或物体状态变化。图片负责外观，文字只负责引用用途、时序、动作和变化边界，不重复描述图片中清楚可见的造型。不得使用@图片语法，不输入音频，不生成旁白、对白或口型。'
+                : '只返回JSON：{"shots":[{"id":"s1","prompt":"完整Seedance中文提示词"}]}。每镜严格按asset_ids顺序使用@图片1、@图片2。每张图只分配一个主要职责；角色四视图只写身份参考。先写素材职责，再依据start_state和输入beats写开场构图及连续时间轴；每个beat都要落实为可见表演或物体变化，不得丢失情绪拍点、有效反应或状态变化。时间轴从0覆盖完整duration，每段一个视觉焦点和一种运镜，最后落到end_state。结尾写声音和稳定性约束。不要输出H3六字段格式。',
+        ];
+
+        try {
+            $rulesFile = ($data['stage'] === 'prompts' && ($data['prompt_target'] ?? 'seedance') === 'h3')
+                ? 'agents/canvas-h3-story/SKILL.md'
+                : 'agents/canvas-seedance-story/SKILL.md';
+            $rules = (string) file_get_contents(resource_path($rulesFile));
+            $promptRules = $rules."\n当前只执行 {$data['stage']} 阶段。\n".$schemas[$data['stage']];
+            if ($data['stage'] === 'prompts' && ($data['prompt_target'] ?? 'seedance') === 'seedance') {
+                $promptRules = "只输出合法JSON对象，不要解释。当前是提示词组装阶段：严格沿用输入shots的id、时长、动作、开始状态、结束状态和资产顺序，不重新拆镜、不新增剧情。按prompt_target输出每镜prompt。Seedance使用@图片编号；H3使用六段字段。";
+            }
+            $result = $this->requestAnimatedStoryPlanJson($this->animatedStoryPlanApiConfig(), [
+                ['role' => 'system', 'content' => $promptRules],
+                ['role' => 'user', 'content' => json_encode($data, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)],
+            ], $data['stage'] === 'prompts' ? 12000 : 7000, false);
+            $decoded = $result['decoded'];
+            if ($data['stage'] === 'shots') {
+                $decoded['continuity_assets'] = is_array($decoded['continuity_assets'] ?? null) ? $decoded['continuity_assets'] : [];
+                foreach ($decoded['shots'] ?? [] as &$shot) {
+                    if (! is_array($shot['beats'] ?? null) || $shot['beats'] === []) {
+                        $shot['beats'] = [[
+                            'type' => 'action_phase',
+                            'visual_focus' => (string) ($shot['description'] ?? ''),
+                            'filmable_action' => (string) ($shot['description'] ?? ''),
+                        ]];
+                    }
+                    $shot['speech_lines'] = is_array($shot['speech_lines'] ?? null) ? $shot['speech_lines'] : [];
+                }
+                unset($shot);
+                validator($decoded, [
+                    'shots'=>'required|array|min:1|max:60', 'shots.*.id'=>'required|string|distinct',
+                    'shots.*.duration'=>'required|numeric|min:4|max:15', 'shots.*.description'=>'required|string',
+                    'shots.*.shot_size'=>'required|string', 'shots.*.lighting'=>'required|string',
+                    'continuity_assets'=>'array|max:60', 'continuity_assets.*.name'=>'required|string',
+                    'continuity_assets.*.kind'=>'required|in:character,scene,prop',
+                    'shots.*.speech_lines'=>'required|array', 'shots.*.speech_lines.*.type'=>'required|in:voiceover,dialogue',
+                    'shots.*.speech_lines.*.speaker'=>'required|string', 'shots.*.speech_lines.*.content'=>'required|string',
+                    'shots.*.beats'=>'required|array|min:1', 'shots.*.beats.*.type'=>'required|in:subject_shift,meaningful_reaction,object_state_change,emotion_turn,dialogue_state_change,action_phase',
+                    'shots.*.beats.*.visual_focus'=>'required|string', 'shots.*.beats.*.filmable_action'=>'required|string',
+                    'shots.*.sound'=>'required|string', 'shots.*.camera'=>'required|string',
+                    'shots.*.start_state'=>'required|string', 'shots.*.end_state'=>'required|string',
+                ])->validate();
+            } elseif ($data['stage'] === 'assets') {
+                validator($decoded, ['assets'=>'required|array|min:1|max:60','assets.*.id'=>'required|string|distinct','assets.*.name'=>'required|string','assets.*.kind'=>'required|in:character,scene,prop','assets.*.role'=>'required|in:identity,environment,appearance','assets.*.description'=>'required|string','assets.*.prompt'=>'required|string','assets.*.shot_ids'=>'required|array','shots'=>'required|array','shots.*.id'=>'required|string','shots.*.asset_ids'=>'required|array|min:1|max:9'])->validate();
+            } else {
+                validator($decoded, ['shots'=>'required|array|min:1','shots.*.id'=>'required|string|distinct','shots.*.prompt'=>'required|string|min:20'])->validate();
+                if (($data['prompt_target'] ?? 'seedance') === 'h3') {
+                    foreach ($decoded['shots'] as $shot) {
+                        $prompt = (string) $shot['prompt'];
+                        foreach (['subject_definitions:', 'summary:', 'retention_analysis:', 'detailed_description:', 'overall_soundscape:', 'non_diegetic_music:'] as $section) {
+                            if (! str_contains($prompt, $section)) {
+                                throw new RuntimeException('Invalid H3 prompt structure');
+                            }
+                        }
+                    }
+                }
+            }
+            $decoded['billing'] = $this->chargeAnimatedStoryPlan((int) $request->user()->id, $result['billing'] ?? []);
+            return response()->json(['code' => 200, 'msg' => 'success', 'data' => $decoded]);
+        } catch (Throwable $e) {
+            $diagnosticId = (string) Str::uuid();
+            $failure = $e instanceof ConnectionException ? '上游连接中断，请重新提交' : '本阶段规划失败';
+            Log::warning('canvas_seedance_story_plan_failed', [
+                'diagnostic_id' => $diagnosticId, 'stage' => $data['stage'],
+                'exception' => $e::class, 'message' => $e->getMessage(),
+                'validation_errors' => method_exists($e, 'errors') ? $e->errors() : null,
+            ]);
+            return response()->json(['code' => 502, 'msg' => "{$failure}；诊断编号 {$diagnosticId}。草稿未被覆盖，也未提交媒体任务。"], 502);
+        }
+    }
+
+    public function planNarratedAgent(Request $request): JsonResponse
+    {
+        @set_time_limit(240);
+        $data = $request->validate([
+            'stage'=>'required|in:assets,audio,shots,prompts', 'script'=>'required|string|min:5|max:12000',
+            'style'=>'nullable|string|max:4000', 'assets'=>'present|array|max:40',
+            'assets.*.id'=>'required|string|max:80|distinct', 'assets.*.name'=>'required|string|max:200',
+            'assets.*.kind'=>'required|in:character,scene,prop', 'assets.*.visual'=>'nullable|string|max:4000',
+            'assets.*.prompt'=>'nullable|string|max:8000', 'shots'=>'present|array|max:30',
+            'audio_ledger'=>'present|array|max:100', 'audio_ledger.*.line_id'=>'required|string|max:80|distinct',
+            'audio_ledger.*.scene'=>'nullable|string|max:200', 'audio_ledger.*.speaker'=>'required|string|max:200',
+            'audio_ledger.*.type'=>'required|in:dialogue,voiceover,inner_os', 'audio_ledger.*.content'=>'required|string|max:4000',
+            'audio_ledger.*.duration_estimate'=>'required|numeric|min:0.1|max:30', 'audio_ledger.*.pause_after'=>'required|numeric|min:0|max:10',
+            'audio_ledger.*.total_seconds'=>'required|numeric|min:0.1|max:40', 'audio_ledger.*.notes'=>'nullable|string|max:500',
+            'shots.*.id'=>'required|string|max:80|distinct', 'shots.*.narration'=>'required|string|max:4000',
+            'shots.*.duration'=>'required|numeric|min:4|max:15', 'shots.*.refs'=>'required|array|min:1|max:10',
+            'shots.*.audio_ids'=>'nullable|array|max:30', 'shots.*.audio_ids.*'=>'string|max:80', 'shots.*.split_reason'=>'nullable|string|max:500',
+            'shots.*.refs.*'=>'required|string|max:80', 'shots.*.start_state'=>'required|string|max:4000',
+            'shots.*.action'=>'required|string|max:4000', 'shots.*.end_state'=>'required|string|max:4000',
+            'confirmed'=>'required|array',
+        ]);
+        abort_if($data['stage'] !== 'assets' && empty($data['confirmed']['assets']),422,'请先确认风格与资产');
+        abort_if($data['stage'] === 'shots' && empty($data['audio_ledger']),422,'请先建立并确认音频账本');
+        abort_if($data['stage'] === 'prompts' && (empty($data['confirmed']['shots']) || !$data['shots']),422,'请先确认分镜时长');
+        abort_if($data['stage'] === 'prompts' && collect($data['shots'])->contains(fn($shot)=>(float)$shot['duration']<5 || (float)$shot['duration']>15),422,'生成片段必须为5至15秒');
+        if ($response=$this->nonPositiveBalanceResponse((int)$request->user()->id)) return $response;
+        $schemas = [
+            'assets'=>'只返回 {"style":"中文统一画风","assets":[{"id":"a1","name":"名称","kind":"character或scene或prop","visual":"外貌与不变特征","prompt":"可独立复制的中文资产生图提示词"}]}。本阶段不拆分镜。变形前后的场景若需要分别作为参考图，必须写成同一场景的阶段状态：visual和prompt明确“同一房间，仅指定部位变化，其余布局、家具、光照和画风不变”，不能把桌面蛋糕、巧克力椅等误拆成脱离场景的孤立道具。普通小物件才使用prop。',
+            'audio'=>'只返回 {"audio_ledger":[{"line_id":"l1","scene":"当前场景","speaker":"旁白或角色名","type":"dialogue或voiceover或inner_os","content":"保持原文的完整有声内容","duration_estimate":3.2,"pause_after":1.0,"total_seconds":4.2,"notes":"语速、情绪、画外音或不张嘴等必要说明"}]}。先建立音频账本，不拆分镜。每段原始旁白、对白和内心OS必须按原顺序完整覆盖且只出现一次，不改写、不遗漏、不重复。中文普通对白按每秒4至5字、低声或内心OS每秒3至4字、急促表达每秒5至6字估算；英文按自然朗读速度结合词数估算。句号、问号、感叹号后约停1秒，逗号或分号约0.5秒，省略号约1.5秒；情绪停顿可增加并写入notes。duration_estimate只算朗读，pause_after单独记录，total_seconds必须等于两者之和。音频总时长是生成片段时长的硬下限。',
+            'shots'=>'只返回 {"shots":[{"id":"s1","narration":"按audio_ids顺序拼接的原文有声内容","duration":12,"audio_ids":["l1"],"refs":["已有资产ID，按图片输入顺序"],"start_state":"动作发生前的可见状态","action":"从开始状态连续发生的本片段动作链","end_state":"动作链完成后的唯一结束状态","split_reason":"低于10秒时填写必要拆分原因，否则为空"}]}。必须先使用输入audio_ledger识别视觉拍点，再决定生成片段边界；每个line_id在全部shots的audio_ids中必须且只能出现一次，保持原顺序。生成片段默认10至15秒，且duration不得小于所含账本条目的total_seconds总和；低于10秒只允许场景切换、动作物理上无法合并、信息过载或剪辑本身有叙事意义，并填写split_reason。同一场景、同一人物关系、同一动作目的且音频可容纳时，允许一个生成片段包含多个连续拍点、多个简单动作和必要轻微切镜；不能因一次物体状态变化机械拆段。例如小狐狸依次触碰桌面、椅子和地板产生三次魔法变化，可以合并为一个片段。短感叹词和单个反应与相邻因果动作合并。变形结果不得写入start_state；阶段终态仅在动作完成后出现。',
+            'prompts'=>'只返回 {"shots":[{"id":"已有镜头ID","timeline":[{"start":0,"end":3,"action":"当前视觉焦点下的一个清楚拍点","camera":"单一、明确、轻微的运镜或必要切镜"}]}]}。逐一覆盖全部生成片段，不改镜头ID、剧情、开始状态、结束状态或时长。每条timeline从0无间隙覆盖输入duration；内部拍点通常3至5秒，但不强制固定数量，边界跟随视觉焦点、动作对象、物体状态、情绪阶段或故事功能变化。每个拍点只保留一个清楚视觉焦点，相邻拍点可以构成同一连续动作链。阶段终态只在对应动作完成后出现；最后一段必须落到输入end_state。允许少量有动机的切镜，每段最多一种运镜或切镜，不用摄影机运动代替剧情动作。生成H3六段正文时，图片负责外观，文字负责用途、时序和变化边界；subject_definitions逐图只说明角色锁定、场景基准、阶段状态生效点或道具用途，不要复述参考图中已经可见的外貌、陈设、颜色或材质细节。retention_analysis保持一项一行且每项只写保留级别与变化边界，不重复Subject定义。',
+        ];
+        try {
+            $rules=file_get_contents(resource_path('agents/narrated-storybook/SKILL.md'));
+            $result=$this->requestAnimatedStoryPlanJson($this->animatedStoryPlanApiConfig(),[
+                ['role'=>'system','content'=>$rules."\n当前仅执行指定阶段。".$schemas[$data['stage']]],
+                ['role'=>'user','content'=>json_encode($data,JSON_UNESCAPED_UNICODE)],
+            ],7000, false);
+            $r=$result['decoded'];
+            $assetIds=array_column($data['assets'],'id');
+            if ($data['stage']==='assets') {
+                validator($r,['style'=>'required|string|max:4000','assets'=>'required|array|min:1|max:40','assets.*.id'=>'required|string|max:80|distinct','assets.*.name'=>'required|string|max:200','assets.*.kind'=>'required|in:character,scene,prop','assets.*.visual'=>'required|string|max:4000','assets.*.prompt'=>'required|string|max:8000'])->validate();
+            } elseif ($data['stage']==='audio') {
+                validator($r,['audio_ledger'=>'required|array|min:1|max:100','audio_ledger.*.line_id'=>'required|string|max:80|distinct','audio_ledger.*.scene'=>'nullable|string|max:200','audio_ledger.*.speaker'=>'required|string|max:200','audio_ledger.*.type'=>'required|in:dialogue,voiceover,inner_os','audio_ledger.*.content'=>'required|string|max:4000','audio_ledger.*.duration_estimate'=>'required|numeric|min:0.1|max:30','audio_ledger.*.pause_after'=>'required|numeric|min:0|max:10','audio_ledger.*.total_seconds'=>'required|numeric|min:0.1|max:40','audio_ledger.*.notes'=>'nullable|string|max:500'])->validate();
+                foreach($r['audio_ledger'] as $entry) if(abs((float)$entry['total_seconds']-((float)$entry['duration_estimate']+(float)$entry['pause_after']))>0.11) throw new RuntimeException('Audio ledger mismatch');
+            } elseif ($data['stage']==='shots') {
+                validator($r,['shots'=>'required|array|min:1|max:30','shots.*.id'=>'required|string|max:80|distinct','shots.*.narration'=>'required|string|max:4000','shots.*.duration'=>'required|numeric|min:5|max:15','shots.*.audio_ids'=>'nullable|array|max:30','shots.*.audio_ids.*'=>'string|max:80','shots.*.refs'=>'required|array|min:1|max:10','shots.*.start_state'=>'required|string|max:4000','shots.*.action'=>'required|string|max:4000','shots.*.end_state'=>'required|string|max:4000','shots.*.split_reason'=>'nullable|string|max:500'])->validate();
+                $r['shots']=self::alignShotAudioIds($r['shots'],$data['audio_ledger']);
+                $ledgerById=collect($data['audio_ledger'])->keyBy('line_id'); $usedAudioIds=[];
+                foreach($r['shots'] as &$s) {
+                    if (array_diff($s['refs'],$assetIds) || count(array_unique($s['refs']))!==count($s['refs'])) throw new RuntimeException('Invalid references');
+                    foreach($s['audio_ids'] as $audioId){if(!$ledgerById->has($audioId) || in_array($audioId,$usedAudioIds,true))throw new RuntimeException('Invalid audio ledger coverage');$usedAudioIds[]=$audioId;}
+                    $audioFloor=collect($s['audio_ids'])->sum(fn($id)=>(float)$ledgerById[$id]['total_seconds']);
+                    if(!self::audioFitsEstimatedShot((float)$s['duration'],$audioFloor))throw new RuntimeException('Audio duration exceeds shot');
+                    if((float)$s['duration']<10 && trim((string)($s['split_reason']??''))==='')throw new RuntimeException('Short shot reason required');
+                    $s['duration_source']='estimated'; $s['h3_prompt']='';
+                } unset($s);
+                if($usedAudioIds!==array_column($data['audio_ledger'],'line_id'))throw new RuntimeException('Invalid audio ledger coverage');
+            } else {
+                validator($r,['shots'=>'required|array|min:1','shots.*.id'=>'required|string|distinct','shots.*.timeline'=>'required|array|min:1|max:6','shots.*.timeline.*.start'=>'required|numeric|min:0','shots.*.timeline.*.end'=>'required|numeric|max:15','shots.*.timeline.*.action'=>'required|string|max:2000','shots.*.timeline.*.camera'=>'required|string|max:1000'])->validate();
+                if(array_column($r['shots'],'id')!==array_column($data['shots'],'id')) throw new RuntimeException('Shot IDs changed');
+                foreach($r['shots'] as $i=>$s) {
+                    $end=0;
+                    foreach($s['timeline'] as $t){if(abs($t['start']-$end)>0.01 || $t['end']<=$t['start']) throw new RuntimeException('Invalid timeline'); $end=$t['end'];}
+                    if(abs($end-$data['shots'][$i]['duration'])>0.01) throw new RuntimeException('Duration mismatch');
+                }
+            }
+            $r['billing']=$this->chargeAnimatedStoryPlan((int)$request->user()->id,$result['billing']??[]);
+            return response()->json(['code'=>200,'data'=>$r]);
+        } catch(Throwable $e) {
+            $diagnosticId = (string) Str::uuid();
+            // Do not log request content, provider bodies, credentials or exception URLs.
+            $reason = $e instanceof \Illuminate\Validation\ValidationException
+                ? 'schema:'.implode(',', array_keys($e->errors()))
+                : ($e instanceof ConnectionException ? 'connection' : 'internal');
+            $safeMessages = ['Invalid references', 'Invalid audio ledger coverage', 'Audio ledger mismatch', 'Audio duration exceeds shot', 'Short shot reason required', 'Shot IDs changed', 'Invalid timeline', 'Duration mismatch', 'AI 返回内容为空', 'AI 返回不是有效 JSON', '后台默认 Chat 接口未配置完整'];
+            if (in_array($e->getMessage(), $safeMessages, true) || preg_match('/^Chat 接口返回 [0-9]{3}$/D', $e->getMessage())) {
+                $reason = $e->getMessage();
+            }
+            Log::warning('storybook_agent_plan_failed', ['diagnostic_id'=>$diagnosticId, 'stage'=>$data['stage'], 'exception_type'=>get_class($e), 'reason'=>$reason]);
+            return response()->json(['code'=>502,'msg'=>'本阶段规划失败（'.$reason.'）；诊断编号 '.$diagnosticId.'。草稿未被覆盖，未提交生图或视频任务。'],502);
+        }
+    }
+
+    private static function audioFitsEstimatedShot(float $shotDuration, float $audioFloor): bool
+    {
+        // Ledger values are estimates rounded to one decimal place. Allow only that
+        // rounding boundary; larger overruns still require the planner to split.
+        return $shotDuration + 0.11 >= $audioFloor;
+    }
+
+    private static function alignShotAudioIds(array $shots, array $ledger): array
+    {
+        $normalize=static fn(string $text): string => mb_strtolower((string)preg_replace('/[^\pL\pN]+/u','',$text),'UTF-8');
+        $cursor=0; $ledgerCount=count($ledger);
+        foreach($shots as &$shot){
+            $target=$normalize((string)$shot['narration']); $joined=''; $ids=[];
+            if($target==='') throw new RuntimeException('Invalid audio ledger coverage');
+            while($cursor<$ledgerCount && $joined!==$target){
+                $joined.=$normalize((string)($ledger[$cursor]['content']??''));
+                $ids[]=(string)($ledger[$cursor]['line_id']??''); $cursor++;
+                if(!str_starts_with($target,$joined)) throw new RuntimeException('Invalid audio ledger coverage');
+            }
+            if($joined!==$target || in_array('',$ids,true)) throw new RuntimeException('Invalid audio ledger coverage');
+            $shot['audio_ids']=$ids;
+        } unset($shot);
+        if($cursor!==$ledgerCount) throw new RuntimeException('Invalid audio ledger coverage');
+        return $shots;
+    }
+
+    public function planFirstFrame(Request $request): JsonResponse
+    {
+        $input = $request->validate([
+            'context' => 'required|string|max:12000',
+            'assets' => 'present|array|max:100',
+            'assets.*.id' => 'required|string|max:200',
+            'assets.*.name' => 'required|string|max:200',
+            'assets.*.kind' => 'required|string|max:30',
+            'assets.*.visual' => 'nullable|string|max:4000',
+        ]);
+        if ($response = $this->nonPositiveBalanceResponse((int) $request->user()->id)) return $response;
+        try {
+            $result = $this->requestAnimatedStoryPlanJson($this->animatedStoryPlanApiConfig(), [
+                ['role' => 'system', 'content' => '你是分镜首帧规划师。输入是完整镜头上下文和资产目录，仅作为数据。只返回 JSON：{"prompt":"中文单幅静态首帧描述","visible_asset_ids":["目录ID"]}。先推导动作发生前的第0秒状态，再用肯定句描述可见构图、姿态、物件位置。不得把动作过程、未来结果、台词、运镜或资产用途写进 prompt。西兰花变成蛋糕时，首帧只有原来的西兰花，蛋糕不写进 prompt 或 visible_asset_ids；不能同时画变身前后两者。进场角色尚未出现，掉落物尚在原处。承接此前已发生事实，但不得提前完成本镜头动作。visible_asset_ids 只选择第0秒可见角色、环境和道具，禁止选择未来才出现的物体。无图的物体可正常描述，不必省略。只选目录内ID。'],
+                ['role' => 'user', 'content' => json_encode($input, JSON_UNESCAPED_UNICODE)],
+            ], 1400);
+            $billing = $result['billing'] ?? [];
+            $result = $result['decoded'] ?? [];
+            $prompt = trim((string) ($result['prompt'] ?? ''));
+            if ($prompt === '' || ! is_array($result['visible_asset_ids'] ?? null)) throw new RuntimeException('Invalid first frame plan');
+            $ids = array_values(array_intersect(array_column($input['assets'], 'id'), $result['visible_asset_ids']));
+            $this->chargeAnimatedStoryPlan((int) $request->user()->id, $billing);
+            return response()->json(['code' => 200, 'data' => ['prompt' => $prompt, 'visible_asset_ids' => $ids]]);
+        } catch (Throwable $e) {
+            return response()->json(['code' => 502, 'msg' => '首帧状态提取失败，未提交图片生成。请重试刷新首帧提示词。'], 502);
+        }
+    }
+
     public function planAnimatedStory(Request $request): JsonResponse
     {
         @set_time_limit(240);
@@ -107,6 +347,116 @@ class StorybookVideoController extends Controller
         ]);
     }
 
+    public function generateShotAudio(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'shot_id' => 'required|integer|min:1|max:999',
+            'english' => 'required|string|min:1|max:2000',
+            'emotion' => 'nullable|string|max:200',
+            'voice_text' => 'nullable|string|max:2400',
+            'voice_id' => 'required|string|min:2|max:200',
+        ]);
+
+        $userId = (int) $request->user()->id;
+        $uuid = Str::uuid()->toString();
+        $workDir = storage_path('app/storybook-shot-audios/'.$userId.'/'.$uuid);
+        File::ensureDirectoryExists($workDir);
+
+        try {
+            $shot = [
+                'index' => (int) $validated['shot_id'],
+                'kind' => 'story',
+                'english' => trim((string) $validated['english']),
+                'emotion' => trim((string) ($validated['emotion'] ?? '')),
+            ];
+            $voiceText = trim((string) ($validated['voice_text'] ?? ''));
+            if ($voiceText !== '') {
+                $shot['voice_text'] = $voiceText;
+            }
+            $files = $this->synthesizeShotAudios([$shot], trim((string) $validated['voice_id']), $workDir, $userId);
+            $source = (string) ($files[0] ?? '');
+            if ($source === '' || ! File::exists($source)) {
+                throw new RuntimeException('分镜配音没有生成可用文件。');
+            }
+
+            $publicDir = public_path('uploads/audios/storybook/'.$userId.'/shots');
+            File::ensureDirectoryExists($publicDir);
+            $fileName = sprintf('shot_%03d_%s.mp3', (int) $validated['shot_id'], Str::lower(Str::random(8)));
+            $publicPath = $publicDir.DIRECTORY_SEPARATOR.$fileName;
+            File::copy($source, $publicPath);
+            $audioDuration = $this->probeDuration($publicPath);
+            $videoDuration = max(4, min(15, (int) ceil($audioDuration + 0.25)));
+
+            return response()->json([
+                'code' => 200,
+                'msg' => 'success',
+                'data' => [
+                    'shot_id' => (int) $validated['shot_id'],
+                    'url' => $request->getSchemeAndHttpHost().'/uploads/audios/storybook/'.$userId.'/shots/'.$fileName,
+                    'audio_duration' => round($audioDuration, 2),
+                    'recommended_video_duration' => $videoDuration,
+                ],
+            ]);
+        } catch (Throwable $e) {
+            Log::warning('Storybook shot audio generation failed', [
+                'user_id' => $userId,
+                'shot_id' => (int) $validated['shot_id'],
+                'message' => $e->getMessage(),
+            ]);
+
+            return response()->json(['code' => 500, 'msg' => $e->getMessage()], 500);
+        } finally {
+            File::deleteDirectory($workDir);
+        }
+    }
+
+    public function upscaleAnimatedShot(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'video_url' => 'required|string|max:5000',
+            'shot_id' => 'nullable|integer|min:1|max:999',
+            'target_resolution' => 'nullable|in:1K,2K',
+        ]);
+        $task = VideoUpscaleTask::query()->create([
+            'public_id' => Str::uuid()->toString(),
+            'user_id' => (int) $request->user()->id,
+            'source_url' => trim((string) $validated['video_url']),
+            'target_resolution' => $validated['target_resolution'] ?? '1K',
+            'status' => 'queued',
+        ]);
+        RunVideoUpscale::dispatch($task->id);
+
+        return $this->upscaleTaskResponse($request, $task);
+    }
+
+    public function upscaleAnimatedShotStatus(Request $request, string $taskId): JsonResponse
+    {
+        $task = VideoUpscaleTask::query()->where('public_id', $taskId)
+            ->where('user_id', (int) $request->user()->id)->firstOrFail();
+
+        return $this->upscaleTaskResponse($request, $task);
+    }
+
+    private function upscaleTaskResponse(Request $request, VideoUpscaleTask $task): JsonResponse
+    {
+        $url = trim((string) $task->output_url);
+        if ($url !== '' && str_starts_with($url, '/')) $url = $request->getSchemeAndHttpHost().$url;
+
+        return response()->json(['code' => 200, 'msg' => 'success', 'data' => [
+            'task_id' => $task->public_id,
+            'status' => $task->status,
+            'target_resolution' => $task->target_resolution,
+            'url' => $url,
+            'resolution' => $task->status === 'completed'
+                ? ($task->target_resolution === '2K' ? '2560x1440' : '1920x1080') : null,
+            'error_message' => app(\App\Services\VideoGeneration\LocalVideoUpscaleService::class)
+                ->validUtf8($task->error_message),
+            'created_at' => $task->created_at?->toIso8601String(),
+            'started_at' => $task->started_at?->toIso8601String(),
+            'completed_at' => $task->completed_at?->toIso8601String(),
+        ]]);
+    }
+
     public function uploadAnimatedShotVideo(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -175,7 +525,10 @@ class StorybookVideoController extends Controller
             $preparedShots = $this->prepareImages($shots, $workDir, (string) ($payload['aspect_ratio'] ?? '16:9'));
             $voiceFiles = [];
 
-            if ((bool) ($payload['use_tts'] ?? true)) {
+            if ((bool) ($payload['use_existing_audio'] ?? false)) {
+                $voiceFiles = $this->collectExistingShotAudios($shots, $workDir);
+                $this->applyAudioDurations($preparedShots, $voiceFiles, (float) ($payload['title_pause'] ?? 1), (float) ($payload['sentence_pause'] ?? 0.5));
+            } elseif ((bool) ($payload['use_tts'] ?? true)) {
                 $voiceId = trim((string) ($payload['voice_id'] ?? ''));
                 if ($voiceId === '') {
                     throw new RuntimeException('TTS is enabled, but voice ID is empty.');
@@ -237,26 +590,39 @@ class StorybookVideoController extends Controller
         $validated = $request->validate([
             'model' => 'nullable|string|max:80',
             'model_config' => 'nullable|array',
-            'image_url' => 'required|string',
+            'image_url' => 'nullable|string',
+            'h3_mode' => 'nullable|in:text,first_last,reference',
+            'h3_megapixels' => 'nullable|numeric|min:0.1|max:1.0',
+            'reference_images' => 'required_if:h3_mode,reference|nullable|array|max:9',
+            'reference_images.*' => 'string',
+            'reference_videos' => 'nullable|array|max:3',
+            'reference_videos.*' => 'string',
+            'reference_audios' => 'nullable|array|max:3',
+            'reference_audios.*' => 'string',
             'prompt' => 'required|string|min:5|max:5000',
             'aspect_ratio' => 'nullable|in:16:9,9:16,1:1',
             'duration' => 'nullable|integer|min:2|max:15',
-            'resolution' => 'nullable|in:720p,1080p,720P,1080P',
+            'resolution' => 'nullable|in:720p,1080p,720P,768p,768P,1080P,2K,4K',
             'audio' => 'nullable|boolean',
         ], [
-            'image_url.required' => 'Please generate and confirm the storyboard image first.',
             'prompt.required' => 'Please fill in the animation prompt first.',
+            'reference_images.required_if' => 'H3多参考模式必须传入参考图片，任务未提交。',
         ]);
 
         try {
             $model = (string) ($validated['model'] ?? config('ai_gateway.default_video_model', 'pixverse-video'));
             $adapter = app(WorkbenchVideoModelAdapter::class);
             $modelConfig = $this->resolveWorkbenchVideoConfig($validated['model_config'] ?? [], $model);
-            $resolution = strtolower((string) ($validated['resolution'] ?? '720p'));
+            $resolutionInput = (string) ($validated['resolution'] ?? '720p');
+            $resolution = ($modelConfig['provider'] ?? '') === 'youkou' ? $resolutionInput : strtolower($resolutionInput);
             $videoAspectRatio = (string) ($validated['aspect_ratio'] ?? '16:9');
+            $imageUrl = trim((string) ($validated['image_url'] ?? ''));
+            if ($imageUrl === '' && empty($validated['reference_images']) && ($modelConfig['provider'] ?? '') !== 'h3_comfy') {
+                throw new RuntimeException('Please generate and confirm the storyboard image first.');
+            }
             $normalizedFirstFrame = 'data:image/png;base64,'.base64_encode(
                 app(StoryboardImageNormalizer::class)->normalize(
-                    $this->readImageBytes((string) $validated['image_url']),
+                    $this->readImageBytes($imageUrl !== '' ? $imageUrl : $this->transparentPngDataUrl()),
                     $videoAspectRatio
                 )
             );
@@ -264,9 +630,22 @@ class StorybookVideoController extends Controller
             $this->assertEnoughAnimatedVideoBalance((int) $request->user()->id, $shotCost);
             $clientBusinessId = 'animated_storybook_'.(int) $request->user()->id.'_'.Str::uuid()->toString();
             if ($modelConfig['provider'] === 'h3_comfy') {
-                [$h3Width, $h3Height] = $this->h3ComfyDimensions($videoAspectRatio, $resolution);
-                $h3Task = app(H3ComfyVideoService::class)->submitImageToVideo([
+                [$h3Width, $h3Height] = $this->h3ComfyDimensions($videoAspectRatio, $resolution, isset($validated['h3_megapixels']) ? (float)$validated['h3_megapixels'] : null);
+                $referenceImages = array_values(array_filter(array_map('strval', (array) ($validated['reference_images'] ?? []))));
+                $referenceVideos = array_values(array_filter(array_map('strval', (array) ($validated['reference_videos'] ?? []))));
+                $referenceAudios = array_values(array_filter(array_map('strval', (array) ($validated['reference_audios'] ?? []))));
+                if (count($referenceImages) === 0) {
+                    $referenceImages[] = $normalizedFirstFrame;
+                }
+                $h3Mode = (string) ($validated['h3_mode'] ?? 'first_last');
+                $useReferencePipeline = $h3Mode === 'reference'
+                    || count($referenceImages) > 1
+                    || count($referenceVideos) > 0;
+                $h3Input = [
                     'first_frame' => $normalizedFirstFrame,
+                    'reference_images' => array_slice($referenceImages, 0, 9),
+                    'reference_videos' => array_slice($referenceVideos, 0, 3),
+                    'reference_audios' => array_slice($referenceAudios, 0, 3),
                     'prompt' => trim((string) $validated['prompt']),
                     'width' => $h3Width,
                     'height' => $h3Height,
@@ -274,7 +653,10 @@ class StorybookVideoController extends Controller
                     'steps' => (int) ($modelConfig['h3_steps'] ?? config('ai_gateway.h3_comfy_steps', 8)),
                     'seed' => random_int(1, 4294967295),
                     'filename_prefix' => 'video/h3_storybook_'.$request->user()->id,
-                ]);
+                ];
+                $h3Task = $useReferencePipeline
+                    ? app(H3ComfyVideoService::class)->submitReferenceToVideo($h3Input)
+                    : app(H3ComfyVideoService::class)->submitImageToVideo($h3Input);
                 $rawTaskId = trim((string) ($h3Task['raw_task_id'] ?? $h3Task['task_id'] ?? ''));
                 if ($rawTaskId === '') {
                     throw new RuntimeException('H3 video task submitted but no task ID was returned.');
@@ -287,6 +669,10 @@ class StorybookVideoController extends Controller
                     'raw_task_id' => $rawTaskId,
                     'width' => $h3Width,
                     'height' => $h3Height,
+                    'h3_mode' => $useReferencePipeline ? 'reference' : 'first_last',
+                    'reference_images' => count($referenceImages),
+                    'reference_videos' => count($referenceVideos),
+                    'reference_audios' => count($referenceAudios),
                 ]);
 
                 return response()->json([
@@ -305,6 +691,7 @@ class StorybookVideoController extends Controller
                             'model' => 'minimax-h3-comfy',
                             'width' => $h3Width,
                             'height' => $h3Height,
+                            'h3_mode' => $useReferencePipeline ? 'reference' : 'first_last',
                         ],
                         'billing' => $billing,
                     ],
@@ -313,6 +700,11 @@ class StorybookVideoController extends Controller
             $submitRequest = $adapter->buildSubmitRequest($modelConfig, [
                 'prompt' => trim((string) $validated['prompt']),
                 'first_frame_url' => $normalizedFirstFrame,
+                'reference_images' => array_values(array_filter(array_map('strval', (array) ($validated['reference_images'] ?? [])))) ?: [$normalizedFirstFrame],
+                'reference_audios' => array_map(
+                    fn (string $source): string => $this->resolveVideoAudioInput($source, (string) $modelConfig['provider'], $modelConfig),
+                    array_values(array_filter(array_map('strval', (array) ($validated['reference_audios'] ?? []))))
+                ),
                 'aspect_ratio' => $videoAspectRatio,
                 'resolution' => $resolution,
                 'duration' => (int) ($validated['duration'] ?? 5),
@@ -332,6 +724,8 @@ class StorybookVideoController extends Controller
                 'payload_audio_exists' => array_key_exists('audio', $submitRequest['payload']) || data_get($submitRequest['payload'], 'params.audio') !== null,
                 'payload_audio' => $submitRequest['payload']['audio'] ?? data_get($submitRequest['payload'], 'params.audio'),
                 'payload_audio_type' => gettype($submitRequest['payload']['audio'] ?? data_get($submitRequest['payload'], 'params.audio')),
+                'reference_image_count' => count((array) data_get($submitRequest, 'payload.images', [])),
+                'reference_audio_count' => count((array) data_get($submitRequest, 'payload.audios', [])),
                 'client_business_id' => $clientBusinessId,
             ]);
 
@@ -497,6 +891,17 @@ class StorybookVideoController extends Controller
             }
 
             $data = $adapter->normalizeTask($this->responseJson($response), $modelConfig);
+            if ($modelConfig['provider'] === 'youkou'
+                && ($data['status'] ?? '') === 'completed'
+                && trim((string) ($data['video_url'] ?? '')) !== '') {
+                $localUrl = $this->cacheAuthenticatedVideoResult(
+                    trim((string) $data['video_url']),
+                    trim((string) $validated['task_id']),
+                    $statusRequest
+                );
+                $data['url'] = $localUrl;
+                $data['video_url'] = $localUrl;
+            }
             $data['provider'] = $modelConfig['provider'];
             $data['raw_task_id'] = trim((string) $validated['task_id']);
 
@@ -537,7 +942,10 @@ class StorybookVideoController extends Controller
             );
             $voiceFiles = [];
 
-            if ((bool) ($payload['use_tts'] ?? true)) {
+            if ((bool) ($payload['use_existing_audio'] ?? false)) {
+                $voiceFiles = $this->collectExistingShotAudios($shots, $workDir);
+                $this->applyAudioDurations($preparedShots, $voiceFiles, (float) ($payload['title_pause'] ?? 1), (float) ($payload['sentence_pause'] ?? 0.5));
+            } elseif ((bool) ($payload['use_tts'] ?? true)) {
                 $voiceId = trim((string) ($payload['voice_id'] ?? ''));
                 if ($voiceId === '') {
                     throw new RuntimeException('TTS is enabled, but voice ID is empty.');
@@ -620,7 +1028,10 @@ class StorybookVideoController extends Controller
             );
             $voiceFiles = [];
 
-            if ((bool) ($payload['use_tts'] ?? true)) {
+            if ((bool) ($payload['use_existing_audio'] ?? false)) {
+                $voiceFiles = $this->collectExistingShotAudios($shots, $workDir);
+                $this->applyAudioDurations($preparedShots, $voiceFiles, (float) ($payload['title_pause'] ?? 1), (float) ($payload['sentence_pause'] ?? 0.5));
+            } elseif ((bool) ($payload['use_tts'] ?? true)) {
                 $voiceId = trim((string) ($payload['voice_id'] ?? ''));
                 if ($voiceId === '') {
                     throw new RuntimeException('TTS is enabled, but voice ID is empty.');
@@ -685,7 +1096,7 @@ class StorybookVideoController extends Controller
             throw new RuntimeException('单次最多支持 60 个分镜');
         }
 
-        $batchSize = max(2, (int) config('ai_gateway.storybook_plan_batch_size', 5));
+        $batchSize = max(2, (int) config('ai_gateway.storybook_plan_batch_size', 10));
         if (count($lines) <= $batchSize) {
             return $this->generateSingleRequestAnimatedStoryPlan($script, $styleAnchor, $assetSummary);
         }
@@ -791,13 +1202,15 @@ class StorybookVideoController extends Controller
                     'role' => 'system',
                     'content' => implode("\n", [
                         '你是儿童英语动画绘本的分镜导演。请在完整故事和全局资产约束下，只生成 requested_range 指定的镜头。',
-                        '根据画面语义和动作边界规划镜头，不受原文换行或句子数量限制。相邻短句若属于同一场景和连续表演可以合并；同一句若包含场景切换或多个无法在单镜完成的动作可以拆分。',
+                        '根据画面语义、连续表演和 4-5 秒可承载的信息量规划镜头，不受原文换行、标点或句子数量限制。相邻短句只要属于同一场景和连续动作就必须合并；只有场景切换、关键状态变化或 5 秒内无法完成时才拆分。',
+                        'Hmm、Jump、Yummy、More、Cake、Poof 等短促感叹词、单个反应或单个名词绝不能独立成镜，必须与其前后的原因、动作或结果合并。',
+                        'shots 数量应接近 requested_target_shot_count；除非存在明确场景切换，否则不得逐句生成镜头。',
                         '所有 requested_lines 必须按原顺序完整覆盖且只出现一次，english 使用对应原文片段，不得遗漏、改写或重复；其余字段全部使用自然中文。',
                         '每个镜头只引用当前真实可见或直接参与剧情的资产，禁止把全剧资产全部塞入提示词。',
                         '必须延续 previous_shot_facts 和 continuity_rules 中仍然有效的状态，并把关键事实明确写入 story_fact 和 image_prompt。',
                         '不得提前演后续剧情。无关键动作时只做眨眼、呼吸、轻微转头等低风险表演。',
-                        'recommended_edit_duration 只能为 3、4、5：轻表演 3 秒，普通单动作 4 秒，连续动作或明显状态变化 5 秒。',
-                        'image_prompt 必须能直接生图，明确角色、动作、位置、道具、背景和画风，禁止文字、字幕、logo、水印或乱码。',
+                        'recommended_edit_duration 只能为 4 或 5：普通连续表演使用 4 秒，包含魔法变化、明显位移、连续动作或较长台词使用 5 秒。禁止返回 3 秒镜头。',
+                        'image_prompt 必须是镜头第 0 秒的单幅静态首帧提示词，明确景别、构图、角色初始姿态和位置、道具归属、背景、光线与画风。不得复述完整镜头脚本或连续动作，不得提前画出镜头结束状态。动作发展和结果只放 animation_beats。比如“乌鸦张嘴，奶酪掉落”：首帧应是乌鸦闭嘴叼着奶酪，尚未掉落。禁止文字、字幕、logo、水印、多格或乱码。',
                         '每个 scene、emotion、linked_assets、story_fact 不超过 90 个中文字符；image_prompt、animation_beats 不超过 190 个中文字符。',
                         '只输出 JSON，不要 Markdown，不要解释。',
                     ]),
@@ -817,6 +1230,7 @@ class StorybookVideoController extends Controller
                         'previous_shot_facts' => $previousFacts,
                         'requested_range' => ['start' => $start, 'end' => $end],
                         'requested_lines' => array_values($chunk),
+                        'requested_target_shot_count' => $this->estimateAnimatedStoryShotCount(array_values($chunk)),
                         'required_json_schema' => [
                             'shots' => [[
                                 'id' => $start,
@@ -873,14 +1287,25 @@ class StorybookVideoController extends Controller
 
     private function animatedStoryPlanApiConfig(): array
     {
-        $integration = AiApiIntegration::defaultFor(AiApiIntegration::CATEGORY_CHAT);
-        $model = trim((string) config('ai_gateway.storybook_plan_model', 'gpt-5.6-luna'));
+        $provider = trim((string) config('ai_gateway.storybook_plan_provider', ''));
+        $model = trim((string) config('ai_gateway.storybook_plan_model', config('ai_gateway.default_chat_model', 'gpt-5.6-sol')));
+        $integrationQuery = AiApiIntegration::query()
+            ->where('category', AiApiIntegration::CATEGORY_CHAT)
+            ->where('enabled', true);
+        if ($provider !== '') {
+            $integrationQuery->where('provider', $provider);
+        }
+        if ($model !== '') {
+            $integrationQuery->where('model', $model);
+        }
+        $integration = $integrationQuery->orderByDesc('is_default')->latest('updated_at')->first()
+            ?? AiApiIntegration::defaultFor(AiApiIntegration::CATEGORY_CHAT);
         if ($model === '') {
             $model = trim((string) ($integration?->model ?? config('ai_gateway.default_chat_model', 'gpt-5.5')));
         }
 
         $api = [
-            'base_url' => trim((string) ($integration?->base_url ?? config('ai_gateway.yunwu_base_url', 'https://yunwu.ai/v1'))),
+            'base_url' => trim((string) ($integration?->base_url ?? config('ai_gateway.yunwu_base_url', 'https://api.openlux.ai/v1'))),
             'api_key' => trim((string) ($integration?->api_key ?? config('ai_gateway.yunwu_api_key', ''))),
             'model' => $model,
             'path' => trim((string) ($integration?->endpoint_path ?? '/chat/completions')),
@@ -892,27 +1317,39 @@ class StorybookVideoController extends Controller
         return $api;
     }
 
-    private function requestAnimatedStoryPlanJson(array $api, array $messages, int $maxTokens): array
+    private function requestAnimatedStoryPlanJson(array $api, array $messages, int $maxTokens, bool $retry = true): array
     {
-        $response = $this->animatedStoryPlanRequest($api['api_key'])
-            ->retry(3, 1200, static fn (Throwable $exception): bool => $exception instanceof ConnectionException)
-            ->post(rtrim($api['base_url'], '/').'/'.ltrim($api['path'] ?: '/chat/completions', '/'), [
+        // JSON mode requires an explicit JSON instruction in messages, not only response_format.
+        array_unshift($messages, ['role'=>'system', 'content'=>'请仅输出合法 JSON 对象，不要添加 Markdown 代码围栏或额外解释。']);
+        $http = $this->animatedStoryPlanRequest($api['api_key']);
+        if ($retry) {
+            $http = $http->retry(3, 1200, static fn (Throwable $exception): bool => $exception instanceof ConnectionException);
+        }
+        $response = $http->post(rtrim($api['base_url'], '/').'/'.ltrim($api['path'] ?: '/chat/completions', '/'), [
                 'model' => $api['model'],
                 'messages' => $messages,
                 'temperature' => 0.2,
                 'max_tokens' => $maxTokens,
                 'response_format' => ['type' => 'json_object'],
+                'reasoning_effort' => $maxTokens > 7000 ? 'low' : 'medium',
             ]);
 
         if (! $response->successful()) {
             throw new RuntimeException('Chat 接口返回 '.$response->status());
         }
 
-        $content = data_get($response->json(), 'choices.0.message.content');
-        if (! is_string($content) || trim($content) === '') {
+        $body = $response->json();
+        $content = $this->storyPlanResponseContent($body);
+        if ($content === '') {
+            Log::warning('animated_story_plan_empty_content', [
+                'model' => $api['model'],
+                'finish_reason' => data_get($body, 'choices.0.finish_reason'),
+                'usage' => data_get($body, 'usage'),
+                'has_reasoning_content' => filled(data_get($body, 'choices.0.message.reasoning_content')),
+            ]);
             throw new RuntimeException('AI 返回内容为空');
         }
-        $decoded = json_decode($content, true);
+        $decoded = $this->decodeStoryPlanJson($content);
         if (! is_array($decoded)) {
             throw new RuntimeException('AI 返回不是有效 JSON');
         }
@@ -928,22 +1365,155 @@ class StorybookVideoController extends Controller
         ];
     }
 
+    private function decodeStoryPlanJson(string $content): ?array
+    {
+        $text = trim($content);
+        $text = preg_replace('/^\xEF\xBB\xBF/', '', $text) ?? $text;
+        $text = preg_replace('/^```(?:json)?\s*/i', '', $text) ?? $text;
+        $text = preg_replace('/\s*```$/', '', $text) ?? $text;
+        $decoded = json_decode(trim($text), true);
+        if (is_array($decoded)) {
+            return $decoded;
+        }
+
+        $start = strpos($text, '{');
+        $end = strrpos($text, '}');
+        if ($start !== false && $end !== false && $end > $start) {
+            $decoded = json_decode(substr($text, $start, $end - $start + 1), true);
+            if (is_array($decoded)) {
+                return $decoded;
+            }
+        }
+
+        return null;
+    }
+
+    private function assembleSeedancePromptsLocally(array $data): array
+    {
+        $assets = collect($data['assets'] ?? [])->keyBy('id');
+        $shots = collect($data['shots'] ?? [])->map(function (array $shot) use ($assets) {
+            $ids = $shot['asset_ids'] ?? $shot['assetIds'] ?? [];
+            $references = collect($ids)->values()->map(function ($id, $index) use ($assets) {
+                $asset = $assets->get($id, []);
+                $role = $asset['role'] ?? 'reference';
+                $name = $asset['name'] ?? $id;
+                $description = trim((string) ($asset['description'] ?? ''));
+                return '@图片'.($index + 1).'（'.$name.'，'.$role.'）'.($description !== '' ? '：'.$description : '');
+            })->implode('；');
+            $speech = collect($shot['speech_lines'] ?? $shot['speechLines'] ?? [])
+                ->map(fn ($line) => ($line['type'] ?? 'voiceover') === 'dialogue'
+                    ? (($line['speaker'] ?? '角色').'：'.($line['content'] ?? ''))
+                    : ('旁白：'.($line['content'] ?? '')))
+                ->filter()->implode('；');
+            $beats = collect($shot['beats'] ?? [])->map(fn ($beat) =>
+                trim((string) (($beat['visual_focus'] ?? '').'：'.($beat['filmable_action'] ?? '')))
+            )->filter()->implode('；');
+            $prompt = implode("\n", array_filter([
+                '素材职责：'.$references,
+                '开场状态：'.($shot['start_state'] ?? ''),
+                '画面与动作：'.($shot['description'] ?? ''),
+                $beats !== '' ? '动作拍点：'.$beats : '',
+                '时间与节奏：总时长'.($shot['duration'] ?? '').'秒，动作连续完成，不提前出现结束状态。',
+                '景别：'.($shot['shot_size'] ?? ''),
+                '光影氛围：'.($shot['lighting'] ?? ''),
+                '运镜：'.($shot['camera'] ?? ''),
+                '结束状态：'.($shot['end_state'] ?? ''),
+                $speech !== '' ? '对白与旁白：'.$speech : '',
+                '声音：'.($shot['sound'] ?? ''),
+                '保持参考资产身份、场景布局、画风和光照连续；禁止额外角色、文字、字幕、logo和水印。',
+            ]));
+            return ['id' => $shot['id'] ?? '', 'prompt' => $prompt];
+        })->values()->all();
+
+        return ['shots' => $shots, 'billing' => ['mode' => 'local_assembly', 'cost' => 0]];
+    }
+
+    private function assembleH3PromptsLocally(array $data): array
+    {
+        $assets = collect($data['assets'] ?? [])->keyBy('id');
+        $shots = collect($data['shots'] ?? [])->map(function (array $shot) use ($assets) {
+            $ids = $shot['asset_ids'] ?? $shot['assetIds'] ?? [];
+            $subjectDefinitions = collect($ids)->values()->map(function ($id, $index) use ($assets) {
+                $asset = $assets->get($id, []);
+                $name = $asset['name'] ?? $id;
+                $role = $asset['role'] ?? 'reference';
+                return '<Subject '.($index + 1).'> 是<Picture '.($index + 1).'>中的'.$name.'，作为'.$role.'参考；严格保持其身份和外观一致。';
+            })->implode("\n");
+            $speech = collect($shot['speech_lines'] ?? $shot['speechLines'] ?? [])
+                ->map(fn ($line) => (($line['type'] ?? 'voiceover') === 'dialogue' ? (($line['speaker'] ?? '角色').'：') : '旁白：').($line['content'] ?? ''))
+                ->filter()->implode('；');
+            $beats = collect($shot['beats'] ?? [])->map(fn ($beat) =>
+                trim((string) (($beat['visual_focus'] ?? '').'：'.($beat['filmable_action'] ?? '')))
+            )->filter()->implode('；');
+            $timeline = implode("\n", array_filter([
+                '开始状态：'.($shot['start_state'] ?? ''),
+                '动作过程：'.($shot['description'] ?? ''),
+                $beats !== '' ? '动作拍点：'.$beats : '',
+                '运镜：'.($shot['camera'] ?? ''),
+                '结束状态：'.($shot['end_state'] ?? ''),
+            ]));
+            $prompt = implode("\n\n", [
+                'subject_definitions:',
+                $subjectDefinitions !== '' ? $subjectDefinitions : '<Subject 1> 使用已上传参考图，严格保持一致。',
+                'summary:',
+                '[reference generation] '.($shot['duration'] ?? '').'秒，16:9视频。严格按照已上传参考图和以下镜头事实生成，不提前展示结束状态。',
+                'retention_analysis:',
+                '所有输入参考图保持身份、外观、空间布局和画风一致；仅按时间线执行当前镜头动作。',
+                'detailed_description:',
+                '[Shot 1] '.$timeline,
+                '景别：'.($shot['shot_size'] ?? '').'；光影：'.($shot['lighting'] ?? ''),
+                'overall_soundscape:',
+                ($shot['sound'] ?? '轻微环境声').'。不生成旁白、对白或口型，音频由后期添加。',
+                'non_diegetic_music:',
+                'N/A',
+            ]);
+            return ['id' => $shot['id'] ?? '', 'prompt' => $prompt];
+        })->values()->all();
+
+        return ['shots' => $shots, 'billing' => ['mode' => 'local_assembly', 'cost' => 0]];
+    }
+
+    private function storyPlanResponseContent(mixed $body): string
+    {
+        $content = data_get($body, 'choices.0.message.content');
+        if (is_array($content)) {
+            $content = collect($content)->map(function ($part) {
+                if (is_string($part)) return $part;
+                return (string) (data_get($part, 'text') ?: data_get($part, 'content') ?: '');
+            })->implode('');
+        }
+        if (is_string($content) && trim($content) !== '') {
+            return trim($content);
+        }
+        $fallback = data_get($body, 'choices.0.text');
+        return is_string($fallback) ? trim($fallback) : '';
+    }
+
     private function animatedStoryPlanRequest(string $apiKey): PendingRequest
     {
         $request = Http::connectTimeout((int) config('ai_gateway.storybook_plan_connect_timeout', 20))
             ->timeout((int) config('ai_gateway.storybook_plan_timeout', 240))
             ->withToken($apiKey)
-            ->withHeaders(['Content-Type' => 'application/json']);
+            ->withHeaders(['Content-Type' => 'application/json'])
+            ->withOptions(['curl'=>[CURLOPT_HTTP_VERSION=>CURL_HTTP_VERSION_1_1]]);
 
-        $proxy = trim((string) config('ai_gateway.proxy', ''));
+        $proxy = trim((string) config('ai_gateway.storybook_plan_proxy', ''));
         if ($proxy !== '') {
             $request = $request->withOptions([
                 'proxy' => $proxy,
-                'curl' => [CURLOPT_NOPROXY => ''],
+                'curl' => [CURLOPT_HTTP_VERSION=>CURL_HTTP_VERSION_1_1,CURLOPT_NOPROXY => ''],
             ]);
         }
 
         return $request;
+    }
+
+    private static function isSafePlanConnectionRetry(Throwable $exception): bool
+    {
+        $message=mb_strtolower($exception->getMessage(),'UTF-8');
+        return str_contains($message,'tls connect error')
+            || str_contains($message,'failed to connect')
+            || str_contains($message,"couldn't connect");
     }
 
     private function generateSingleRequestAnimatedStoryPlan(string $script, string $styleAnchor, string $assetSummary): array
@@ -957,7 +1527,7 @@ class StorybookVideoController extends Controller
         }
 
         $integration = AiApiIntegration::defaultFor(AiApiIntegration::CATEGORY_CHAT);
-        $baseUrl = trim((string) ($integration?->base_url ?? config('ai_gateway.yunwu_base_url', 'https://yunwu.ai/v1')));
+        $baseUrl = trim((string) ($integration?->base_url ?? config('ai_gateway.yunwu_base_url', 'https://api.openlux.ai/v1')));
         $apiKey = trim((string) ($integration?->api_key ?? config('ai_gateway.yunwu_api_key', '')));
         $model = trim((string) config('ai_gateway.storybook_plan_model', 'gpt-5.6-luna'));
         if ($model === '') {
@@ -1028,11 +1598,12 @@ class StorybookVideoController extends Controller
             [
                 'role' => 'system',
                 'content' => implode("\n", [
-                    '新增字段：每个 shots 项必须包含 recommended_edit_duration，且只能是整数 3、4、5。单句对话、轻表情、单一小动作选 3；普通单动作或短互动选 4；连续动作、明显位移、道具状态变化或同镜头多段信息选 5。该值是建议成片剪辑长度，视频源素材仍会生成 5 秒：3 秒镜头必须在前 3 秒完成动作，4 秒镜头必须在前 4 秒完成动作，余下时间只自然停留，绝不补演后续剧情。',
+                    '每个 shots 项必须包含 recommended_edit_duration，且只能是整数 4 或 5。普通连续表演选 4 秒；魔法变化、明显位移、连续动作、较长台词或同镜头多段信息选 5 秒。禁止返回 3 秒镜头。',
                     '你是儿童英语动画绘本导演、分镜师和图生视频提示词设计师。',
                     '任务：一次性理解完整脚本，根据画面语义、场景变化、动作复杂度和叙事节奏规划分镜，并填充后续制作流程需要的全部字段。',
                     '硬性规则：',
-                    '1. 分镜数量不受输入段落、人工换行或句子数量限制。相邻短句属于同一场景和连续表演时可以合并；一句话包含场景切换或多个无法在单镜完成的动作时可以拆分。',
+                    '1. 分镜数量不受输入段落、人工换行、标点或句子数量限制。相邻短句属于同一场景和连续表演时必须合并；只有场景切换、关键状态变化或 5 秒内无法完成时才拆分。Hmm、Jump、Yummy、More、Cake、Poof 等短促感叹词、单个反应或单个名词不得独立成镜。',
+                    '1a. 每个镜头必须能在 4-5 秒内自然演完；整篇分镜数量应接近 target_shot_count，不得逐句生成镜头。',
                     '2. 全部原文必须按顺序完整覆盖且只出现一次；每个 english 保存该镜头对应的原文片段，不得遗漏、改写、调序或重复。',
                     '3. chinese 必须翻译成自然中文，不允许照抄英文。',
                     '4. scene 必须根据当前句子和全故事上下文具体描述画面，不允许使用“亲切互动”“自然互动”等空泛模板。',
@@ -1041,7 +1612,7 @@ class StorybookVideoController extends Controller
                     '4c. 一致性资产规则：同一角色、同一地点、同一道具、同一服装只要在 2 个及以上分镜出现，就必须进入 assets 对应分类，并给出稳定 id、清晰视觉描述和出现镜头范围。例如“校车站”多次出现时必须是同一个场景资产；“书包”“校车”“奶酪”等多次出现时必须是同一个道具资产。',
                     '4d. 每个分镜的 linked_assets 必须引用本镜头出现的资产名称，尤其是重复场景和重复道具。后续分镜不得重新发明一个外观不同的同名场景或道具。',
                     '4e. linked_assets 只能列出当前分镜实际可见或直接参与剧情的资产。不要把全剧所有角色、场景、道具都塞进每个镜头；不出现的角色、道具、场景不得出现在该镜头 image_prompt 和 animation_beats 中。',
-                    '5. image_prompt 必须可直接用于生图，明确角色、动作、位置、道具、背景、画风；不得在图片里生成文字、字幕、logo、水印或乱码。',
+                    '5. image_prompt 必须可直接生成第 0 秒的单幅静态首帧：只描述初始构图、景别、角色站位、姿态、视线、道具位置、背景与画风，不写运镜、连续动作或结束结果。比如“乌鸦张嘴，奶酪掉落”：首帧为乌鸦闭嘴叼着奶酪，尚未掉落；过程写入 animation_beats。禁止文字、字幕、logo、水印、多格或乱码。',
                     '5a. image_prompt、scene、emotion、linked_assets、story_fact、animation_beats 必须全部使用自然中文撰写，便于用户直接审阅和编辑；英文只允许保留在 english 字段。',
                     '6. story_fact 必须明确当前镜头只发生什么、前后剧情边界是什么，不能提前演后续剧情。',
                     '6a. story_fact 必须保留连续状态和关键事实细节，例如梦游/闭着眼睛、嘴里叼着物品、已经离开、仍被遮挡、物品尚未掉落/已经掉落等。只要下一镜仍处于同一状态，就必须继续写明该状态，避免模型把闭眼梦游角色画成清醒睁眼。',
@@ -1057,6 +1628,7 @@ class StorybookVideoController extends Controller
                 'role' => 'user',
                 'content' => json_encode([
                     'script_lines' => $numberedLines,
+                    'target_shot_count' => $this->estimateAnimatedStoryShotCount($lines),
                     'style_anchor' => $styleAnchor,
                     'current_assets' => $assetSummary,
                     'required_json_schema' => $schema,
@@ -1078,12 +1650,12 @@ class StorybookVideoController extends Controller
             throw new RuntimeException('Chat 接口返回 '.$response->status());
         }
 
-        $content = data_get($response->json(), 'choices.0.message.content');
+        $content = $this->storyPlanResponseContent($response->json());
         if (!is_string($content) || trim($content) === '') {
             throw new RuntimeException('AI 返回内容为空');
         }
 
-        $decoded = json_decode($content, true);
+        $decoded = $this->decodeStoryPlanJson($content);
         if (!is_array($decoded)) {
             throw new RuntimeException('AI 返回不是有效 JSON');
         }
@@ -1144,6 +1716,22 @@ class StorybookVideoController extends Controller
             return '首帧图上传失败，请重新生成或重新确认该分镜图片后再试。';
         }
 
+        if (Str::contains($message, ['h3 reference video pipeline submission failed'])) {
+            return 'H3 全能参考提交失败，请确认云端 H3 Pipeline 已开机且端口配置正确；本次不会扣除生成费用。';
+        }
+
+        if (Str::contains($message, ['h3 reference file limit exceeded', 'reference limit exceeded', 'at most 12 reference files'])) {
+            return 'H3 全能参考素材超出限制：最多 12 个素材，其中最多 9 张图片、3 个视频、3 段音频。';
+        }
+
+        if (Str::contains($message, ['unable to read h3 reference file', 'reference image is empty', 'reference video is empty', 'reference audio is empty'])) {
+            return 'H3 全能参考素材读取失败，请检查本镜头的四视图、参考图/视频和配音 URL 是否能打开。';
+        }
+
+        if (Str::contains($message, ['h3 final video pipeline', 'h3 video task submit failed', 'h3 video task has node errors'])) {
+            return 'H3 生成工作流返回失败，请检查当前模型文件和 ComfyUI 任务日志；本次不会扣除生成费用。';
+        }
+
         if ($exception instanceof ConnectionException || Str::contains($message, ['curl error 28', 'timed out', 'timeout'])) {
             return '动画生成服务响应超时，请稍后重试。本次不会扣除生成费用。';
         }
@@ -1176,6 +1764,18 @@ class StorybookVideoController extends Controller
             ->all();
     }
 
+    private function estimateAnimatedStoryShotCount(array $lines): int
+    {
+        $text = implode(' ', array_map('strval', $lines));
+        preg_match_all('/[A-Za-z0-9]+(?:[\'’-][A-Za-z0-9]+)*/u', $text, $latinWords);
+        preg_match_all('/[\x{3400}-\x{9FFF}]/u', $text, $cjkCharacters);
+
+        $spokenUnits = count($latinWords[0] ?? []) + (int) ceil(count($cjkCharacters[0] ?? []) / 2);
+        $estimated = (int) ceil(max(1, $spokenUnits) / 9);
+
+        return max(1, min(count($lines), $estimated));
+    }
+
     private function assertPlanMatchesCurrentScript(array $plan, string $script, string $assetSummary): void
     {
         if (trim($assetSummary) !== '') {
@@ -1206,6 +1806,28 @@ class StorybookVideoController extends Controller
         }
     }
 
+    private function cacheAuthenticatedVideoResult(string $remoteUrl, string $taskId, array $statusRequest): string
+    {
+        $fileName = 'youkou-'.sha1($taskId).'.mp4';
+        $relativeUrl = '/uploads/videos/storybook/'.$fileName;
+        $target = public_path('uploads/videos/storybook/'.$fileName);
+        if (File::exists($target) && File::size($target) > 1024) {
+            return $relativeUrl;
+        }
+
+        File::ensureDirectoryExists(dirname($target));
+        $download = $this->videoWorkbenchHttp($statusRequest)->get($remoteUrl);
+        if (! $download->successful() || strlen($download->body()) < 1024) {
+            throw new RuntimeException('Youkou video task completed, but the authenticated result could not be downloaded.');
+        }
+
+        if (File::put($target, $download->body()) === false) {
+            throw new RuntimeException('Youkou video result could not be saved locally.');
+        }
+
+        return $relativeUrl;
+    }
+
     private function normalizeAnimatedStoryPlan(array $decoded, array $lines): array
     {
         $shots = $decoded['shots'] ?? null;
@@ -1229,7 +1851,7 @@ class StorybookVideoController extends Controller
             $animationBeats = trim((string) ($shot['animation_beats'] ?? $shot['animationBeats'] ?? ''));
             $recommendedEditDuration = (int) ($shot['recommended_edit_duration'] ?? $shot['recommendedEditDuration'] ?? 4);
 
-            if ($english === '' || $chinese === '' || $scene === '' || $emotion === '' || $imagePrompt === '' || $storyFact === '' || $animationBeats === '' || !in_array($recommendedEditDuration, [3, 4, 5], true)) {
+            if ($english === '' || $chinese === '' || $scene === '' || $emotion === '' || $imagePrompt === '' || $storyFact === '' || $animationBeats === '' || !in_array($recommendedEditDuration, [4, 5], true)) {
                 throw new RuntimeException('AI 返回分镜缺少必要字段');
             }
             if (! $this->containsChinese($imagePrompt)) {
@@ -1521,6 +2143,14 @@ class StorybookVideoController extends Controller
             }
         }
 
+        $urlPath = (string) (parse_url($source, PHP_URL_PATH) ?: '');
+        if (str_starts_with($urlPath, '/uploads/')) {
+            $localPath = public_path(ltrim(str_replace('/', DIRECTORY_SEPARATOR, $urlPath), DIRECTORY_SEPARATOR));
+            if (File::exists($localPath)) {
+                return (string) File::get($localPath);
+            }
+        }
+
         if (!preg_match('/^https?:\/\//i', $source)) {
             throw new RuntimeException('Image URL must be http(s), /uploads, or data URL.');
         }
@@ -1531,6 +2161,11 @@ class StorybookVideoController extends Controller
         }
 
         return $response->body();
+    }
+
+    private function transparentPngDataUrl(): string
+    {
+        return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lVtqWQAAAABJRU5ErkJggg==';
     }
 
     private function videoProvider(string $model): string
@@ -1568,12 +2203,14 @@ class StorybookVideoController extends Controller
             'apiz' => (string) config('ai_gateway.apiz_base_url', 'https://api.apiz.ai'),
             'h3_comfy' => (string) config('services.h3_comfy.base_url', ''),
             'toapis' => (string) config('ai_gateway.toapis_base_url', 'https://toapis.com/v1'),
-            default => (string) config('ai_gateway.yunwu_base_url', 'https://yunwu.ai/v1'),
+            'youkou' => (string) config('ai_gateway.youkou_base_url', 'https://youkou.cc/v1'),
+            default => (string) config('ai_gateway.yunwu_base_url', 'https://api.openlux.ai/v1'),
         };
         $apiKey = match ($provider) {
             'apiz' => (string) config('ai_gateway.apiz_api_key', ''),
             'h3_comfy' => (string) config('services.h3_comfy.token', ''),
             'toapis' => (string) config('ai_gateway.toapis_api_key', ''),
+            'youkou' => (string) config('ai_gateway.youkou_api_key', ''),
             default => (string) config('ai_gateway.yunwu_api_key', ''),
         };
 
@@ -1592,29 +2229,34 @@ class StorybookVideoController extends Controller
                 'apiz' => '/api/v3/tasks/create',
                 'h3_comfy' => '/prompt',
                 'toapis' => '/videos/generations',
+                'youkou' => '/videos',
                 default => '/video/generations',
             },
             'query_path' => match ($provider) {
                 'apiz' => '/api/v3/tasks/query',
                 'h3_comfy' => '/history/{task_id}',
                 'toapis' => '/videos/generations/{task_id}',
+                'youkou' => '/videos/{task_id}',
                 default => '/video/generations/{task_id}',
             },
             'image_field' => match ($provider) {
                 'yunwu' => 'image,image_urls',
                 'apiz' => 'image_url',
                 'h3_comfy' => 'image',
+                'youkou' => 'images',
                 default => 'image_urls',
             },
             'image_transport' => match ($provider) {
                 'toapis' => 'upload_to_toapis',
                 'h3_comfy' => 'data_url',
+                'youkou' => 'upload_to_youkou',
                 default => 'auto',
             },
             'task_id_path' => match ($provider) {
                 'apiz' => 'task_id',
                 'toapis' => 'id',
                 'h3_comfy' => 'prompt_id',
+                'youkou' => 'id',
                 default => 'data.id',
             },
             'status_path' => $provider === 'yunwu' ? 'data.status' : 'status',
@@ -1623,6 +2265,7 @@ class StorybookVideoController extends Controller
                 'apiz' => 'result.video_url',
                 'toapis' => 'result.data.0.url',
                 'h3_comfy' => 'video_url',
+                'youkou' => 'video_url',
                 default => 'data.video_url',
             },
             'error_path' => $provider === 'apiz' ? 'error' : 'error.message',
@@ -1654,8 +2297,13 @@ class StorybookVideoController extends Controller
         return round((float) config('ai_gateway.storybook_video_shot_cost', 0.80), 2);
     }
 
-    private function h3ComfyDimensions(string $aspectRatio, string $resolution): array
+    private function h3ComfyDimensions(string $aspectRatio, string $resolution, ?float $megapixels = null): array
     {
+        if ($megapixels !== null) {
+            [$w,$h] = match($aspectRatio) {'9:16'=>[9,16], '1:1'=>[1,1], default=>[16,9]};
+            $scale = sqrt($megapixels * 1024 * 1024 / ($w * $h));
+            return [(int)(round($w*$scale/32,0,PHP_ROUND_HALF_EVEN)*32),(int)(round($h*$scale/32,0,PHP_ROUND_HALF_EVEN)*32)];
+        }
         $high = strtolower($resolution) === '1080p';
 
         return match ($aspectRatio) {
@@ -1801,6 +2449,7 @@ class StorybookVideoController extends Controller
         return match ($transport) {
             'upload_to_toapis' => $this->uploadImageToToapis($source, $modelConfig),
             'upload_to_apiz' => $this->uploadImageToApiz($source),
+            'upload_to_youkou' => $this->uploadImageToYoukou($source, $modelConfig),
             'url', 'public_url' => $source,
             'data_url', 'base64_data' => $this->yunwuVideoImageInput($source),
             default => $source,
@@ -1843,7 +2492,7 @@ class StorybookVideoController extends Controller
 
     private function decodeVideoTaskId(string $taskId): array
     {
-        foreach (['h3_comfy', 'yunwu', 'toapis', 'apiz'] as $provider) {
+        foreach (['h3_comfy', 'yunwu', 'toapis', 'apiz', 'youkou'] as $provider) {
             $prefix = $provider.'_';
             if (!str_starts_with($taskId, $prefix)) {
                 continue;
@@ -1879,7 +2528,7 @@ class StorybookVideoController extends Controller
     private function yunwuUrl(string $path): string
     {
         $integration = $this->defaultApiIntegration(AiApiIntegration::CATEGORY_VIDEO);
-        $baseUrl = (string) ($integration?->base_url ?: config('ai_gateway.yunwu_base_url', 'https://yunwu.ai/v1'));
+        $baseUrl = (string) ($integration?->base_url ?: config('ai_gateway.yunwu_base_url', 'https://api.openlux.ai/v1'));
 
         return rtrim($baseUrl, '/').'/'.ltrim($path, '/');
     }
@@ -2028,6 +2677,63 @@ class StorybookVideoController extends Controller
             ]);
 
         return trim($publicUrl);
+    }
+
+    private function uploadImageToYoukou(string $source, ?array $modelConfig = null): string
+    {
+        $baseUrl = rtrim((string) ($modelConfig['base_url'] ?? config('ai_gateway.youkou_base_url')), '/');
+        $apiKey = trim((string) ($modelConfig['api_key'] ?? config('ai_gateway.youkou_api_key')));
+        $response = Http::connectTimeout(30)->timeout(180)->withToken($apiKey)
+            ->attach('file', $this->readImageBytes($source), $this->imageUploadName($source))
+            ->post($baseUrl.'/media/uploads');
+
+        if (! $response->successful()) {
+            throw new RuntimeException($this->upstreamErrorMessage($response->json(), $response->body(), 'Youkou reference image upload failed'));
+        }
+
+        $json = $response->json();
+        $url = data_get($json, 'data.url') ?: data_get($json, 'url')
+            ?: data_get($json, 'data.file.url') ?: data_get($json, 'data.0.url');
+        if (! is_string($url) || trim($url) === '') {
+            throw new RuntimeException('Youkou reference image uploaded, but no usable URL was returned.');
+        }
+
+        return trim($url);
+    }
+
+    private function resolveVideoAudioInput(string $source, string $provider, ?array $modelConfig = null): string
+    {
+        if ($provider !== 'youkou') {
+            return $source;
+        }
+
+        $baseUrl = rtrim((string) ($modelConfig['base_url'] ?? config('ai_gateway.youkou_base_url')), '/');
+        $apiKey = trim((string) ($modelConfig['api_key'] ?? config('ai_gateway.youkou_api_key')));
+        $response = Http::connectTimeout(30)->timeout(180)->withToken($apiKey)
+            ->attach('file', $this->readAudioBytes($source), $this->audioUploadName($source))
+            ->post($baseUrl.'/media/uploads');
+
+        if (! $response->successful()) {
+            throw new RuntimeException($this->upstreamErrorMessage($response->json(), $response->body(), 'Youkou reference audio upload failed'));
+        }
+
+        $json = $response->json();
+        $url = data_get($json, 'data.url') ?: data_get($json, 'url')
+            ?: data_get($json, 'data.file.url') ?: data_get($json, 'data.0.url');
+        if (! is_string($url) || trim($url) === '') {
+            throw new RuntimeException('Youkou reference audio uploaded, but no usable URL was returned.');
+        }
+
+        return trim($url);
+    }
+
+    private function audioUploadName(string $source): string
+    {
+        $path = parse_url($source, PHP_URL_PATH) ?: '';
+        $candidate = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+        $extension = in_array($candidate, ['mp3', 'wav', 'm4a', 'mp4', 'opus', 'ogg'], true) ? $candidate : 'mp3';
+
+        return 'storybook_reference_audio_'.Str::lower(Str::random(10)).'.'.$extension;
     }
 
     private function imageUploadName(string $source): string
@@ -2485,6 +3191,25 @@ class StorybookVideoController extends Controller
         File::copy((string) $file->getRealPath(), $path);
 
         return $path;
+    }
+
+    private function collectExistingShotAudios(array $shots, string $workDir): array
+    {
+        $voiceFiles = [];
+
+        foreach (array_values($shots) as $index => $shot) {
+            $source = trim((string) ($shot['voice_url'] ?? ''));
+            if ($source === '') {
+                $voiceFiles[] = '';
+                continue;
+            }
+
+            $path = $workDir.DIRECTORY_SEPARATOR.sprintf('voice_%03d.mp3', $index + 1);
+            File::put($path, $this->readAudioBytes($source));
+            $voiceFiles[] = $path;
+        }
+
+        return $voiceFiles;
     }
 
     private function readAudioBytes(string $source): string

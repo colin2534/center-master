@@ -7,6 +7,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $ProjectRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+$PublicRoot = Join-Path $ProjectRoot "public"
 $LogDir = Join-Path $ProjectRoot "storage\logs\local-dev"
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
@@ -39,8 +40,14 @@ if (Test-PortListening $ApiPort) {
     Remove-Item $phpOut, $phpErr -Force -ErrorAction SilentlyContinue
 
     Start-Process -FilePath "php" `
-        -ArgumentList @("artisan", "serve", "--host=$HostName", "--port=$ApiPort", "--no-reload") `
-        -WorkingDirectory $ProjectRoot `
+        -ArgumentList @(
+            "-d", "post_max_size=128M",
+            "-d", "upload_max_filesize=128M",
+            "-d", "memory_limit=512M",
+            "-S", "${HostName}:$ApiPort",
+            "..\vendor\laravel\framework\src\Illuminate\Foundation\resources\server.php"
+        ) `
+        -WorkingDirectory $PublicRoot `
         -RedirectStandardOutput $phpOut `
         -RedirectStandardError $phpErr `
         -WindowStyle Hidden

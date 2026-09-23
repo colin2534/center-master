@@ -10,13 +10,13 @@ import {
   resolveStorybookStyleAnchor,
 } from '../../resources/js/user/lib/storybook-image-defaults.mjs';
 
-test('uses a clear animation IP style as the animated storybook default', () => {
-  assert.match(defaultAnimatedStyleAnchor, /高清儿童动画 IP/);
-  assert.match(defaultAnimatedStyleAnchor, /50%-65%/);
-  assert.match(defaultAnimatedStyleAnchor, /大眼睛/);
-  assert.match(defaultAnimatedStyleAnchor, /简化绘本场景/);
-  assert.match(defaultAnimatedStyleAnchor, /材质服从角色资产/);
-  assert.match(defaultAnimatedStyleAnchor, /不强制毛绒/);
+test('uses the proven hand-painted watercolor storybook style as the animated default', () => {
+  assert.match(defaultAnimatedStyleAnchor, /手绘纸感/);
+  assert.match(defaultAnimatedStyleAnchor, /轻水彩质感/);
+  assert.match(defaultAnimatedStyleAnchor, /45%-60%/);
+  assert.match(defaultAnimatedStyleAnchor, /手绘绘本环境/);
+  assert.match(defaultAnimatedStyleAnchor, /hand-painted paper texture/);
+  assert.doesNotMatch(defaultAnimatedStyleAnchor, /儿童动画 IP/);
   assert.doesNotMatch(defaultAnimatedStyleAnchor, /小狐狸固定形象/);
 });
 
@@ -41,12 +41,12 @@ test('migrates the former watercolor hierarchy template saved in local drafts', 
   assert.equal(resolveStorybookStyleAnchor(formerWatercolorTemplate, false), defaultAnimatedStyleAnchor);
 });
 
-test('defaults animation storybook image generation to the yunwu model', () => {
+test('defaults animation storybook image generation to the queryable toapis route', () => {
   assert.equal(defaultStorybookImageModel, 'gpt-image-2');
-  assert.equal(defaultStorybookImageQuality, 'auto');
+  assert.equal(defaultStorybookImageQuality, 'medium');
   assert.equal(resolveStorybookImageModel(undefined), 'gpt-image-2');
   assert.equal(resolveStorybookImageModel('gpt-image-2-official'), 'gpt-image-2');
   assert.equal(resolveStorybookImageModel('gpt-image-1'), 'gpt-image-1');
-  assert.equal(resolveStorybookImageQuality('medium', 'gpt-image-2-official'), 'auto');
-  assert.equal(resolveStorybookImageQuality('high', 'gpt-image-2'), 'high');
+  assert.equal(resolveStorybookImageQuality('auto', 'gpt-image-2'), 'medium');
+  assert.equal(resolveStorybookImageQuality('high', 'gpt-image-2-official'), 'medium');
 });

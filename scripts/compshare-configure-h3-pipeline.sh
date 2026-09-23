@@ -20,7 +20,7 @@ rm -f /root/h3-pipeline/token
 chmod +x \
   /root/h3-pipeline/start.sh \
   /start.d/h3-pipeline.sh \
-  /root/tools/video2x/upscale-to-1k.py
+  /root/tools/video2x/upscale-to-2k.py
 
 pkill -f 'uvicorn api:app' || true
 /start.d/h3-pipeline.sh

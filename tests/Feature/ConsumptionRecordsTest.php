@@ -91,7 +91,7 @@ it('records an animated storybook AI planning charge after a successful plan', f
         ],
         'shots' => [[
             'id' => 1,
-            'recommended_edit_duration' => 3,
+            'recommended_edit_duration' => 4,
             'english' => 'Little Cat waved to a little girl.',
             'chinese' => '小猫向小女孩挥了挥手。',
             'scene' => '小猫在小花园的石子路上向小女孩挥手。',
@@ -177,7 +177,7 @@ it('rejects an animated story plan when the user-editable image prompt is not Ch
         ],
         'shots' => [[
             'id' => 1,
-            'recommended_edit_duration' => 3,
+            'recommended_edit_duration' => 4,
             'english' => 'Little Fox waved.',
             'chinese' => '小狐狸挥了挥手。',
             'scene' => '小狐狸站在森林小路上挥手。',

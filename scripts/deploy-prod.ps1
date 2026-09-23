@@ -172,6 +172,17 @@ rsync -az $RsyncDryRun \
   --exclude='public/hot' \
   --exclude='public/uploads/' \
   --exclude='public/storage/' \
+  --exclude='scripts/__pycache__/' \
+  --exclude='start-jingbei-dev.bat' \
+  --exclude='start-jingbei-dev.ps1' \
+  --exclude='start-local-site.ps1' \
+  --exclude='all())' \
+  --exclude="config('ai_gateway.storybook_plan_timeout')])" \
+  --exclude='graph)' \
+  --exclude="only([id" \
+  --exclude='sample_url]' \
+  --exclude='toArray())' \
+  --exclude='toArray()))' \
   --exclude='get())' \
   --exclude="get(['id" \
   ./ '${RemoteHost}:${RemotePath}/'

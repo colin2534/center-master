@@ -5,6 +5,8 @@
 /public/build
 /public/hot
 /public/storage
+/public/uploads/
+/storage/logslogs/
 /storage/*.key
 /storage/pail
 /resources/js/actions
@@ -33,4 +35,13 @@ sync.log
 /app/Http/Controllers/TestCode
 /dev-tools/*.local
 /dev-tools/server.key
+
+# Accidental shell fragments created during local diagnostics
+/all())
+/config('ai_gateway.storybook_plan_timeout')])
+/graph)
+/only(\[id
+/sample_url]
+/toArray())
+/toArray()))
 package-lock.json

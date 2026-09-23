@@ -33,8 +33,9 @@ class ImageStudioController extends Controller
             'client_request_id' => 'nullable|uuid',
             'aspect_ratio' => 'nullable|in:16:9,9:16,1:1,3:2,2:3,5:4,4:5,4:3,3:4,21:9,9:21,2:1,1:2',
             'reference_url' => 'nullable|string|max:10000',
-            'reference_urls' => 'nullable|array|max:3',
-            'reference_urls.*' => 'required|string|max:10000',
+            'reference_urls' => 'nullable|array|max:10',
+            'reference_urls.*' => 'required|string|max:15000000',
+            'reference_mode' => 'nullable|in:separate',
         ], [
             'prompt.required' => '请输入图片提示词',
             'prompt.min' => '图片提示词至少需要 5 个字',
@@ -104,12 +105,27 @@ class ImageStudioController extends Controller
                 foreach ($referenceUrls as $referenceUrl) {
                     $referenceBytes[] = $this->readGeneratedImageBytes($referenceUrl);
                 }
+                if (($validated['reference_mode'] ?? '') === 'separate') {
+                    $files = [];
+                    foreach ($referenceBytes as $index => $bytes) {
+                        $info = @getimagesizefromstring($bytes);
+                        if (! $info) throw new RuntimeException('Invalid reference image.');
+                        $path = tempnam(sys_get_temp_dir(), 'storybook-asset-');
+                        if (! is_string($path)) throw new RuntimeException('Unable to prepare reference image.');
+                        $referencePaths[] = $path;
+                        if (file_put_contents($path, $bytes) === false) throw new RuntimeException('Unable to write reference image.');
+                        $extension = image_type_to_extension($info[2]);
+                        $files[] = new UploadedFile($path, 'reference-'.($index + 1).$extension, $info['mime'], null, true);
+                    }
+                    $request->files->set('image', $files);
+                } else {
                 $referencePath = tempnam(sys_get_temp_dir(), 'storybook-character-');
                 if (! is_string($referencePath) || file_put_contents($referencePath, $referenceComposer->compose($referenceBytes)) === false) {
                     throw new RuntimeException('Unable to prepare the confirmed character reference image.');
                 }
                 $referencePaths[] = $referencePath;
                 $request->files->set('image', new UploadedFile($referencePath, 'current-shot-character-references.png', 'image/png', null, true));
+                }
             }
 
             [$limit, $policy] = $gateway->prepareAccess($apiKey, $requestType, $request->input('model'), $request);
@@ -171,7 +187,8 @@ class ImageStudioController extends Controller
                     }
 
                     $images[] = [
-                        'url' => $imageUrl,
+                        'url' => $this->absoluteImageUrl($imageUrl),
+                        'path' => $this->localImagePath($imageUrl),
                         'revised_prompt' => (string) ($item['revised_prompt'] ?? ''),
                     ];
                     continue;
@@ -193,7 +210,8 @@ class ImageStudioController extends Controller
                     }
 
                     $images[] = [
-                        'url' => $storedUrl,
+                        'url' => $this->absoluteImageUrl($storedUrl),
+                        'path' => $this->localImagePath($storedUrl),
                         'revised_prompt' => (string) ($item['revised_prompt'] ?? ''),
                     ];
                 }
@@ -321,6 +339,32 @@ class ImageStudioController extends Controller
         return $this->taskResponse($task);
     }
 
+    public function history(Request $request): JsonResponse
+    {
+        $tasks = ImageGenerationTask::query()
+            ->where('user_id', (int) $request->user('web')->id)
+            ->where('created_at', '>=', now()->subDays(7))
+            ->latest('id')
+            ->limit(80)
+            ->get();
+
+        return response()->json([
+            'code' => 200,
+            'msg' => 'success',
+            'data' => $tasks->map(fn (ImageGenerationTask $task) => [
+                'client_request_id' => $task->public_id,
+                'status' => $task->status,
+                'model' => $task->model,
+                'images' => $this->normalizeImageItems($task->images ?? []),
+                'request_id' => $task->gateway_request_id,
+                'billed_amount' => (float) $task->billed_amount,
+                'error_message' => $task->error_message,
+                'created_at' => $task->created_at?->toDateTimeString(),
+                'updated_at' => $task->updated_at?->toDateTimeString(),
+            ])->values(),
+        ]);
+    }
+
     private function taskResponse(ImageGenerationTask $task): JsonResponse
     {
         $messages = [
@@ -336,7 +380,7 @@ class ImageStudioController extends Controller
             'data' => [
                 'client_request_id' => $task->public_id,
                 'status' => $task->status,
-                'images' => $task->images ?? [],
+                'images' => $this->normalizeImageItems($task->images ?? []),
                 'request_id' => $task->gateway_request_id,
                 'billed_amount' => (float) $task->billed_amount,
                 'updated_at' => $task->updated_at?->toDateTimeString(),
@@ -440,13 +484,22 @@ class ImageStudioController extends Controller
         $filename = Str::uuid()->toString().'.png';
         file_put_contents($directory.DIRECTORY_SEPARATOR.$filename, $binary);
 
-        return '/uploads/generated-images/'.now()->format('Ymd').'/'.$filename;
+        return $this->absoluteImageUrl('/uploads/generated-images/'.now()->format('Ymd').'/'.$filename);
     }
 
     private function readGeneratedImageBytes(string $source): string
     {
-        if (str_starts_with($source, '/uploads/')) {
-            $path = public_path(ltrim(str_replace('/', DIRECTORY_SEPARATOR, $source), DIRECTORY_SEPARATOR));
+        if (str_starts_with($source, 'data:')) {
+            if (! preg_match('#^data:image/(?:png|jpeg|webp);base64,(.+)$#s', $source, $matches)) {
+                throw new RuntimeException('Unsupported reference image format. Use PNG, JPEG or WebP.');
+            }
+            $bytes = base64_decode($matches[1], true);
+            if ($bytes === false || ! @getimagesizefromstring($bytes)) throw new RuntimeException('Invalid reference image.');
+            return $bytes;
+        }
+        $sourcePath = $this->localImagePath($source);
+        if ($sourcePath !== '') {
+            $path = public_path(ltrim(str_replace('/', DIRECTORY_SEPARATOR, $sourcePath), DIRECTORY_SEPARATOR));
             if (File::exists($path)) {
                 return (string) File::get($path);
             }
@@ -458,5 +511,43 @@ class ImageStudioController extends Controller
         }
 
         return $response->body();
+    }
+
+    private function normalizeImageItems(array $images): array
+    {
+        return collect($images)
+            ->filter(fn ($item) => is_array($item))
+            ->map(function (array $item) {
+                $url = (string) ($item['url'] ?? '');
+                $path = (string) ($item['path'] ?? $this->localImagePath($url));
+                if ($url !== '') {
+                    $item['url'] = $this->absoluteImageUrl($url);
+                }
+                if ($path !== '') {
+                    $item['path'] = $path;
+                }
+
+                return $item;
+            })
+            ->values()
+            ->all();
+    }
+
+    private function absoluteImageUrl(string $url): string
+    {
+        $url = trim($url);
+        if ($url === '' || preg_match('#^https?://#i', $url)) {
+            return $url;
+        }
+
+        return rtrim(request()->getSchemeAndHttpHost(), '/').'/'.ltrim($url, '/');
+    }
+
+    private function localImagePath(string $url): string
+    {
+        $path = parse_url($url, PHP_URL_PATH);
+        $path = is_string($path) && $path !== '' ? $path : $url;
+
+        return str_starts_with($path, '/uploads/') ? $path : '';
     }
 }

@@ -65,9 +65,34 @@ Route::post('/v1/images/generations', '\App\Http\Controllers\Gateway\OpenAiGatew
 Route::post('/user/getCode', '\App\Http\Controllers\User\Account@getCode');
 Route::post('/v1/chat/completions', '\App\Http\Controllers\Gateway\OpenAiGatewayController@chatCompletions');
 Route::post('/user/image-studio/generate', '\App\Http\Controllers\User\ImageStudioController@generate')->middleware('auth:web');
+Route::get('/user/image-studio/history', '\App\Http\Controllers\User\ImageStudioController@history')->middleware('auth:web');
+Route::middleware('auth:web')->prefix('/user/creative-canvases')->group(function () {
+    $controller = \App\Http\Controllers\User\CreativeCanvasController::class;
+    Route::get('/', [$controller, 'index']);
+    Route::post('/', [$controller, 'store']);
+    Route::get('/models', [$controller, 'models']);
+    Route::post('/story-plan', [\App\Http\Controllers\User\StorybookVideoController::class, 'planCanvasSeedanceStory']);
+    Route::post('/director-plan', [$controller, 'directorPlan']);
+    Route::post('/upload', [$controller, 'upload']);
+    Route::post('/fish-voice-sample', [$controller, 'fishVoiceSample']);
+    Route::get('/{id}', [$controller, 'show'])->whereNumber('id');
+    Route::put('/{id}', [$controller, 'update'])->whereNumber('id');
+    Route::delete('/{id}', [$controller, 'destroy'])->whereNumber('id');
+});
+Route::middleware('auth:web')->prefix('/user/storybook-agent')->group(function () {
+    Route::get('/draft', [\App\Http\Controllers\User\StorybookAgentController::class, 'draft']);
+    Route::put('/draft', [\App\Http\Controllers\User\StorybookAgentController::class, 'draft']);
+    Route::post('/plan', [\App\Http\Controllers\User\StorybookVideoController::class, 'planNarratedAgent']);
+});
 Route::get('/user/image-studio/results/{requestId}', '\App\Http\Controllers\User\ImageStudioController@result')->middleware('auth:web');
 Route::post('/v1/images/edits', '\App\Http\Controllers\Gateway\OpenAiGatewayController@imageEdits');
+Route::get('/plugin/me', '\App\Http\Controllers\Gateway\JobClawPluginController@account');
 Route::get('/v1/xhs-assistant/profile', '\App\Http\Controllers\Gateway\XhsAssistantAccessController@profile');
+Route::post('/v1/goofish-assistant/device-sessions', '\App\Http\Controllers\Gateway\GoofishAssistantAccessController@createSession');
+Route::post('/v1/goofish-assistant/device-sessions/{session}/exchange', '\App\Http\Controllers\Gateway\GoofishAssistantAccessController@exchange');
+Route::get('/v1/goofish-assistant/profile', '\App\Http\Controllers\Gateway\GoofishAssistantAccessController@profile');
+Route::post('/v1/goofish-assistant/logout', '\App\Http\Controllers\Gateway\GoofishAssistantAccessController@logout');
+Route::post('/v1/goofish-assistant/images/edit', '\App\Http\Controllers\Gateway\GoofishAssistantAccessController@imageEdit');
 Route::post('/payment/shouqianba/notify', '\App\Http\Controllers\Payment\ShouqianbaNotifyController');
 Route::view('/payment/shouqianba/return', 'payment.shouqianba-return');
 // 该组内所有接口都要求登录才能访问
@@ -92,6 +117,12 @@ Route::group([
     $router->get('/xhs-assistant/subscription', 'XhsAssistantSubscriptionController@show');
     $router->post('/xhs-assistant/subscription', 'XhsAssistantSubscriptionController@purchase');
     $router->post('/xhs-assistant/authorization', 'XhsAssistantSubscriptionController@authorization');
+    $router->get('/goofish-assistant/subscription', 'GoofishAssistantSubscriptionController@show');
+    $router->post('/goofish-assistant/subscription', 'GoofishAssistantSubscriptionController@purchase');
+    $router->post('/goofish-assistant/device-authorizations', 'GoofishAssistantSubscriptionController@authorizeDevice');
+    $router->get('/goofish-assistant/authorize', 'GoofishAssistantSubscriptionController@authorizePage');
+    $router->get('/goofish-assistant/devices', 'GoofishAssistantSubscriptionController@devices');
+    $router->delete('/goofish-assistant/devices/{device}', 'GoofishAssistantSubscriptionController@revoke')->where('device', '[0-9]+');
 
     $router->get('/index', 'Index@index'); // 用户中心首页数据
 
@@ -155,6 +186,7 @@ Route::group([
     $router->get('/content-materials/{id}/preview-status', 'ContentMaterialController@previewStatus')->where('id', '[0-9]+');
     $router->get('/content-materials/{id}/preview', 'ContentMaterialController@preview')->where('id', '[0-9]+');
     $router->get('/content-materials/{id}/download', 'ContentMaterialController@download')->where('id', '[0-9]+');
+    $router->get('/content-materials/{id}/download/audio', 'ContentMaterialController@downloadAudio')->where('id', '[0-9]+');
     $router->get('/content-materials/{id}', 'ContentMaterialController@show')->where('id', '[0-9]+');
     $router->put('/content-materials/{id}', 'ContentMaterialController@update')->where('id', '[0-9]+');
     $router->post('/content-materials/{id}/review', 'ContentMaterialController@review')->where('id', '[0-9]+');
@@ -219,10 +251,14 @@ Route::group([
     $router->post('/storybook-video/assemble', 'StorybookVideoController@assemble');
     $router->post('/storybook-video/package-assets', 'StorybookVideoController@packageAnimatedAssets');
     $router->post('/animated-storybook-video/shot-video/upload', 'StorybookVideoController@uploadAnimatedShotVideo');
+    $router->post('/animated-storybook-video/shot-audio', 'StorybookVideoController@generateShotAudio');
+    $router->post('/animated-storybook-video/shot-upscale', 'StorybookVideoController@upscaleAnimatedShot');
+    $router->get('/animated-storybook-video/shot-upscale/{taskId}', 'StorybookVideoController@upscaleAnimatedShotStatus');
     $router->post('/animated-storybook-video/shot-video', 'StorybookVideoController@submitAnimatedShot');
     $router->post('/animated-storybook-video/shot-video/status', 'StorybookVideoController@animatedShotStatusWithConfig');
     $router->get('/animated-storybook-video/shot-video/{taskId}', 'StorybookVideoController@animatedShotStatus')->where('taskId', '[A-Za-z0-9_\\-]+');
     $router->post('/animated-storybook-video/story-plan', 'StorybookVideoController@planAnimatedStory');
+    $router->post('/animated-storybook-video/first-frame-plan', 'StorybookVideoController@planFirstFrame');
     $router->post('/animated-storybook-video/assemble', 'StorybookVideoController@assembleAnimated');
     $router->post('/animated-storybook-video/package-assets', 'StorybookVideoController@packageAnimatedAssets');
 
@@ -298,6 +334,9 @@ Route::group([
     $router->post('/api-integrations', 'ApiIntegrationController@store');
     $router->patch('/api-integrations/{id}', 'ApiIntegrationController@update')->where('id', '[0-9]+');
     $router->patch('/api-integrations/{id}/default', 'ApiIntegrationController@setDefault')->where('id', '[0-9]+');
+    $router->patch('/api-integration-models/{id}/default', 'ApiIntegrationController@setDefaultModel')->where('id', '[0-9]+');
+    $router->patch('/api-integration-models/{id}', 'ApiIntegrationController@updateModel')->where('id', '[0-9]+');
+    $router->post('/api-integrations/discover-models', 'ApiIntegrationController@discoverModels');
     $router->delete('/api-integrations/{id}', 'ApiIntegrationController@destroy')->where('id', '[0-9]+');
     $router->get('/voice-gallery', 'VoiceGalleryController@index');
     $router->post('/voice-gallery/generate-missing-samples', 'VoiceGalleryController@generateMissingSamples');

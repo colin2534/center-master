@@ -18,6 +18,7 @@ class AiGatewayUserLimit extends Model
         'monthly_image_limit',
         'allowed_models',
         'xhs_assistant_expires_at',
+        'goofish_assistant_expires_at',
     ];
 
     protected function casts(): array
@@ -27,6 +28,7 @@ class AiGatewayUserLimit extends Model
             'monthly_quota' => 'decimal:4',
             'allowed_models' => 'array',
             'xhs_assistant_expires_at' => 'datetime',
+            'goofish_assistant_expires_at' => 'datetime',
         ];
     }
 

@@ -88,6 +88,9 @@ const router = createRouter({
         { path: 'ai/workflow', name: 'AiWorkflowGeneric', component: () => import('../views/ai/workflow/Index.vue'), meta: { title: 'AI 工作流' } },
         { path: 'ai/image', name: 'ImageStudio', component: () => import('../views/tools/ImageStudio.vue'), meta: { title: '图片视频生成' } },
         { path: 'ai/image/templates', name: 'ImagePromptGallery', component: () => import('../views/tools/ImagePromptGallery.vue'), meta: { title: '提示词模板' } },
+        { path: 'ai/canvas', name: 'CreativeCanvas', component: () => import('../views/tools/CreativeCanvas.vue'), meta: { title: '创作画布' } },
+        { path: 'ai/agents', name: 'AgentsIndex', component: () => import('../views/tools/AgentsIndex.vue'), meta: { title: '智能体' } },
+        { path: 'ai/agents/narrated-storybook', name: 'StorybookAgent', component: () => import('../views/tools/StorybookAgent.vue'), meta: { title: '旁白绘本智能体' } },
         { path: 'ai/video', name: 'VideoHub', component: () => import('../views/tools/VideoHub.vue'), meta: { title: '视频工作台' } },
         { path: 'ai/:category', name: 'AiWorkflow', component: () => import('../views/ai/workflow/Index.vue'), meta: { title: 'AI 内容生产' } },
 
@@ -127,6 +130,7 @@ const router = createRouter({
         { path: 'tools/voice-gallery', name: 'VoiceGalleryTool', component: () => import('../views/tools/VoiceGallery.vue'), meta: { title: '声音广场' } },
         { path: 'tools/storybook-video', name: 'StorybookVideoTool', component: () => import('../views/tools/StorybookVideo.vue'), meta: { title: '绘本生成' } },
         { path: 'tools/animated-storybook-video', name: 'AnimatedStorybookVideoTool', component: () => import('../views/tools/AnimatedStorybookVideo.vue'), meta: { title: '动画绘本' } },
+        { path: 'tools/local-storybook-video', name: 'LocalStorybookVideoTool', component: () => import('../views/tools/AnimatedStorybookVideo.vue'), props: { localMode: true }, meta: { title: '本地绘本工作台' } },
         { path: 'tools/promotion-video', name: 'PromotionVideoTool', component: () => import('../views/tools/PromotionVideo.vue'), meta: { title: '宣传片生成' } },
         { path: 'tools/short-drama-video', name: 'ShortDramaVideoTool', component: () => import('../views/tools/ShortDramaVideo.vue'), meta: { title: '短剧生成' } },
         { path: 'tools/lead-video', name: 'LeadVideoTool', component: () => import('../views/tools/LeadVideo.vue'), meta: { title: '线索类短视频' } },
@@ -134,7 +138,7 @@ const router = createRouter({
         { path: 'ai/wechat', redirect: '/tools/wechat-service' },
 
         { path: 'settings', name: 'Settings', component: () => import('../views/settings/Index.vue'), meta: { title: '设置' } },
-        { path: 'settings/api-gateway', name: 'ApiGatewaySettings', component: () => import('../views/settings/ApiGateway.vue'), meta: { title: '模型中转' } },
+        { path: 'settings/api-gateway', name: 'ApiGatewaySettings', component: () => import('../views/settings/ApiGatewayWide.vue'), meta: { title: '模型中转' } },
         { path: 'settings/xhs-assistant', name: 'XhsAssistantSettings', component: () => import('../views/settings/XhsAssistant.vue'), meta: { title: '小红书助手' } },
 
         { path: 'archive/list', name: 'ArchiveList', component: () => import('../views/archive/List.vue'), meta: { title: '档案管理' } },

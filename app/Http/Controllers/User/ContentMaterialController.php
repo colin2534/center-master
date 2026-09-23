@@ -116,6 +116,19 @@ class ContentMaterialController extends Controller
         );
     }
 
+    public function downloadAudio(Request $request, int $id)
+    {
+        $material = $this->ownedMaterial($request, $id);
+        $cache = app(ContentMaterialMediaCacheService::class);
+        $cache->cacheAudio($material);
+
+        return response()->download(
+            $cache->audioPath($material),
+            'material-'.$material->id.'-audio.mp3',
+            ['Content-Type' => 'audio/mpeg']
+        );
+    }
+
     public function previewStatus(Request $request, int $id): JsonResponse
     {
         $material = $this->ownedMaterial($request, $id);

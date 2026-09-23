@@ -53,6 +53,8 @@ class UserTransaction extends Model
     public const TransactionType_ContentMaterial = 9;
     public const TransactionType_ReferralReward = 10;
     public const TransactionType_XhsAssistantSubscription = 11;
+    public const TransactionType_GoofishAssistantSubscription = 12;
+    public const TransactionType_GoofishAssistantImageEdit = 13;
 
     public const TransactionType_List = [
         self::TransactionType_AgentSharing => '代理商分成',
@@ -65,6 +67,8 @@ class UserTransaction extends Model
         self::TransactionType_ContentMaterial => '素材中心扣费',
         self::TransactionType_ReferralReward => '推荐奖励',
         self::TransactionType_XhsAssistantSubscription => '小红书助手会员',
+        self::TransactionType_GoofishAssistantSubscription => '闲鱼助手会员',
+        self::TransactionType_GoofishAssistantImageEdit => '闲鱼助手图片二创',
     ];
 
     public function user()

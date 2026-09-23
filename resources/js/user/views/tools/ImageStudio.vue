@@ -1,5 +1,5 @@
 ﻿<script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   Download,
   Film,
@@ -12,6 +12,8 @@ import {
 } from 'lucide-vue-next';
 
 type Mode = 'video' | 'image';
+type H3Mode = 'reference' | 'first_last' | 'text';
+type ReferenceKind = 'image' | 'video' | 'audio';
 type RatioOption = { value: string; label: string; shape: string };
 type VideoModelOption = {
   value: string;
@@ -28,24 +30,29 @@ type ResultItem = {
   prompt: string;
   model: string;
   createdAt: string;
+  requestId?: string;
+  status?: string;
 };
 type ReferenceItem = {
   id: string;
+  kind: ReferenceKind;
   name: string;
+  mime: string;
+  size: number;
   dataUrl: string;
 };
 
 const mode = ref<Mode>('video');
 const prompt = ref('');
-const imageModel = ref('gpt-image-2-official');
+const imageModel = ref('gpt-image-2');
 const imageRatio = ref('1:1');
 const imageQuality = ref('medium');
 const videoModel = ref('minimax-h3-comfy');
+const h3Mode = ref<H3Mode>('reference');
 const videoRatio = ref('16:9');
-const videoResolution = ref('720p');
+const videoResolution = ref('1080p');
 const videoDuration = ref(5);
-const firstFrame = ref<ReferenceItem | null>(null);
-const extraReferences = ref<ReferenceItem[]>([]);
+const references = ref<ReferenceItem[]>([]);
 const loading = ref(false);
 const refreshing = ref(false);
 const error = ref('');
@@ -54,7 +61,11 @@ const rawTaskId = ref('');
 const taskStatus = ref('');
 const taskProgress = ref(0);
 const results = ref<ResultItem[]>([]);
+const promptTextarea = ref<HTMLTextAreaElement | null>(null);
+const promptScrollTop = ref(0);
+const referencePicker = ref({ open: false, start: 0, query: '' });
 let pollingTimer: number | undefined;
+const historyStorageKey = 'jingbei_image_video_studio_recent_v1';
 
 const imageRatios: RatioOption[] = [
   { value: 'auto', label: '自适应', shape: 'auto' },
@@ -82,7 +93,7 @@ const videoRatios: RatioOption[] = [
 const videoModels: VideoModelOption[] = [
   { value: 'wan2.6-flash', label: 'Wan 2.6 Flash', defaultDuration: 5, durationOptions: [5], cost720: 0.8, cost1080: 1.4, disabled: false },
   { value: 'gemini_omni_flash', label: 'Gemini Omni Flash', defaultDuration: 6, durationOptions: [4, 6], cost720: 1, cost1080: 1.6, disabled: false },
-  { value: 'minimax-h3-comfy', label: 'MiniMax H3', defaultDuration: 5, durationOptions: [2, 3, 4, 5, 6], cost720: 0.5, cost1080: 0.8, disabled: false },
+  { value: 'minimax-h3-comfy', label: 'MiniMax H3', defaultDuration: 5, durationOptions: [4, 5, 6, 8, 10, 12, 15], cost720: 0.5, cost1080: 0.8, disabled: false },
 ];
 
 const activeRatios = computed(() => (mode.value === 'image' ? imageRatios : videoRatios));
@@ -97,13 +108,69 @@ const selectedVideoModel = computed(() => videoModels.find((item) => item.value 
 const videoCost = computed(() => (videoResolution.value === '1080p' ? selectedVideoModel.value.cost1080 : selectedVideoModel.value.cost720));
 const canGenerate = computed(() => {
   if (loading.value || prompt.value.trim().length < 5) return false;
-  return mode.value === 'image' || Boolean(firstFrame.value);
+  if (mode.value === 'image') return true;
+  if (videoModel.value !== 'minimax-h3-comfy') return imageReferences.value.length > 0;
+  if (h3Mode.value === 'text') return true;
+  if (h3Mode.value === 'reference') return references.value.length > 0;
+  return imageReferences.value.length > 0;
 });
 const resultForMode = computed(() => results.value.filter((item) => item.type === mode.value));
-const allReferenceImages = computed(() => [
-  ...(firstFrame.value ? [firstFrame.value.dataUrl] : []),
-  ...extraReferences.value.map((item) => item.dataUrl),
-]);
+const recentWorks = computed(() => {
+  const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  return results.value
+    .filter((item) => {
+      const time = new Date(item.createdAt).getTime();
+      return Number.isFinite(time) && time >= cutoff;
+    })
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+});
+const imageReferences = computed(() => references.value.filter((item) => item.kind === 'image'));
+const videoReferences = computed(() => references.value.filter((item) => item.kind === 'video'));
+const audioReferences = computed(() => references.value.filter((item) => item.kind === 'audio'));
+const firstFrame = computed(() => imageReferences.value[0] || null);
+const referenceCounts = computed(() => ({
+  total: references.value.length,
+  image: imageReferences.value.length,
+  video: videoReferences.value.length,
+  audio: audioReferences.value.length,
+}));
+const allReferenceImages = computed(() => imageReferences.value.map((item) => item.dataUrl));
+const allReferenceVideos = computed(() => videoReferences.value.map((item) => item.dataUrl));
+const allReferenceAudios = computed(() => audioReferences.value.map((item) => item.dataUrl));
+const h3Modes: Array<{ value: H3Mode; label: string; desc: string }> = [
+  { value: 'reference', label: '全能参考', desc: '最多 12 个素材，支持图片、视频、音频混合参考' },
+  { value: 'first_last', label: '首尾帧', desc: '当前先使用首张图片作为启动帧' },
+  { value: 'text', label: '文生视频', desc: '只用提示词生成视频' },
+];
+const promptTags = computed(() => {
+  const normalized = normalizeH3ReferencePrompt(prompt.value);
+  const matches = normalized.match(/<(?:Picture|Video|Audio)\s+\d+>/gi) || [];
+  return [...new Set(matches.map((item) => item.replace(/\s+/g, ' ')))];
+});
+const referenceOptions = computed(() => references.value.map((item) => {
+  const token = referenceToken(item);
+  const label = `${token} · ${referenceLabel(item.kind)} ${referenceOrdinal(item)}`;
+  return {
+    item,
+    token,
+    label,
+    search: `${token} ${label} ${item.name} ${referenceLabel(item.kind)}`.toLowerCase(),
+  };
+}));
+const filteredReferenceOptions = computed(() => {
+  const query = referencePicker.value.query.trim().toLowerCase();
+  const options = query
+    ? referenceOptions.value.filter((item) => item.search.includes(query))
+    : referenceOptions.value;
+  return options.slice(0, 8);
+});
+const highlightedPrompt = computed(() => {
+  const escaped = escapeHtml(prompt.value || '');
+  const withTags = escaped.replace(/&lt;(Picture|Video|Audio)\s+(\d+)&gt;/gi, (_match, kind, index) => {
+    return `<span class="rounded bg-[#d9f0f2] px-1 font-mono font-black text-[#087f8c]">&lt;${kind} ${index}&gt;</span>`;
+  });
+  return withTags || '<span class="text-[#60767b]/55"> </span>';
+});
 
 watch(selectedVideoModel, (model) => {
   if (!model.durationOptions.includes(videoDuration.value)) {
@@ -114,6 +181,66 @@ watch(selectedVideoModel, (model) => {
 function switchMode(next: Mode) {
   mode.value = next;
   error.value = '';
+}
+
+function clientRequestId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+  return '10000000-1000-4000-8000-'.concat(Math.random().toString(16).slice(2, 14).padEnd(12, '0'));
+}
+
+function pruneRecent(items: ResultItem[]) {
+  const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+  const seen = new Set<string>();
+  return items
+    .filter((item) => {
+      const time = new Date(item.createdAt).getTime();
+      if (!Number.isFinite(time) || time < cutoff || !item.url) return false;
+      const key = `${item.type}:${item.url}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, 80);
+}
+
+function persistResults() {
+  localStorage.setItem(historyStorageKey, JSON.stringify(pruneRecent(results.value)));
+}
+
+function loadLocalResults() {
+  try {
+    const items = JSON.parse(localStorage.getItem(historyStorageKey) || '[]');
+    if (Array.isArray(items)) results.value = pruneRecent(items);
+  } catch {
+    results.value = [];
+  }
+}
+
+async function loadServerImageHistory() {
+  try {
+    const response = await fetch('/user/image-studio/history', { headers: { Accept: 'application/json' } });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.code !== 200) return;
+    const items: ResultItem[] = [];
+    for (const task of data.data || []) {
+      for (const image of task.images || []) {
+        if (!image?.url) continue;
+        items.push({
+          type: 'image',
+          url: image.url,
+          prompt: task.status === 'completed' ? '服务器图片任务记录' : task.error_message || '图片任务记录',
+          model: task.model || imageModel.value,
+          createdAt: task.created_at || task.updated_at || new Date().toISOString(),
+          requestId: task.client_request_id,
+          status: task.status,
+        });
+      }
+    }
+    results.value = pruneRecent([...items, ...results.value]);
+    persistResults();
+  } catch {
+    // 历史记录加载失败不影响生成主流程。
+  }
 }
 
 function ratioShapeClass(shape: string) {
@@ -189,53 +316,212 @@ function withH3Hint(message: string) {
   return hint && !message.includes('联系管理员开机') ? `${message}${hint}` : message;
 }
 
-function readImageFile(file: File): Promise<ReferenceItem> {
+function referenceKind(file: File): ReferenceKind | null {
+  if (file.type.startsWith('image/')) return 'image';
+  if (file.type.startsWith('video/')) return 'video';
+  if (file.type.startsWith('audio/')) return 'audio';
+  return null;
+}
+
+function assertReferenceLimit(kind: ReferenceKind, current: ReferenceItem[]) {
+  const total = current.length;
+  const sameKind = current.filter((item) => item.kind === kind).length;
+  if (total >= 12) throw new Error('全能参考最多上传 12 个素材');
+  if (kind === 'image' && sameKind >= 9) throw new Error('图片参考最多上传 9 张');
+  if (kind === 'video' && sameKind >= 3) throw new Error('视频参考最多上传 3 个');
+  if (kind === 'audio' && sameKind >= 3) throw new Error('音频参考最多上传 3 个');
+}
+
+function assertReferenceSize(file: File, kind: ReferenceKind) {
+  const mb = file.size / 1024 / 1024;
+  if (kind === 'image' && mb > 30) throw new Error('单张图片不能超过 30MB');
+  if (kind === 'video' && mb > 50) throw new Error('单个视频不能超过 50MB');
+  if (kind === 'audio' && mb > 15) throw new Error('单个音频不能超过 15MB');
+}
+
+function readReferenceFile(file: File): Promise<ReferenceItem> {
   return new Promise((resolve, reject) => {
-    if (!file.type.startsWith('image/')) {
-      reject(new Error('请上传 JPG、PNG 或 WebP 图片'));
+    const kind = referenceKind(file);
+    if (!kind) {
+      reject(new Error('请上传图片、视频或音频参考素材'));
+      return;
+    }
+    try {
+      assertReferenceSize(file, kind);
+    } catch (e) {
+      reject(e);
       return;
     }
     const reader = new FileReader();
     reader.onload = () => resolve({
       id: `${Date.now()}-${Math.random().toString(16).slice(2)}`,
+      kind,
       name: file.name,
+      mime: file.type,
+      size: file.size,
       dataUrl: String(reader.result || ''),
     });
-    reader.onerror = () => reject(new Error('图片读取失败，请重新上传'));
+    reader.onerror = () => reject(new Error('参考素材读取失败，请重新上传'));
     reader.readAsDataURL(file);
   });
 }
 
-async function onFirstFrameUpload(event: Event) {
+async function onReferencesUpload(event: Event) {
   const input = event.target as HTMLInputElement;
-  const file = input.files?.[0];
-  input.value = '';
-  if (!file) return;
-  try {
-    firstFrame.value = await readImageFile(file);
-  } catch (e: any) {
-    error.value = e?.message || '首帧图上传失败，请重新选择图片';
-  }
-}
-
-async function onExtraReferencesUpload(event: Event) {
-  const input = event.target as HTMLInputElement;
-  const files = Array.from(input.files || []).slice(0, 6);
+  const files = Array.from(input.files || []);
   input.value = '';
   if (!files.length) return;
   try {
-    const loaded = await Promise.all(files.map(readImageFile));
-    extraReferences.value = [...extraReferences.value, ...loaded].slice(0, 8);
+    const next = [...references.value];
+    const loaded: ReferenceItem[] = [];
+    for (const file of files) {
+      const kind = referenceKind(file);
+      if (!kind) throw new Error('请上传图片、视频或音频参考素材');
+      assertReferenceLimit(kind, [...next, ...loaded]);
+      loaded.push(await readReferenceFile(file));
+    }
+    references.value = [...next, ...loaded];
   } catch (e: any) {
     error.value = e?.message || '参考素材上传失败，请重新选择图片';
   }
 }
 
-function removeExtraReference(id: string) {
-  extraReferences.value = extraReferences.value.filter((item) => item.id !== id);
+function removeReference(id: string) {
+  references.value = references.value.filter((item) => item.id !== id);
+}
+
+function referenceLabel(kind: ReferenceKind) {
+  return kind === 'image' ? '图片' : kind === 'video' ? '视频' : '音频';
+}
+
+function referenceOrdinal(item: ReferenceItem) {
+  const source = item.kind === 'image' ? imageReferences.value : item.kind === 'video' ? videoReferences.value : audioReferences.value;
+  return Math.max(1, source.findIndex((ref) => ref.id === item.id) + 1);
+}
+
+function referenceToken(item: ReferenceItem) {
+  const prefix = item.kind === 'image' ? 'Picture' : item.kind === 'video' ? 'Video' : 'Audio';
+  return `<${prefix} ${referenceOrdinal(item)}>`;
+}
+
+function escapeHtml(input: string) {
+  return input
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#039;');
+}
+
+function promptPlaceholder() {
+  return mode.value === 'video'
+    ? '输入 @ 可选择已上传素材；例如选择 Picture 1 作为角色参考，Audio 1 作为对白音频。'
+    : '描述你想生成的主体、场景、构图、光线和风格。';
+}
+
+function syncPromptScroll(event: Event) {
+  promptScrollTop.value = (event.target as HTMLTextAreaElement).scrollTop || 0;
+}
+
+function updateReferencePicker() {
+  const textarea = promptTextarea.value;
+  if (!textarea || mode.value !== 'video' || videoModel.value !== 'minimax-h3-comfy' || h3Mode.value !== 'reference' || !references.value.length) {
+    referencePicker.value = { open: false, start: 0, query: '' };
+    return;
+  }
+  const cursor = textarea.selectionStart ?? prompt.value.length;
+  const beforeCursor = prompt.value.slice(0, cursor);
+  const match = beforeCursor.match(/@([^\s<>{}]*)$/);
+  if (!match) {
+    referencePicker.value = { open: false, start: cursor, query: '' };
+    return;
+  }
+  referencePicker.value = {
+    open: true,
+    start: cursor - match[0].length,
+    query: match[1] || '',
+  };
+}
+
+function onPromptInput(event: Event) {
+  prompt.value = (event.target as HTMLTextAreaElement).value;
+  syncPromptScroll(event);
+  updateReferencePicker();
+}
+
+function onPromptCursorChange() {
+  updateReferencePicker();
+}
+
+async function insertReference(item: ReferenceItem) {
+  const textarea = promptTextarea.value;
+  const token = referenceToken(item);
+  const cursor = textarea?.selectionStart ?? prompt.value.length;
+  const start = referencePicker.value.open ? referencePicker.value.start : cursor;
+  const before = prompt.value.slice(0, start);
+  const after = prompt.value.slice(cursor);
+  const needsSpace = after.length > 0 && !/^\s/.test(after);
+  prompt.value = `${before}${token}${needsSpace ? ' ' : ''}${after}`;
+  referencePicker.value = { open: false, start: 0, query: '' };
+  await nextTick();
+  const nextCursor = before.length + token.length + (needsSpace ? 1 : 0);
+  promptTextarea.value?.focus();
+  promptTextarea.value?.setSelectionRange(nextCursor, nextCursor);
+}
+
+function onPromptKeydown(event: KeyboardEvent) {
+  if (!referencePicker.value.open) return;
+  if ((event.key === 'Enter' || event.key === 'Tab') && filteredReferenceOptions.value.length > 0) {
+    event.preventDefault();
+    insertReference(filteredReferenceOptions.value[0].item);
+  } else if (event.key === 'Escape') {
+    referencePicker.value = { open: false, start: 0, query: '' };
+  }
+}
+
+function normalizeH3ReferencePrompt(input: string) {
+  if (videoModel.value !== 'minimax-h3-comfy') return input.trim();
+  return input
+    .replace(/@(?:图片|图像|照片|图)\s*#?\s*(\d+)/gi, '<Picture $1>')
+    .replace(/@(?:视频|影片)\s*#?\s*(\d+)/gi, '<Video $1>')
+    .replace(/@(?:音频|声音|配音|音色)\s*#?\s*(\d+)/gi, '<Audio $1>')
+    .replace(/\[Image\s*#\s*(\d+)\]/gi, '<Picture $1>')
+    .replace(/\[Audio\s*#\s*(\d+)\]/gi, '<Audio $1>')
+    .replace(/\[Video\s*#\s*(\d+)\]/gi, '<Video $1>')
+    .trim();
+}
+
+function h3PromptReferenceErrors(input: string) {
+  if (videoModel.value !== 'minimax-h3-comfy' || h3Mode.value !== 'reference') return [];
+  const errors: string[] = [];
+  const normalized = normalizeH3ReferencePrompt(input);
+  const limits = { Picture: imageReferences.value.length, Video: videoReferences.value.length, Audio: audioReferences.value.length };
+  (['Picture', 'Video', 'Audio'] as const).forEach((kind) => {
+    const matches = Array.from(normalized.matchAll(new RegExp(`<${kind}\\s+(\\d+)>`, 'gi')));
+    matches.forEach((match) => {
+      const index = Number(match[1] || 0);
+      if (!Number.isFinite(index) || index < 1 || index > limits[kind]) {
+        const label = kind === 'Picture' ? '图片' : kind === 'Video' ? '视频' : '音频';
+        errors.push(`${match[0]} 没有对应的第 ${index} 个${label}素材`);
+      }
+    });
+  });
+  if (audioReferences.value.length > 0 && !/<Audio\s+\d+>/i.test(normalized)) {
+    errors.push('已上传音频素材，但提示词没有写 <Audio 1> 等音频引用');
+  }
+  if (imageReferences.value.length > 0 && !/<Picture\s+\d+>/i.test(normalized)) {
+    errors.push('已上传图片素材，但提示词没有写 <Picture 1> 等图片引用');
+  }
+  return [...new Set(errors)];
+}
+
+function formatFileSize(size: number) {
+  if (size >= 1024 * 1024) return `${(size / 1024 / 1024).toFixed(1)}MB`;
+  return `${Math.max(1, Math.round(size / 1024))}KB`;
 }
 
 async function generateImage() {
+  const requestId = clientRequestId();
   const response = await fetch('/user/image-studio/generate', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
@@ -246,6 +532,7 @@ async function generateImage() {
       aspect_ratio: imageRatio.value === 'auto' ? undefined : imageRatio.value,
       quality: imageQuality.value,
       response_format: 'url',
+      client_request_id: requestId,
     }),
   });
   const data = await response.json().catch(() => ({}));
@@ -256,13 +543,22 @@ async function generateImage() {
     prompt: prompt.value.trim(),
     model: data.data?.model || imageModel.value,
     createdAt: new Date().toISOString(),
+    requestId: data.data?.client_request_id || requestId,
+    status: data.data?.result_status || 'completed',
   }));
   if (!generated.length) throw new Error('图片生成完成，但没有返回可用结果');
   results.value = [...generated, ...results.value];
+  persistResults();
 }
 
 async function generateVideo() {
-  if (!firstFrame.value) throw new Error('请先上传首帧图。当前视频模型都需要首帧图作为画面锁定依据。');
+  if (videoModel.value !== 'minimax-h3-comfy' && !firstFrame.value) throw new Error('请先上传首帧图。当前视频模型需要首帧图作为画面锁定依据。');
+  if (videoModel.value === 'minimax-h3-comfy' && h3Mode.value === 'first_last' && !firstFrame.value) throw new Error('首尾帧模式请至少上传首帧图。');
+  if (videoModel.value === 'minimax-h3-comfy' && h3Mode.value === 'reference' && !references.value.length) throw new Error('全能参考模式请至少上传一个图片、视频或音频素材。');
+  const normalizedPrompt = normalizeH3ReferencePrompt(prompt.value);
+  if (normalizedPrompt !== prompt.value.trim()) prompt.value = normalizedPrompt;
+  const referenceErrors = h3PromptReferenceErrors(normalizedPrompt);
+  if (referenceErrors.length > 0) throw new Error(referenceErrors.join('；'));
 
   const response = await fetch('/user/animated-storybook-video/shot-video', {
     method: 'POST',
@@ -270,13 +566,16 @@ async function generateVideo() {
     body: JSON.stringify({
       model: videoModel.value,
       model_config: videoModelConfig(),
-      image_url: firstFrame.value.dataUrl,
+      h3_mode: videoModel.value === 'minimax-h3-comfy' ? h3Mode.value : undefined,
+      image_url: firstFrame.value?.dataUrl || '',
       reference_images: allReferenceImages.value,
-      prompt: prompt.value.trim(),
+      reference_videos: allReferenceVideos.value,
+      reference_audios: allReferenceAudios.value,
+      prompt: normalizedPrompt,
       aspect_ratio: videoRatio.value,
       duration: videoDuration.value,
       resolution: videoResolution.value,
-      audio: false,
+      audio: allReferenceAudios.value.length > 0,
     }),
   });
   const data = await response.json().catch(() => ({}));
@@ -301,7 +600,10 @@ function addVideoResult(url: string, model: string) {
     prompt: prompt.value.trim(),
     model,
     createdAt: new Date().toISOString(),
+    requestId: rawTaskId.value || taskId.value,
+    status: 'completed',
   }, ...results.value];
+  persistResults();
   taskStatus.value = 'completed';
   taskProgress.value = 100;
   stopPolling();
@@ -373,6 +675,11 @@ function downloadResult(item: ResultItem) {
 }
 
 onBeforeUnmount(stopPolling);
+onMounted(() => {
+  loadLocalResults();
+  loadServerImageHistory();
+});
+watch(results, persistResults, { deep: true });
 </script>
 
 <template>
@@ -407,36 +714,61 @@ onBeforeUnmount(stopPolling);
             <div class="text-xs font-black text-[#60767b]">上传内容</div>
 
             <template v-if="mode === 'video'">
-              <label class="mt-3 flex h-36 cursor-pointer items-center justify-center overflow-hidden border border-dashed border-[#087f8c]/40 bg-[#eaf2f3] transition hover:border-[#087f8c]">
-                <input class="hidden" type="file" accept="image/png,image/jpeg,image/webp" @change="onFirstFrameUpload" />
-                <img v-if="firstFrame" :src="firstFrame.dataUrl" alt="首帧图" class="h-full w-full object-cover" />
-                <div v-else class="px-3 text-center">
-                  <Upload :size="24" class="mx-auto text-[#087f8c]" />
-                  <div class="mt-2 text-sm font-black">上传首帧图</div>
-                  <div class="mt-1 text-xs leading-5 text-[#60767b]">当前视频模型必填，用来锁定画面起点。</div>
-                </div>
-              </label>
-              <div v-if="firstFrame" class="mt-2 flex items-center justify-between gap-2 text-xs text-[#60767b]">
-                <span class="truncate">首帧：{{ firstFrame.name }}</span>
-                <button class="flex h-7 w-7 shrink-0 items-center justify-center rounded border border-[#102a31]/10 bg-white" title="移除首帧" @click="firstFrame = null">
-                  <X :size="14" />
+              <div v-if="videoModel === 'minimax-h3-comfy'" class="mt-3 grid grid-cols-3 gap-2">
+                <button
+                  v-for="item in h3Modes"
+                  :key="item.value"
+                  class="rounded border px-2 py-2 text-center text-xs font-black transition"
+                  :class="h3Mode === item.value ? 'border-[#087f8c] bg-[#d9f0f2] text-[#087f8c]' : 'border-[#102a31]/10 bg-white text-[#60767b]'"
+                  @click="h3Mode = item.value"
+                >
+                  {{ item.label }}
                 </button>
               </div>
+              <div v-if="videoModel === 'minimax-h3-comfy'" class="mt-2 text-xs leading-5 text-[#60767b]">
+                {{ h3Modes.find((item) => item.value === h3Mode)?.desc }}
+              </div>
 
-              <label class="mt-3 flex h-20 cursor-pointer items-center justify-center border border-dashed border-[#102a31]/15 bg-white transition hover:border-[#087f8c]/50">
-                <input class="hidden" type="file" multiple accept="image/png,image/jpeg,image/webp" @change="onExtraReferencesUpload" />
-                <div class="text-center">
-                  <Upload :size="18" class="mx-auto text-[#087f8c]" />
-                  <div class="mt-1 text-xs font-bold text-[#60767b]">添加参考图 / 角色图 / 风格图</div>
+              <label
+                v-if="h3Mode !== 'text' || videoModel !== 'minimax-h3-comfy'"
+                class="mt-3 flex min-h-40 cursor-pointer flex-col justify-center overflow-hidden rounded-lg border border-dashed border-[#087f8c]/40 bg-[#eaf2f3] p-3 transition hover:border-[#087f8c]"
+              >
+                <input
+                  class="hidden"
+                  type="file"
+                  multiple
+                  accept="image/png,image/jpeg,image/webp,video/mp4,video/quicktime,audio/mpeg,audio/mp3,audio/wav,audio/x-wav"
+                  @change="onReferencesUpload"
+                />
+                <div class="grid grid-cols-3 gap-2 text-center text-xs font-black text-[#60767b]">
+                  <div class="rounded bg-white/80 py-2">图片 {{ referenceCounts.image }}/9</div>
+                  <div class="rounded bg-white/80 py-2">视频 {{ referenceCounts.video }}/3</div>
+                  <div class="rounded bg-white/80 py-2">音频 {{ referenceCounts.audio }}/3</div>
+                </div>
+                <div v-if="!references.length" class="px-3 py-7 text-center">
+                  <Upload :size="24" class="mx-auto text-[#087f8c]" />
+                  <div class="mt-2 text-sm font-black">{{ h3Mode === 'first_last' ? '上传首帧 / 尾帧' : '上传参考素材' }}</div>
+                  <div class="mt-1 text-xs leading-5 text-[#60767b]">最多 12 个素材；全能参考支持图片、视频、音频。</div>
+                </div>
+                <div v-else class="mt-3 grid grid-cols-3 gap-2">
+                  <div v-for="item in references" :key="item.id" class="group relative aspect-square overflow-hidden rounded border border-[#102a31]/10 bg-white">
+                    <img v-if="item.kind === 'image'" :src="item.dataUrl" :alt="item.name" class="h-full w-full object-cover" />
+                    <div v-else class="flex h-full flex-col items-center justify-center px-2 text-center text-xs font-bold text-[#60767b]">
+                      <Film :size="18" class="mb-1 text-[#087f8c]" />
+                      <span>{{ referenceToken(item) }}</span>
+                      <span class="mt-1 max-w-full truncate">{{ formatFileSize(item.size) }}</span>
+                    </div>
+                    <div class="absolute bottom-1 left-1 rounded bg-white/90 px-1.5 py-0.5 text-[10px] font-black text-[#087f8c]">
+                      {{ referenceToken(item) }}
+                    </div>
+                    <button class="absolute right-1 top-1 hidden h-6 w-6 items-center justify-center rounded bg-white/90 text-[#102a31] group-hover:flex" @click.prevent="removeReference(item.id)">
+                      <X :size="13" />
+                    </button>
+                  </div>
                 </div>
               </label>
-              <div v-if="extraReferences.length" class="mt-3 grid grid-cols-4 gap-2">
-                <div v-for="item in extraReferences" :key="item.id" class="group relative aspect-square overflow-hidden border border-[#102a31]/10">
-                  <img :src="item.dataUrl" :alt="item.name" class="h-full w-full object-cover" />
-                  <button class="absolute right-1 top-1 hidden h-6 w-6 items-center justify-center rounded bg-white/90 text-[#102a31] group-hover:flex" @click="removeExtraReference(item.id)">
-                    <X :size="13" />
-                  </button>
-                </div>
+              <div v-if="videoModel === 'minimax-h3-comfy'" class="mt-3 rounded bg-amber-50 px-3 py-2 text-xs font-bold leading-5 text-amber-700">
+                默认使用 MiniMax H3 全能参考，云端生成后自动超分为 2K；如不能使用请联系管理员开机。
               </div>
             </template>
 
@@ -450,12 +782,61 @@ onBeforeUnmount(stopPolling);
           </aside>
 
           <div class="flex min-w-0 flex-col p-5">
-            <textarea
-              v-model="prompt"
-              class="min-h-36 flex-1 resize-none border-0 bg-transparent text-base leading-7 outline-none placeholder:text-[#60767b]/55"
-              :placeholder="mode === 'video' ? '描述视频画面内容和动态过程。例：小狐狸缓慢转身抬头，表情从紧张变得温柔开心，镜头轻微跟随。' : '描述你想生成的主体、场景、构图、光线和风格。'"
-              maxlength="8000"
-            ></textarea>
+            <div class="relative min-h-36 flex-1 overflow-visible">
+              <div
+                class="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words border-0 bg-transparent text-base leading-7 text-[#102a31]"
+                aria-hidden="true"
+              >
+                <div class="min-h-36" :style="{ transform: `translateY(-${promptScrollTop}px)` }" v-html="highlightedPrompt"></div>
+              </div>
+              <textarea
+                ref="promptTextarea"
+                :value="prompt"
+                class="relative z-10 min-h-36 w-full resize-none border-0 bg-transparent text-base leading-7 text-transparent caret-[#087f8c] outline-none placeholder:text-[#60767b]/55"
+                :placeholder="promptPlaceholder()"
+                maxlength="8000"
+                spellcheck="false"
+                @input="onPromptInput"
+                @scroll="syncPromptScroll"
+                @click="onPromptCursorChange"
+                @keyup="onPromptCursorChange"
+                @keydown="onPromptKeydown"
+              ></textarea>
+              <div
+                v-if="referencePicker.open"
+                class="absolute left-0 top-10 z-30 w-full max-w-xl rounded-lg border border-[#087f8c]/20 bg-white p-2 shadow-xl"
+              >
+                <div class="mb-2 flex items-center justify-between px-2 text-[11px] font-black text-[#60767b]">
+                  <span>选择引用素材</span>
+                  <span>Enter 插入</span>
+                </div>
+                <button
+                  v-for="option in filteredReferenceOptions"
+                  :key="option.item.id"
+                  class="flex w-full items-center gap-3 rounded px-2 py-2 text-left transition hover:bg-[#eaf2f3]"
+                  type="button"
+                  @mousedown.prevent="insertReference(option.item)"
+                >
+                  <img v-if="option.item.kind === 'image'" :src="option.item.dataUrl" alt="" class="h-10 w-10 rounded object-cover" />
+                  <div v-else class="flex h-10 w-10 items-center justify-center rounded bg-[#eaf2f3] text-[#087f8c]">
+                    <Film :size="17" />
+                  </div>
+                  <div class="min-w-0">
+                    <div class="font-mono text-xs font-black text-[#087f8c]">{{ option.token }}</div>
+                    <div class="mt-0.5 truncate text-xs font-bold text-[#60767b]">{{ option.item.name }}</div>
+                  </div>
+                </button>
+                <div v-if="!filteredReferenceOptions.length" class="px-3 py-4 text-center text-xs font-bold text-[#60767b]">
+                  没有匹配的素材
+                </div>
+              </div>
+            </div>
+            <div v-if="mode === 'video' && promptTags.length" class="mt-3 flex flex-wrap items-center gap-2">
+              <span class="text-xs font-black text-[#60767b]">识别到的引用</span>
+              <span v-for="tag in promptTags" :key="tag" class="rounded bg-[#d9f0f2] px-2 py-1 font-mono text-xs font-black text-[#087f8c]">
+                {{ tag }}
+              </span>
+            </div>
 
             <div class="mt-4 flex flex-col gap-3 border-t border-[#102a31]/10 pt-4 xl:flex-row xl:items-center xl:justify-between">
               <div class="flex flex-wrap items-center gap-2">
@@ -465,12 +846,10 @@ onBeforeUnmount(stopPolling);
                   </option>
                 </select>
                 <select v-else v-model="imageModel" class="h-10 rounded border border-[#102a31]/10 bg-[#eaf2f3] px-3 text-sm font-bold outline-none">
-                  <option value="gpt-image-2-official">GPT Image 2</option>
-                  <option value="gpt-image-2">GPT Image 2 备用</option>
+                  <option value="gpt-image-2">GPT Image 2（ToAPIs）</option>
                 </select>
                 <select v-if="mode === 'video'" v-model="videoResolution" class="h-10 rounded border border-[#102a31]/10 bg-[#eaf2f3] px-3 text-sm font-bold outline-none">
-                  <option value="720p">720P</option>
-                  <option value="1080p">1080P</option>
+                  <option value="1080p">2K 高清输出</option>
                 </select>
                 <select v-if="mode === 'video'" v-model.number="videoDuration" class="h-10 rounded border border-[#102a31]/10 bg-[#eaf2f3] px-3 text-sm font-bold outline-none">
                   <option v-for="duration in selectedVideoModel.durationOptions" :key="duration" :value="duration">
@@ -537,19 +916,20 @@ onBeforeUnmount(stopPolling);
         </button>
       </section>
 
-      <section v-if="resultForMode.length" class="mt-7">
+      <section v-if="recentWorks.length" class="mt-7">
         <div class="mb-3 flex items-center justify-between">
-          <h2 class="text-lg font-black">生成结果</h2>
-          <span class="text-xs text-[#60767b]">当前模式 {{ resultForMode.length }} 条</span>
+          <h2 class="text-lg font-black">我的作品</h2>
+          <span class="text-xs text-[#60767b]">最近 7 天 {{ recentWorks.length }} 条</span>
         </div>
         <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <article v-for="item in resultForMode" :key="item.createdAt + item.url" class="overflow-hidden border border-[#102a31]/10 bg-white">
+          <article v-for="item in recentWorks" :key="item.createdAt + item.url" class="overflow-hidden border border-[#102a31]/10 bg-white">
             <video v-if="item.type === 'video'" :src="item.url" controls playsinline class="aspect-video w-full bg-black object-contain"></video>
             <img v-else :src="item.url" alt="生成结果" class="aspect-square w-full bg-[#eaf2f3] object-contain" />
             <div class="flex items-center justify-between gap-3 p-3">
               <div class="min-w-0">
-                <div class="truncate text-xs font-black">{{ item.model }}</div>
+                <div class="truncate text-xs font-black">{{ item.type === 'video' ? '视频' : '图片' }} · {{ item.model }}</div>
                 <div class="mt-1 truncate text-xs text-[#60767b]">{{ item.prompt }}</div>
+                <div v-if="item.requestId" class="mt-1 truncate font-mono text-[10px] text-[#60767b]">{{ item.requestId }}</div>
               </div>
               <button class="flex h-9 w-9 shrink-0 items-center justify-center rounded border border-[#102a31]/10" title="下载" @click="downloadResult(item)">
                 <Download :size="16" />

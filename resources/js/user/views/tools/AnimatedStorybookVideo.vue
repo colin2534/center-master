@@ -9,6 +9,7 @@ import {
   Image as ImageIcon,
   LibraryBig,
   Loader2,
+  Maximize2,
   Music2,
   PlayCircle,
   Plus,
@@ -34,6 +35,8 @@ import {
 import { shouldStartStoryPlan } from '../../lib/story-plan-trigger.mjs';
 import { splitStoryScriptText } from '../../lib/story-script-segmentation.mjs';
 import { isImageGenerationLocked } from '../../lib/image-generation-state.mjs';
+import { resolveShotReferences } from '../../lib/storybook-shot-references.mjs';
+import { localStorybookStages, storybookVoiceText, videoDurationForAudio } from '../../lib/local-storybook-workflow.mjs';
 import { currentShotAssetSource, stripStorybookAssetBlocks } from '../../lib/storybook-asset-blocks.mjs';
 import CopywritingLibraryImporter, { type CopywritingLibraryItem } from '../../components/CopywritingLibraryImporter.vue';
 import {
@@ -48,8 +51,10 @@ import {
 
 const workbenchProps = withDefaults(defineProps<{
   staticMode?: boolean;
+  localMode?: boolean;
 }>(), {
   staticMode: false,
+  localMode: false,
 });
 
 type CharacterCard = {
@@ -76,12 +81,21 @@ type AssetCard = {
   usage: string;
   locked: boolean;
   seriesDefault?: boolean;
+  referenceImageUrl?: string;
+  referenceImageApproved?: boolean;
+  referenceImageLoading?: boolean;
+  referenceImageError?: string;
+  referenceImageTaskId?: string;
+  referenceImageTaskStatus?: string;
+  referenceImageRefreshing?: boolean;
 };
 
 type AssetTab = 'characters' | 'scenes' | 'props' | 'costumes';
-type StageKey = 'script' | 'assets' | 'shots' | 'studio' | 'animation' | 'audio' | 'output' | 'publish';
+type StageKey = 'script' | 'assets' | 'shots' | 'studio' | 'animation' | 'audio' | 'upscale' | 'output' | 'publish';
 
 type Shot = {
+  firstFrameAssetIds?: string[];
+  firstFrameFingerprint?: string;
   id: number;
   kind: 'opening' | 'story' | 'ending';
   english: string;
@@ -114,6 +128,14 @@ type Shot = {
   videoRefreshing?: boolean;
   animationModel?: string;
   animationModelManual?: boolean;
+  voiceUrl?: string;
+  voiceText?: string;
+  audioDuration?: number;
+  audioLoading?: boolean;
+  audioError?: string;
+  upscaledVideoUrl?: string;
+  upscaleLoading?: boolean;
+  upscaleError?: string;
   duration: number;
   storyFact: string;
   storyFactEdited?: boolean;
@@ -168,9 +190,13 @@ type VideoModelWorkbenchConfig = {
   extra_headers_json: string;
 };
 
-const storageKey = workbenchProps.staticMode ? 'jingbei_static_storybook_video_draft_v1' : 'jingbei_animated_storybook_video_draft_v1';
-const seriesDefaultAssetsKey = workbenchProps.staticMode ? 'jingbei_static_storybook_series_default_assets_v1' : 'jingbei_animated_storybook_series_default_assets_v1';
-const animationPromptVersion = 10;
+const storageKey = workbenchProps.localMode
+  ? 'jingbei_local_storybook_video_draft_v1'
+  : (workbenchProps.staticMode ? 'jingbei_static_storybook_video_draft_v1' : 'jingbei_animated_storybook_video_draft_v1');
+const seriesDefaultAssetsKey = workbenchProps.localMode
+  ? 'jingbei_local_storybook_series_default_assets_v1'
+  : (workbenchProps.staticMode ? 'jingbei_static_storybook_series_default_assets_v1' : 'jingbei_animated_storybook_series_default_assets_v1');
+const animationPromptVersion = 13;
 const builtInBgm = {
   name: '快乐学英语内置 BGM',
   url: '/uploads/audios/storybook/default/happy-english-instrumental.wav',
@@ -240,7 +266,12 @@ const stageItems = computed(() => workbenchProps.staticMode
       { key: 'output', label: '05 组装输出', icon: PlayCircle, desc: '素材包与 MP4' },
       { key: 'publish', label: '06 发布素材', icon: Clapperboard, desc: '标题、简介、标签' },
     ]
-  : animatedStageItems,
+  : (workbenchProps.localMode
+      ? localStorybookStages.map((stage) => ({
+          ...stage,
+          icon: stage.key === 'audio' ? Volume2 : stage.key === 'animation' ? Video : stage.key === 'upscale' ? Maximize2 : stage.key === 'assets' ? Wand2 : stage.key === 'shots' ? FileText : stage.key === 'output' ? PlayCircle : stage.key === 'publish' ? Clapperboard : BookOpen,
+        }))
+      : animatedStageItems),
 );
 
 const columnName = ref('鲸贝英语故事');
@@ -471,6 +502,13 @@ function addAsset(tab: AssetTab = activeAssetTab.value) {
       usage: '请填写适用镜头或用途。',
       locked: true,
       seriesDefault: false,
+      referenceImageUrl: '',
+      referenceImageApproved: false,
+      referenceImageLoading: false,
+      referenceImageError: '',
+      referenceImageTaskId: '',
+      referenceImageTaskStatus: '',
+      referenceImageRefreshing: false,
     };
     if (tab === 'scenes') scenes.value.push(item);
     if (tab === 'props') props.value.push(item);
@@ -719,10 +757,14 @@ const selectedShot = computed(() => shots.value.find((item) => item.id === selec
 const preparedCount = computed(() => shots.value.filter((item) => item.prepared).length);
 const imageApprovedCount = computed(() => shots.value.filter((item) => item.imageApproved).length);
 const videoApprovedCount = computed(() => shots.value.filter((item) => item.videoApproved).length);
+const audioReadyCount = computed(() => shots.value.filter((item) => Boolean(item.voiceUrl)).length);
+const upscaleReadyCount = computed(() => shots.value.filter((item) => Boolean(item.upscaledVideoUrl)).length);
 const totalDuration = computed(() => Math.round(shots.value.reduce((sum, item) => sum + item.duration, 0)));
 const readyForStaticCompose = computed(() => shots.value.length > 0 && imageApprovedCount.value === shots.value.length);
 const readyForAnimatedCompose = computed(() => readyForStaticCompose.value && videoApprovedCount.value === shots.value.length);
-const readyForOutput = computed(() => workbenchProps.staticMode ? readyForStaticCompose.value : readyForAnimatedCompose.value);
+const readyForOutput = computed(() => workbenchProps.localMode
+  ? readyForAnimatedCompose.value && upscaleReadyCount.value === shots.value.length
+  : (workbenchProps.staticMode ? readyForStaticCompose.value : readyForAnimatedCompose.value));
 const currentAssetList = computed(() => {
   if (activeAssetTab.value === 'scenes') return scenes.value;
   if (activeAssetTab.value === 'props') return props.value;
@@ -762,16 +804,18 @@ function videoModelPayload() {
 }
 
 function shotVideoRoute(shot: Shot) {
-  return buildShotVideoModelConfig(shot.animationModel || defaultAnimationModel(), {
-    resolution: videoResolution.value,
-    duration: videoDuration.value,
+  return buildShotVideoModelConfig(workbenchProps.localMode ? 'minimax-h3-comfy' : (shot.animationModel || defaultAnimationModel()), {
+    resolution: workbenchProps.localMode ? '720p' : videoResolution.value,
+    duration: workbenchProps.localMode ? shot.duration : videoDuration.value,
   });
 }
 
 function withH3UnavailableHint(message: string, model?: string) {
   const activeModel = model || defaultAnimationModel();
-  const hint = activeModel === 'minimax-h3-comfy' ? '；MiniMax H3 依赖云端本地模型服务，如不能使用，请联系管理员开机' : '';
-  return hint && !message.includes('联系管理员开机') ? `${message}${hint}` : message;
+  const hint = activeModel === 'minimax-h3-comfy'
+    ? (workbenchProps.localMode ? '；请确认本机 ComfyUI 已启动并可访问 127.0.0.1:8188' : '；MiniMax H3 依赖云端模型服务，如不能使用，请联系管理员开机')
+    : '';
+  return hint && !message.includes(hint.replace(/^；/, '')) ? `${message}${hint}` : message;
 }
 
 function shotAnimationModelLabel(shot: Shot) {
@@ -783,6 +827,11 @@ function shotRefinementRecommended(shot: Shot) {
 }
 
 function ensureShotAnimationModel(shot: Shot, force = false) {
+  if (workbenchProps.localMode) {
+    shot.animationModel = 'minimax-h3-comfy';
+    shot.animationModelManual = false;
+    return;
+  }
   if (!shot.animationModel || force) {
     shot.animationModel = defaultAnimationModel();
   }
@@ -1000,7 +1049,8 @@ function stageStatus(key: StageKey) {
   if (key === 'shots') return imageApprovedCount.value === shots.value.length && shots.value.length > 0 ? '已确认' : `${imageApprovedCount.value}/${shots.value.length || 0}`;
   if (key === 'studio') return imageApprovedCount.value === shots.value.length && shots.value.length > 0 ? '已确认' : `${imageApprovedCount.value}/${shots.value.length || 0}`;
   if (key === 'animation') return videoApprovedCount.value === shots.value.length && shots.value.length > 0 ? '已确认' : `${videoApprovedCount.value}/${shots.value.length || 0}`;
-  if (key === 'audio') return bgmStoredUrl.value || bgmFile.value ? '有 BGM' : '可选';
+  if (key === 'audio') return workbenchProps.localMode ? `${audioReadyCount.value}/${shots.value.length || 0}` : (bgmStoredUrl.value || bgmFile.value ? '有 BGM' : '可选');
+  if (key === 'upscale') return upscaleReadyCount.value === shots.value.length && shots.value.length > 0 ? '已完成' : `${upscaleReadyCount.value}/${shots.value.length || 0}`;
   if (key === 'output') return videoUrl.value ? '已生成' : '待生成';
   return videoTitle.value.trim() ? '已准备' : '待填写';
 }
@@ -1050,7 +1100,7 @@ function estimateDuration(text: string, kind: Shot['kind']) {
 
 function normalizeRecommendedEditDuration(value: unknown, fallback = 4) {
   const duration = Number(value);
-  if (duration === 3 || duration === 4 || duration === 5) return duration;
+  if (duration === 4 || duration === 5) return duration;
   return fallback;
 }
 
@@ -1371,6 +1421,153 @@ function approveCharacterIdentitySheet(item: CharacterCard) {
   showNotice(`${item.name} 四视图已确认`);
 }
 
+function onCharacterIdentityFileChange(event: Event, item: CharacterCard) {
+  const target = event.target as HTMLInputElement;
+  const file = target.files?.[0];
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = () => {
+    item.identitySheetUrl = String(reader.result || '');
+    item.identitySheetApproved = false;
+    item.identitySheetError = '';
+    item.identitySheetTaskStatus = '';
+    saveDraft(false);
+    target.value = '';
+  };
+  reader.readAsDataURL(file);
+}
+
+function assetReferencePrompt(item: AssetCard, tab: AssetTab) {
+  const isScene = tab === 'scenes';
+  return [
+    isScene
+      ? '生成一张儿童绘本动画场景参考图，用于后续 H3 分镜保持空间、色彩和环境一致。'
+      : '生成一张儿童绘本动画道具参考图，用于后续 H3 分镜保持道具形状、颜色和材质一致。',
+    isScene
+      ? '画面只表现环境，不放主角、配角、文字、标注、logo 或水印；构图清楚，空间层次明确。'
+      : '画面只表现单个道具或一组同类道具，使用干净浅色背景，不放人物、文字、标注、logo 或水印。',
+    `名称：${item.name}`,
+    `固定视觉特征：${item.visual}`,
+    `用途：${item.usage}`,
+    `统一视觉风格：${styleAnchor.value}`,
+    isScene
+      ? '这张图是后续分镜的场景参考，只用于锁定环境氛围、空间关系、色彩和材质，不要求后续镜头复制完全相同机位。'
+      : '这张图是后续分镜的道具参考，只用于锁定外形、颜色、材质和可识别特征，不要求后续镜头复制纯色背景。',
+  ].filter(Boolean).join('\n');
+}
+
+function markAssetReferenceEdited(item: AssetCard) {
+  item.referenceImageApproved = false;
+  persistAssetEdits();
+}
+
+async function generateAssetReferenceImage(item: AssetCard, tab: AssetTab) {
+  if (!['scenes', 'props'].includes(tab) || item.referenceImageLoading) return;
+  if (item.referenceImageTaskStatus === 'uncertain' && !item.referenceImageUrl) {
+    const confirmed = window.confirm('上一条参考图请求的返回连接已中断，重新生成可能再次产生费用。请先点击“刷新结果”；确认仍要重新生成吗？');
+    if (!confirmed) return;
+  }
+
+  item.referenceImageLoading = true;
+  item.referenceImageError = '';
+  item.referenceImageApproved = false;
+  const clientRequestId = createClientRequestId();
+  item.referenceImageTaskId = clientRequestId;
+  item.referenceImageTaskStatus = 'processing';
+  saveDraft(false);
+
+  try {
+    const response = await fetch('/user/image-studio/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        prompt: assetReferencePrompt(item, tab),
+        model: imageModel.value,
+        size: '1536x1024',
+        quality: imageQuality.value,
+        response_format: 'url',
+        client_request_id: clientRequestId,
+        aspect_ratio: '16:9',
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    item.referenceImageTaskId = data.data?.client_request_id || clientRequestId;
+    item.referenceImageTaskStatus = data.data?.result_status || (response.ok ? 'completed' : 'uncertain');
+    if (!response.ok || data.code !== 200) throw new Error(data.msg || '参考图生成失败');
+    const image = data.data?.images?.[0];
+    if (!image?.url) throw new Error('参考图结果为空');
+    item.referenceImageUrl = image.url;
+    item.referenceImageTaskStatus = 'completed';
+    item.referenceImageApproved = false;
+    showNotice(`${item.name} 参考图已生成，请确认`);
+  } catch (error: any) {
+    item.referenceImageError = error?.message || '参考图生成失败，请稍后重试';
+    if (!item.referenceImageTaskStatus || item.referenceImageTaskStatus === 'processing') item.referenceImageTaskStatus = 'uncertain';
+  } finally {
+    item.referenceImageLoading = false;
+    saveDraft(false);
+  }
+}
+
+async function refreshAssetReferenceImage(item: AssetCard) {
+  if (!item.referenceImageTaskId || item.referenceImageRefreshing) return;
+  item.referenceImageRefreshing = true;
+  try {
+    const response = await fetch(`/user/image-studio/results/${encodeURIComponent(item.referenceImageTaskId)}`, {
+      headers: { Accept: 'application/json' },
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.code !== 200) throw new Error(data.msg || '参考图任务查询失败');
+    item.referenceImageTaskStatus = data.data?.status || item.referenceImageTaskStatus;
+    const image = data.data?.images?.[0];
+    if (image?.url) {
+      item.referenceImageUrl = image.url;
+      item.referenceImageError = '';
+      item.referenceImageTaskStatus = 'completed';
+      showNotice(`${item.name} 参考图结果已恢复`);
+    } else {
+      item.referenceImageError = data.msg || '网站暂未保存到可用图片，请不要立即重复生成';
+    }
+  } catch (error: any) {
+    item.referenceImageError = error?.message || '参考图任务查询失败';
+  } finally {
+    item.referenceImageRefreshing = false;
+    saveDraft(false);
+  }
+}
+
+async function generateMissingAssetReferenceImages(tab: AssetTab) {
+  if (!['scenes', 'props'].includes(tab)) return;
+  const list = tab === 'scenes' ? scenes.value : props.value;
+  const pending = list.filter((item) => !item.referenceImageUrl && !item.referenceImageLoading);
+  for (const item of pending) await generateAssetReferenceImage(item, tab);
+}
+
+function approveAssetReferenceImage(item: AssetCard) {
+  if (!item.referenceImageUrl) return;
+  item.referenceImageApproved = true;
+  saveDraft(false);
+  showNotice(`${item.name} 参考图已确认`);
+}
+
+function onAssetReferenceFileChange(event: Event, item: AssetCard) {
+  const target = event.target as HTMLInputElement;
+  const file = target.files?.[0];
+  if (!file) return;
+
+  const reader = new FileReader();
+  reader.onload = () => {
+    item.referenceImageUrl = String(reader.result || '');
+    item.referenceImageApproved = false;
+    item.referenceImageError = '';
+    item.referenceImageTaskStatus = '';
+    saveDraft(false);
+    target.value = '';
+  };
+  reader.readAsDataURL(file);
+}
+
 function currentShotAnimationAssetConstraints(shot: Partial<Pick<Shot, 'linkedAssets' | 'english' | 'scene' | 'prompt' | 'storyFact' | 'animationBeats'>>) {
   const assetBlock = currentShotAssetSummary(shot);
 
@@ -1418,12 +1615,46 @@ function promptWithCurrentAssetConstraints(shot: Pick<Shot, 'prompt' | 'english'
 }
 
 function animationPromptWithCurrentAssetConstraints(shot: Shot) {
+  if (workbenchProps.localMode) {
+    const prompt = shot.animationPromptEdited
+      && shot.animationPrompt.includes('integrated_multimodal_description:')
+      ? shot.animationPrompt
+      : buildLocalH3DirectorPrompt({ ...shot, animationBeats: shot.animationBeats });
+    return prompt.replace(
+      /overall_soundscape:[\s\S]*?(?=\n\nnon_diegetic_music:|$)/,
+      'overall_soundscape: 本地 H3 不接收旁白音频参考。本镜头只生成无配音画面，角色不因旁白内容开口；旁白音频仅用于确定镜头时长，并在最终合成阶段作为后期配音加入。',
+    );
+  }
+  const voiceUrl = String(shot.voiceUrl || '').trim();
+  const referenceCharacters = charactersForShot(shot)
+    .filter((item) => item.identitySheetApproved && item.identitySheetUrl);
+  const referenceGuide = workbenchProps.localMode
+    ? [
+        '参考素材说明：@图片1 是本镜头首帧和构图依据，画面中的所有角色、站位、景别和场景关系以它为准。',
+        ...referenceCharacters.map((item, index) => `@图片${index + 2} 是角色“${item.name}”的四视图身份参考，只用于锁定该角色的脸型、体型、服装和配色，不照搬四宫格排版或白色背景。`),
+      ].join('\n')
+    : '';
+  const audioReference = voiceUrl
+    ? [
+        `对白/朗读文本：${shot.english || shot.chinese || ''}`,
+        `音频参考：@音频1 是本镜头 04 步确认的配音音频，人物开口、口型、表情节奏必须贴合 @音频1；如果本镜头没有人物说话，也按 @音频1 的旁白节奏安排轻表演。`,
+        '声音规则：对白和旁白以 @音频1 为准；风声、脚步声、雨声等环境音效可以根据提示词自然生成，但不要覆盖对白。',
+      ].join('\n')
+    : '';
   return [
+    referenceGuide,
     stripGlobalAssetBlocks(shot.animationPrompt),
+    audioReference,
     criticalFactConstraints(shot),
     currentShotAnimationAssetConstraints(shot),
-    '执行规则：当前已确认首帧图高于文字描述。只执行当前镜头允许的中低风险动作，不补充人物、车辆、道具或后续剧情。',
+    '执行规则：当前已确认首帧图高于文字描述；有 @音频1 时，H3 必须走全能参考并以音频约束口型和表演节奏。只执行当前镜头允许的中低风险动作，不补充人物、车辆、道具或后续剧情。',
   ].filter(Boolean).join('\n\n');
+}
+
+function audioReferenceForAnimatedShot(shot: Shot) {
+  if (workbenchProps.localMode) return [];
+  const voiceUrl = String(shot.voiceUrl || '').trim();
+  return voiceUrl ? [voiceUrl] : [];
 }
 
 function persistAssetEdits() {
@@ -1467,6 +1698,14 @@ function inferLinkedAssets(line: string, kind: Shot['kind']) {
 
 function buildPrompt(line: string, scene: string, emotion: string, linkedAssets: string, kind: Shot['kind']) {
   const kindText = kind === 'opening' ? '片头镜头' : kind === 'ending' ? '片尾镜头' : '故事分镜';
+  if (workbenchProps.localMode) return [
+    '首帧静态画面（第 0 秒）：',
+    `起始画面依据：${scene}`,
+    `起始情绪：${emotion}`,
+    `关联资产：${linkedAssets}`,
+    `画面风格：${styleAnchor.value}`,
+    '仅取上述画面的起始瞬间，明确景别、构图、角色站位、初始姿态、视线和道具位置。动作尚未完成，后续动作与结果不出现在本图中。单幅画面，无文字、字幕、水印或多格排版。',
+  ].join('\n');
   const shotAssets = currentShotAssetSummary({ english: line, scene, linkedAssets });
   return `${kindText}
 画面描述：${scene}
@@ -1669,6 +1908,7 @@ function visibleAnimationSubject(shot: Partial<Pick<Shot, 'linkedAssets' | 'engl
 }
 
 function buildAnimationPrompt(shot: Pick<Shot, 'english' | 'scene' | 'emotion' | 'kind' | 'duration'> & Partial<Pick<Shot, 'prompt' | 'linkedAssets' | 'storyFact' | 'animationBeats'>>) {
+  if (workbenchProps.localMode) return buildLocalH3DirectorPrompt(shot);
   const imagePrompt = stripGlobalAssetBlocks(currentShotVisualSource(shot));
   const effectiveScene = imagePrompt || shot.scene;
   const storyFact = String(shot.storyFact || '').trim();
@@ -1697,20 +1937,33 @@ function buildAnimationPrompt(shot: Pick<Shot, 'english' | 'scene' | 'emotion' |
     ? '镜头运动规则：本镜头包含跑、走或位移动作。允许角色在画面内发生清楚的小幅到中幅位移，例如向右侧跑出一段距离；不要把角色锁成原地跑步。镜头可以轻微跟随，但不要剧烈摇晃。'
     : '镜头运动规则：本镜头没有明确位移动作时，镜头基本锁定，角色只做表情、姿态和小幅表演。';
   const editDuration = normalizeRecommendedEditDuration(shot.duration);
-  const generationDuration = Math.min(6, Math.max(4, Number(videoDuration.value || 5)));
+  const generationDuration = workbenchProps.localMode
+    ? Math.min(15, Math.max(4, Number(shot.duration || 4)))
+    : Math.min(6, Math.max(4, Number(videoDuration.value || 5)));
   const targetEditDuration = Math.min(editDuration, generationDuration);
   const timingRule = `剪辑节奏：本次生成 ${generationDuration} 秒素材，建议在前 ${targetEditDuration} 秒内完成本镜唯一动作并自然收住；剩余时间只保持呼吸和轻微表情，不新增剧情。`;
   const durationAdaptation = generationDuration === 5
     ? ''
     : `时长适配：动作拆解若使用 5 秒时间轴，请按比例压缩或延展到 ${generationDuration} 秒，动作顺序和剧情边界保持不变。`;
+  const firstBeatEnd = Math.max(1, Math.round(generationDuration * 0.25 * 10) / 10);
+  const performanceEnd = Math.max(firstBeatEnd + 1, Math.round(generationDuration * 0.8 * 10) / 10);
+  const directorTimeline = workbenchProps.localMode
+    ? [
+        `导演时间轴（总时长 ${generationDuration} 秒，以 @音频1 的真实节奏为准）：`,
+        `0-${firstBeatEnd} 秒：建立当前场景、人物关系和情绪，保持首帧构图连续，角色开始自然呼吸、眨眼和视线反应。`,
+        `${firstBeatEnd}-${performanceEnd} 秒：完成当前镜头台词与核心表演；说话角色口型严格贴合 @音频1，非说话角色只做倾听、视线和轻微反应，不抢戏。`,
+        `${performanceEnd}-${generationDuration} 秒：动作自然收住，保留情绪余韵，为下一镜头留出可剪辑停顿，不新增剧情。`,
+      ].join('\n')
+    : '';
   return [
     '使用已确认分镜图作为严格首帧。必须保持首帧里的角色外貌、可见服装、构图、颜色、背景、遮挡关系和手绘绘本质感，不要重新设计画面。',
-    `视频目标：图生视频，${generationDuration}秒，无原生声音。首帧图是视觉锁定依据，不是宽泛参考。`,
+    `视频目标：图生视频，${generationDuration}秒，${workbenchProps.localMode ? '使用 @音频1 约束对白节奏与口型' : '无原生声音'}。首帧图是视觉锁定依据，不是宽泛参考。`,
     '动画重点：做角色表演，而不是简单推镜。主要动作来自眼神、眨眼、头部角度、耳朵、肩膀、手部、姿态、呼吸和情绪停顿。',
     `无关键剧情动作的镜头：允许眨眼、轻轻点头、轻微转头、呼吸起伏、耳朵或尾巴小幅摆动，让画面有生命感；禁止为了填满${generationDuration}秒而提前演后续剧情。`,
     highRisk ? `安全降级：检测到${risk.reason}。该剧情事实只由首帧和旁白表达，动画不执行对象进出、出现消失、转移、复杂遮挡或数量变化。` : '',
     timingRule,
     durationAdaptation,
+    directorTimeline,
     movementRule,
     speakingRule,
     crowConstraint,
@@ -1726,6 +1979,92 @@ function buildAnimationPrompt(shot: Pick<Shot, 'english' | 'scene' | 'emotion' |
     '禁止问题：不要生成发光或模糊的耳朵边缘、光晕描边、边缘糊化、毛发融化、爪子变形、可见服装改变、身体或鞋子穿透被子/桌子/草丛等遮挡物、背景漂移、过度数字漫画感、塑料3D感。',
     '画面中不要生成任何文字、字幕、logo、水印或乱码。',
   ].filter(Boolean).join('\n');
+}
+
+function localH3CoreAction(beats: string) {
+  return beats.replace(/(?:^|\n)\s*\d+(?:\.\d+)?\s*-\s*\d+(?:\.\d+)?\s*秒\s*[：:]\s*/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function localH3CameraPlan(shot: Pick<Shot, 'english' | 'scene' | 'storyFact' | 'id'>, duration: number) {
+  const source = `${shot.english}\n${shot.scene}\n${shot.storyFact || ''}`.toLowerCase();
+  const cutAt = Math.max(2, Math.round(duration * 0.55 * 10) / 10);
+  if (hasAny(source, ['变成', '变化为', 'transform', 'turns into', 'magically'])) {
+    return `0-${cutAt}秒保持稳定中景建立人物和物体的原始状态；${cutAt}秒轻切到物体近景，固定镜头观察变化过程；结尾轻切回角色反应。每次切镜都保持空间方向、角色身份和物体连续。`;
+  }
+  if (hasAny(source, ['said', 'asked', 'replied', '说', '问', '回答']) || /[?？]/.test(shot.english)) {
+    return `前半段保持稳定的双人或主体中景；${cutAt}秒根据说话或反应轻切一次中近景，切后镜头固定，不做持续推拉。`;
+  }
+  if (hasAny(source, ['walk', 'run', '跑', '走', '飞'])) {
+    return '采用小幅平移或跟随镜头配合主体移动，动作收住后镜头固定；不使用快速摇镜或大幅变焦。';
+  }
+  const plans = [
+    '全程固定镜头，以角色表情、呼吸和局部动作形成画面变化。',
+    '开头做一次很轻的短距离推近，随后保持固定，不持续推镜。',
+    `前半段固定中景，${cutAt}秒轻切一次更近的反应景别，切后保持固定。`,
+    '镜头做一次小幅水平移动建立空间关系，随后固定在主体上。',
+  ];
+  return plans[Math.abs(Number(shot.id || 1) - 1) % plans.length];
+}
+
+function buildLocalH3DirectorPrompt(shot: Pick<Shot, 'english' | 'scene' | 'emotion' | 'kind' | 'duration'> & Partial<Pick<Shot, 'id' | 'prompt' | 'linkedAssets' | 'storyFact' | 'animationBeats' | 'firstFrameAssetIds'>>) {
+  const duration = Math.min(15, Math.max(4, Number(shot.duration || 4)));
+  const visibleIds = new Set(shot.firstFrameAssetIds || []);
+  const assetDefinitions = [
+    ...characters.value.filter((item) => visibleIds.has(item.id)).map((item) => `角色「${item.name}」：${item.visual}`),
+    ...scenes.value.filter((item) => visibleIds.has(item.id)).map((item) => `场景「${item.name}」：${item.visual}`),
+    ...props.value.filter((item) => visibleIds.has(item.id)).map((item) => `道具「${item.name}」：${item.visual}`),
+  ];
+  const initialFrame = String(shot.prompt || shot.scene || '').trim();
+  const actionPlan = localH3CoreAction(String(shot.animationBeats || ''));
+  const cameraPlan = localH3CameraPlan({ id: Number(shot.id || 1), english: shot.english, scene: shot.scene, storyFact: shot.storyFact }, duration);
+  return [
+    'For the target video, at 0.00 seconds into the target video, <Picture 1> (from [Shot 1]) is fully referenced.',
+    '',
+    `integrated_multimodal_description: [Shot 1] 16:9 手绘儿童绘本动画，完整继承 <Picture 1> 的角色身份、构图、站位、景别、遮挡、场景、道具外观、颜色和纸张水彩质感。${assetDefinitions.length ? `首帧可见资产定义：${assetDefinitions.join('；')}。` : ''}第0秒状态：${initialFrame}。从这个状态连续向前发展，${actionPlan || '角色只做自然呼吸、眨眼和轻微视线变化'}。总时长 ${duration} 秒，动作在结束前自然收住。${shot.storyFact ? `当前剧情边界：${shot.storyFact}。` : ''}情绪为${shot.emotion || '自然'}。镜头设计：${cameraPlan}不得提前演下一镜头，不新增首帧之外的角色或无关道具，不改变角色身份、服装、体型和画风，不生成文字、字幕、logo或水印。`,
+    '',
+    'overall_soundscape: 本地 H3 不接收旁白音频参考。本镜头只生成无配音画面，角色不因旁白内容开口；旁白音频仅用于确定镜头时长，并在最终合成阶段作为后期配音加入。',
+    '',
+    'non_diegetic_music: N/A',
+  ].join('\n');
+}
+
+function buildLocalAudioTimedBeats(shot: Shot) {
+  if (!shot.voiceUrl || !Number(shot.audioDuration)) return '';
+  const duration = videoDurationForAudio(shot.audioDuration);
+  const openingEnd = Math.max(1, Math.round(duration * 0.25 * 10) / 10);
+  const performanceEnd = Math.max(openingEnd + 1, Math.round(duration * 0.8 * 10) / 10);
+  const shotCharacters = charactersForShot(shot);
+  const lower = shot.english.toLowerCase();
+  const corePerformance = shotCharacters.length > 1 && (lower.includes('bird asked') || lower.includes("what's wrong"))
+    ? '小鸟始终站在小狐狸身旁，关切地看着小狐狸；两名角色均不做说话口型，只通过眼神、耳朵、肩膀和姿态完成无声表演。两个角色始终清晰可见。'
+    : localH3CoreAction(inferPerformanceBeats(shot.english, currentShotVisualSource(shot), shot.prompt));
+  return [
+    `0-${openingEnd}秒：延续首帧构图，建立人物关系和当前情绪，以自然呼吸、眨眼和视线变化起势。`,
+    `${openingEnd}-${performanceEnd}秒：${corePerformance}`,
+    `${performanceEnd}-${duration}秒：动作自然收住，保留情绪余韵和可剪辑停顿，不推进下一段剧情。`,
+  ].join('\n');
+}
+
+function prepareLocalDirectorPlan(shot: Shot, overwrite = true) {
+  if (!shot.voiceUrl || !Number(shot.audioDuration)) {
+    shot.animationBeats = '';
+    shot.animationPrompt = '';
+    shot.animationBeatsEdited = false;
+    shot.animationPromptEdited = false;
+    shot.animationPromptApproved = false;
+    return;
+  }
+
+  shot.duration = videoDurationForAudio(shot.audioDuration);
+  if (overwrite || !shot.animationBeats.trim()) {
+    shot.animationBeats = buildLocalAudioTimedBeats(shot);
+    shot.animationBeatsEdited = false;
+  }
+  if (overwrite || !shot.animationPrompt.trim()) {
+    shot.animationPrompt = buildAnimationPrompt(shot);
+    shot.animationPromptEdited = false;
+    shot.animationPromptApproved = false;
+  }
 }
 
 function createShot(id: number, kind: Shot['kind'], english: string, chinese: string, index: number): Shot {
@@ -1814,6 +2153,7 @@ function createShotFromAiPlan(item: AiStoryPlanShot, index: number): Shot {
     videoRefreshing: false,
     animationModel: '',
     animationModelManual: false,
+    voiceText: storybookVoiceText(String(item.english || '').trim(), String(item.emotion || '').trim()),
     duration: normalizeRecommendedEditDuration(item.recommended_edit_duration ?? item.recommendedEditDuration, 4),
   };
   shot.prompt = enforceImagePromptConsistency(shot);
@@ -1903,6 +2243,11 @@ function applyWholeStoryPlan(targetShots: Shot[], preserveManualAnimation = true
     if (!shot.storyFact.trim()) {
       shot.storyFact = wholePlan[index]?.storyFact || inferStoryFact(shot, index, targetShots);
     }
+    if (workbenchProps.localMode) {
+      prepareLocalDirectorPlan(shot, !preserveManualAnimation || (!shot.animationPromptEdited && !shot.animationPromptApproved));
+      ensureShotAnimationModel(shot);
+      return;
+    }
     if (!shot.animationBeats.trim()) {
       shot.animationBeats = wholePlan[index]?.animationBeats || inferPerformanceBeats(shot.english, currentShotVisualSource(shot), shot.prompt);
     }
@@ -1954,6 +2299,9 @@ function mergePreviousShotState(nextShot: Shot, previous?: Shot): Shot {
     videoRefreshing: false,
     animationModel: sameLine ? (previous.animationModel || nextShot.animationModel) : nextShot.animationModel,
     animationModelManual: sameLine ? Boolean(previous.animationModelManual) : false,
+    voiceUrl: sameLine ? String(previous.voiceUrl || '') : '',
+    voiceText: sameLine ? String(previous.voiceText || nextShot.voiceText || '') : String(nextShot.voiceText || ''),
+    audioDuration: sameLine ? Number(previous.audioDuration || 0) : 0,
     storyFactEdited: sameLine ? Boolean(previous.storyFactEdited) : false,
     animationBeatsEdited: sameLine ? Boolean(previous.animationBeatsEdited) : false,
     duration: sameLine ? (previous.duration || nextShot.duration) : nextShot.duration,
@@ -2118,6 +2466,7 @@ async function rebuildShots(trigger = 'manual') {
       .map((shot: Shot) => (isDefaultScript ? mergePreviousShotState(shot, previousByKey.get(shotStateKey(shot)) || previousById.get(shot.id)) : shot));
 
     shots.value = nextShots;
+    if (workbenchProps.localMode) applyWholeStoryPlan(shots.value, true);
     plannedScriptFingerprint.value = currentScriptFingerprint();
     selectedShotId.value = nextShots[0]?.id || 1;
     const publish = data.data?.publish || {};
@@ -2154,7 +2503,46 @@ function refreshSelectedPrompt() {
   refreshShotPrompt(shot);
 }
 
-function refreshShotPrompt(shot: Shot) {
+function firstFrameFingerprint(shot: Shot) {
+  return JSON.stringify([shot.prompt, shot.english, shot.scene, shot.storyFact, shot.linkedAssets]);
+}
+
+async function prepareFirstFrame(shot: Shot, force = false) {
+  if (!force && shot.firstFrameFingerprint === firstFrameFingerprint(shot) && shot.firstFrameAssetIds) return;
+  const response = await fetch('/user/animated-storybook-video/first-frame-plan', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({
+      context: JSON.stringify({ script: shot.english, scene: shot.scene, storyFact: shot.storyFact, currentPrompt: shot.prompt }),
+      assets: [
+        ...characters.value.map((item) => ({ id: item.id, name: item.name, kind: '角色', visual: item.visual })),
+        ...scenes.value.map((item) => ({ id: item.id, name: item.name, kind: '场景', visual: item.visual })),
+        ...props.value.map((item) => ({ id: item.id, name: item.name, kind: '道具', visual: item.visual })),
+      ],
+    }),
+  });
+  const result = await response.json();
+  if (!response.ok || !result.data?.prompt) throw new Error(result.msg || '首帧状态提取失败，未提交生图');
+  shot.prompt = result.data.prompt;
+  shot.firstFrameAssetIds = result.data.visible_asset_ids;
+  shot.firstFrameFingerprint = firstFrameFingerprint(shot);
+  shot.prepared = false;
+  saveDraft(false);
+}
+
+async function refreshShotPrompt(shot: Shot) {
+  if (workbenchProps.localMode) {
+    if (shot.imageLoading) return;
+    shot.imageLoading = true;
+    try {
+      await prepareFirstFrame(shot, true);
+      shot.imageError = '';
+      shot.imageApproved = false;
+      showNotice('首帧提示词已刷新，仅描述起始画面');
+    } catch (error: any) { shot.imageError = error.message; }
+    finally { shot.imageLoading = false; saveDraft(false); }
+    return;
+  }
   shot.linkedAssets = shot.linkedAssets.trim() || inferLinkedAssets(shot.english, shot.kind);
   shot.prompt = enforceImagePromptConsistency({
     ...shot,
@@ -2217,14 +2605,48 @@ function createClientRequestId() {
 
 async function generateShotImage(shot: Shot) {
   if (!shot.prompt.trim()) return;
+  if (shot.imageLoading) return;
+  if (workbenchProps.localMode) {
+    shot.imageLoading = true;
+    try { await prepareFirstFrame(shot); }
+    catch (error: any) { shot.imageError = error.message; return; }
+    finally { shot.imageLoading = false; }
+  }
+  const source = String(shot.linkedAssets || '').trim();
+  const isLinked = (item: { id: string; name: string }) => {
+    if (workbenchProps.localMode) return (shot.firstFrameAssetIds || []).includes(item.id);
+    const links = source.toLowerCase().split(/[、,，;；\n|]+/).map((value) => value.trim());
+    return links.includes(item.id.toLowerCase()) || links.includes(item.name.trim().toLowerCase());
+  };
+  const shotReferences = [
+    ...characters.value.filter(isLinked).map((item) => ({ name: item.name, kind: '角色', url: item.identitySheetUrl, approved: item.identitySheetApproved })),
+    ...scenes.value.filter(isLinked).map((item) => ({ name: item.name, kind: '场景', url: item.referenceImageUrl, approved: item.referenceImageApproved })),
+    ...props.value.filter(isLinked).map((item) => ({ name: item.name, kind: '道具', url: item.referenceImageUrl, approved: item.referenceImageApproved })),
+  ];
+  const { references, describedAssets } = resolveShotReferences(shotReferences);
+  if (workbenchProps.localMode) {
+    if (references.length > 10) {
+      shot.imageError = '每个分镜最多使用 10 张参考图，请精简关联资产。';
+      showNotice(shot.imageError);
+      return;
+    }
+  }
   if (shot.imageTaskStatus === 'uncertain') {
     const confirmed = window.confirm('上一条请求的返回连接已中断，重新生成可能产生一笔新的图片费用。确认继续重新生成吗？');
     if (!confirmed) return;
   }
 
   const clientRequestId = createClientRequestId();
-  const characterReferenceUrls = approvedCharacterReferencesForShot(shot);
-  const shotPrompt = [
+  const characterReferenceUrls = workbenchProps.localMode ? references.map((item) => item.url as string) : approvedCharacterReferencesForShot(shot);
+  const shotPrompt = workbenchProps.localMode ? [
+    '生成本镜头第 0 秒的一张静态首帧。只呈现起始瞬间的构图、站位、姿态、表情、道具归属和光线；不画动作过程、后续结果、多格漫画、拼贴或文字。若下方描述包含连续动作，只取最初状态，后续动作交给视频阶段。',
+    ...references.map((item, index) => `参考图 ${index + 1}：${item.kind}「${item.name}」。${item.kind === '角色' ? '四视图是同一个角色，只借用身份外观，不复制四栏或生成多个分身。' : item.kind === '场景' ? '保留环境特征和画风，按首帧所需视角重新构图。' : '保留道具外观，数量和位置按首帧描述。'}`),
+    ...(describedAssets.length ? [`以下资产未附独立参考图，按文字描述自然绘制：${describedAssets.map((item) => item.name).join('、')}。若已在场景参考图中可见则沿用其外观，不要重复添加。`] : []),
+    `首帧画面描述：\n${stripGlobalAssetBlocks(shot.prompt)}`,
+    '未提供图片的资产按首帧描述生成。禁止补入首帧描述以外的物件，参考图中的额外物件也不得复制进来。',
+    currentAssetGenerationConstraints(),
+    '参考图用于外观一致性，不代表所有对象都要出现在首帧；只画首帧描述中可见的对象。',
+  ].join('\n\n') : [
     characterReferenceUrls.length > 0 ? `输入参考图是当前镜头实际出现的 ${characterReferenceUrls.length} 个角色四视图身份表。每张参考图只用于锁定对应角色的脸型、五官、头身比例、体型、毛色或肤色、服装和配饰；不要复制四栏排版、纯色背景或设定表构图，也不要生成参考图中有但当前剧情事实未出现的角色。请生成下面描述的全新剧情画面。` : '',
     promptWithCurrentAssetConstraints(shot),
   ].filter(Boolean).join('\n\n');
@@ -2255,6 +2677,7 @@ async function generateShotImage(shot: Shot) {
         client_request_id: clientRequestId,
         aspect_ratio: videoAspectRatioValue(),
         reference_urls: characterReferenceUrls,
+        reference_mode: workbenchProps.localMode ? 'separate' : undefined,
       }),
     });
 
@@ -2316,6 +2739,93 @@ function refreshAnimationPrompt(shot: Shot) {
   shot.videoApproved = false;
   saveDraft(false);
   showNotice(`镜头 ${shot.id} 动画提示词已刷新`);
+}
+
+async function generateLocalShotAudio(shot: Shot) {
+  if (!voiceId.value.trim()) {
+    showNotice('请先填写朗读音色 ID');
+    return;
+  }
+  shot.audioLoading = true;
+  shot.audioError = '';
+  shot.voiceText = shot.voiceText?.trim() || storybookVoiceText(shot.english, shot.emotion);
+  try {
+    const response = await fetch('/user/animated-storybook-video/shot-audio', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({
+        shot_id: shot.id,
+        english: shot.english,
+        emotion: shot.emotion,
+        voice_text: shot.voiceText,
+        voice_id: voiceId.value.trim(),
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.code !== 200) throw new Error(data.msg || '分镜配音生成失败');
+    shot.voiceUrl = String(data.data?.url || '');
+    shot.audioDuration = Number(data.data?.audio_duration || 0);
+    prepareLocalDirectorPlan(shot, true);
+    shot.videoApproved = false;
+    shot.upscaledVideoUrl = '';
+    saveDraft(false);
+    showNotice(`镜头 ${shot.id} 配音已生成，H3 时长 ${shot.duration} 秒`);
+  } catch (error: any) {
+    shot.audioError = error?.message || '分镜配音生成失败';
+  } finally {
+    shot.audioLoading = false;
+  }
+}
+
+async function generateAllLocalShotAudios() {
+  for (const shot of shots.value) {
+    if (!shot.voiceUrl) await generateLocalShotAudio(shot);
+  }
+}
+
+function prepareShotVoiceText(shot: Shot, overwrite = false) {
+  if (overwrite || !shot.voiceText?.trim()) {
+    shot.voiceText = storybookVoiceText(shot.english, shot.emotion);
+  }
+}
+
+function openStage(stage: StageKey) {
+  if (workbenchProps.localMode && stage === 'audio') {
+    shots.value.forEach((shot) => prepareShotVoiceText(shot));
+    saveDraft(false);
+  }
+  activeStage.value = stage;
+}
+
+async function upscaleLocalShot(shot: Shot) {
+  if (!shot.videoUrl) {
+    showNotice('请先生成并确认本镜头视频');
+    return;
+  }
+  shot.upscaleLoading = true;
+  shot.upscaleError = '';
+  try {
+    const response = await fetch('/user/animated-storybook-video/shot-upscale', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ shot_id: shot.id, video_url: shot.videoUrl }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.code !== 200) throw new Error(data.msg || '分镜超分失败');
+    shot.upscaledVideoUrl = String(data.data?.url || '');
+    saveDraft(false);
+    showNotice(`镜头 ${shot.id} 已超分至 2K`);
+  } catch (error: any) {
+    shot.upscaleError = error?.message || '分镜超分失败';
+  } finally {
+    shot.upscaleLoading = false;
+  }
+}
+
+async function upscaleAllLocalShots() {
+  for (const shot of shots.value) {
+    if (shot.videoApproved && !shot.upscaledVideoUrl) await upscaleLocalShot(shot);
+  }
 }
 
 function syncAnimationPromptFromCurrentShot(shot: Shot) {
@@ -2569,6 +3079,10 @@ async function generateShotVideo(shot: Shot) {
     showNotice('请先确认本镜头图片');
     return;
   }
+  if (workbenchProps.localMode && !shot.voiceUrl) {
+    showNotice('请先在 04 分镜音频中生成本镜头配音');
+    return;
+  }
   ensureShotAnimationModel(shot);
   const route = shotVideoRoute(shot);
   if (animationRiskForShot(shot).level === 'high') {
@@ -2586,6 +3100,8 @@ async function generateShotVideo(shot: Shot) {
   shot.videoApproved = false;
   shot.videoStatus = 'submitting';
   shot.videoProgress = 0;
+  const audioReferences = audioReferenceForAnimatedShot(shot);
+  const characterReferences: string[] = [];
 
   try {
     const response = await fetch('/user/animated-storybook-video/shot-video', {
@@ -2602,7 +3118,10 @@ async function generateShotVideo(shot: Shot) {
         aspect_ratio: videoAspectRatioValue(),
         duration: route.duration,
         resolution: route.resolution,
-        audio: false,
+        h3_mode: workbenchProps.localMode ? 'first_last' : (route.model === defaultAnimationModel() && audioReferences.length > 0 ? 'reference' : undefined),
+        reference_images: characterReferences,
+        reference_audios: audioReferences,
+        audio: !workbenchProps.localMode && audioReferences.length > 0,
       }),
     });
     const data = await response.json().catch(() => ({}));
@@ -2824,7 +3343,8 @@ function animatedOutputPayload() {
     aspect_ratio: videoAspectRatioValue(),
     video_resolution: videoResolution.value,
     voice_id: voiceId.value,
-    use_tts: useTts.value,
+    use_tts: workbenchProps.localMode ? false : useTts.value,
+    use_existing_audio: workbenchProps.localMode,
     bgm_volume: bgmVolume.value,
     bgm_expected: Boolean(bgmStoredUrl.value || bgmFile.value),
     bgm_url: bgmStoredUrl.value,
@@ -2848,7 +3368,9 @@ function animatedOutputPayload() {
       emotion: shot.emotion,
       duration: shot.duration,
       image_url: shot.imageUrl,
-      video_url: shot.videoUrl,
+      video_url: workbenchProps.localMode ? (shot.upscaledVideoUrl || shot.videoUrl) : shot.videoUrl,
+      voice_url: shot.voiceUrl || '',
+      voice_text: shot.voiceText || '',
       animation_prompt: shot.animationPrompt,
       animation_model: shot.animationModel || recommendedAnimationModel(shot),
       story_fact: shot.storyFact,
@@ -3082,6 +3604,14 @@ function hydrateShot(item: any): Shot {
     videoRefreshing: false,
     animationModel: String(item.animationModel || ''),
     animationModelManual: Boolean(item.animationModelManual),
+    voiceUrl: String(item.voiceUrl || ''),
+    voiceText: String(item.voiceText || storybookVoiceText(String(item.english || ''), String(item.emotion || ''))),
+    audioDuration: Number(item.audioDuration || 0),
+    audioLoading: false,
+    audioError: '',
+    upscaledVideoUrl: String(item.upscaledVideoUrl || ''),
+    upscaleLoading: false,
+    upscaleError: '',
     duration: normalizeRecommendedEditDuration(item.duration, 4),
   } as Shot;
   if (!shot.animationPrompt.trim()) {
@@ -3249,7 +3779,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
             <BookOpen :size="14" />
             {{ workbenchProps.staticMode ? '静态绘本' : '动画绘本' }}
           </div>
-          <h1 class="mt-3 text-3xl font-black tracking-tight">{{ workbenchProps.staticMode ? '绘本视频工作台' : '动画绘本工作台' }}</h1>
+          <h1 class="mt-3 text-3xl font-black tracking-tight">{{ workbenchProps.localMode ? '本地绘本工作台' : (workbenchProps.staticMode ? '绘本视频工作台' : '动画绘本工作台') }}</h1>
           <p class="mt-2 max-w-3xl text-sm leading-6 text-slate-500">
             {{ workbenchProps.staticMode ? '在同一个页面完成脚本拆分、资产确认、竖版图片生成、声音字幕、素材包下载与 MP4 组装。' : '在同一个页面完成脚本拆分、资产确认、GPT 图片生成、首帧图生轻动画、声音字幕和 MP4 组装。' }}
           </p>
@@ -3285,14 +3815,14 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
       <div class="grid gap-6 xl:grid-cols-[260px_minmax(0,1fr)_320px]">
         <aside class="space-y-4 xl:sticky xl:top-6 xl:self-start">
           <section class="rounded-[1.5rem] border border-slate-100 bg-white p-4 shadow-sm">
-            <div class="mb-4 text-sm font-black text-slate-950">{{ workbenchProps.staticMode ? '静态绘本 SOP' : '动画绘本 SOP' }}</div>
+            <div class="mb-4 text-sm font-black text-slate-950">{{ workbenchProps.localMode ? '本地绘本 SOP' : (workbenchProps.staticMode ? '静态绘本 SOP' : '动画绘本 SOP') }}</div>
             <div class="space-y-2">
               <button
                 v-for="item in stageItems"
                 :key="item.key"
                 class="w-full rounded-2xl border p-3 text-left transition"
                 :class="activeStage === (item.key as StageKey) ? 'border-cyan-300 bg-cyan-50 shadow-sm' : 'border-slate-100 bg-white hover:bg-slate-50'"
-                @click="activeStage = item.key as StageKey"
+                @click="openStage(item.key as StageKey)"
               >
                 <div class="flex items-center justify-between gap-2">
                   <div class="flex items-center gap-2">
@@ -3430,6 +3960,10 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                 <Sparkles :size="16" />
                 生成缺失的角色四视图
               </button>
+              <button v-if="activeAssetTab === 'scenes' || activeAssetTab === 'props'" class="inline-flex items-center gap-2 rounded-xl border border-cyan-200 bg-cyan-50 px-4 py-2 text-sm font-black text-cyan-700 transition hover:bg-cyan-100" @click="generateMissingAssetReferenceImages(activeAssetTab)">
+                <Sparkles :size="16" />
+                生成缺失的{{ activeAssetTab === 'scenes' ? '场景' : '道具' }}参考图
+              </button>
             </div>
 
             <div v-if="activeAssetTab === 'characters'" class="mt-4 grid gap-4 lg:grid-cols-3">
@@ -3468,6 +4002,11 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                         <RefreshCw :size="14" />
                         {{ item.identitySheetUrl ? '重新生成' : '生成' }}
                       </button>
+                      <label class="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-700 hover:border-cyan-200 hover:text-cyan-700">
+                        <Upload :size="14" />
+                        上传
+                        <input class="hidden" type="file" accept="image/*" @change="onCharacterIdentityFileChange($event, item)" />
+                      </label>
                       <button v-if="item.identitySheetUrl" class="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-black text-white disabled:bg-slate-300" :disabled="item.identitySheetApproved" @click="approveCharacterIdentitySheet(item)">
                         <CheckCircle2 :size="14" />
                         {{ item.identitySheetApproved ? '已确认' : '确认' }}
@@ -3492,8 +4031,43 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                   </button>
                 </div>
                 <input v-model="item.name" class="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-black outline-none" @input="persistAssetEdits" />
-                <textarea v-model="item.visual" rows="3" class="mt-3 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs leading-5 outline-none" @input="persistAssetEdits"></textarea>
-                <input v-model="item.usage" class="mt-3 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none" @input="persistAssetEdits" />
+                <textarea v-model="item.visual" rows="3" class="mt-3 w-full resize-none rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs leading-5 outline-none" @input="markAssetReferenceEdited(item)"></textarea>
+                <input v-model="item.usage" class="mt-3 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none" @input="markAssetReferenceEdited(item)" />
+                <div v-if="activeAssetTab === 'scenes' || activeAssetTab === 'props'" class="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-white">
+                  <div class="flex aspect-video items-center justify-center bg-slate-100">
+                    <Loader2 v-if="item.referenceImageLoading" :size="24" class="animate-spin text-cyan-600" />
+                    <img v-else-if="item.referenceImageUrl" :src="item.referenceImageUrl" :alt="`${item.name} 参考图`" class="h-full w-full object-contain" />
+                    <div v-else class="px-4 text-center text-xs leading-5 text-slate-400">
+                      {{ activeAssetTab === 'scenes' ? 'AI 将生成场景环境参考图，也可本地上传' : 'AI 将生成道具外观参考图，也可本地上传' }}
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 p-3">
+                    <span class="text-xs font-black" :class="item.referenceImageApproved ? 'text-emerald-600' : 'text-amber-600'">
+                      {{ item.referenceImageApproved ? '参考图已确认' : (item.referenceImageUrl ? '参考图待确认' : (item.referenceImageTaskStatus === 'uncertain' ? '返回中断，待刷新' : '参考图待生成')) }}
+                    </span>
+                    <div class="flex gap-2">
+                      <button v-if="item.referenceImageTaskId && !item.referenceImageUrl" class="inline-flex items-center gap-1 rounded-lg border border-cyan-200 bg-cyan-50 px-3 py-2 text-xs font-black text-cyan-700 disabled:opacity-50" :disabled="item.referenceImageRefreshing" @click="refreshAssetReferenceImage(item)">
+                        <Loader2 v-if="item.referenceImageRefreshing" :size="14" class="animate-spin" />
+                        <RefreshCw v-else :size="14" />
+                        刷新结果
+                      </button>
+                      <button class="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-700 disabled:opacity-50" :disabled="item.referenceImageLoading" @click="generateAssetReferenceImage(item, activeAssetTab)">
+                        <RefreshCw :size="14" />
+                        {{ item.referenceImageUrl ? '重新生成' : '生成' }}
+                      </button>
+                      <label class="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-700 hover:border-cyan-200 hover:text-cyan-700">
+                        <Upload :size="14" />
+                        上传
+                        <input class="hidden" type="file" accept="image/*" @change="onAssetReferenceFileChange($event, item)" />
+                      </label>
+                      <button v-if="item.referenceImageUrl" class="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-black text-white disabled:bg-slate-300" :disabled="item.referenceImageApproved" @click="approveAssetReferenceImage(item)">
+                        <CheckCircle2 :size="14" />
+                        {{ item.referenceImageApproved ? '已确认' : '确认' }}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+                <p v-if="item.referenceImageError" class="mt-2 text-xs leading-5 text-red-600">{{ item.referenceImageError }}</p>
               </article>
             </div>
           </section>
@@ -3505,7 +4079,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                   <Clapperboard :size="22" />
                 </div>
                 <div>
-                  <h2 class="font-black text-slate-950">03 分镜列表</h2>
+                  <h2 class="font-black text-slate-950">{{ workbenchProps.localMode ? '03 分镜首帧图' : '03 分镜列表' }}</h2>
                   <p class="mt-1 text-xs text-slate-400">确认提示词后，才进入批量生图。</p>
                 </div>
               </div>
@@ -3550,7 +4124,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
 
                 <div class="mt-4 grid gap-4 xl:grid-cols-[1fr_220px]">
                   <div class="space-y-3">
-                    <div class="grid gap-3 md:grid-cols-2">
+                    <div v-if="!workbenchProps.localMode" class="grid gap-3 md:grid-cols-2">
                       <label>
                         <span class="text-xs font-black text-slate-400">英文 / 配音</span>
                         <input v-model="shot.english" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-bold outline-none focus:border-cyan-300" @input="markShotPlanEdited(shot, { textChanged: true })" />
@@ -3575,7 +4149,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                       </label>
                     </div>
                     <label class="block">
-                      <span class="text-xs font-black text-slate-400">图片提示词（中文）</span>
+                      <span class="text-xs font-black text-slate-400">{{ workbenchProps.localMode ? '首帧提示词（第 0 秒静态画面）' : '图片提示词（中文）' }}</span>
                       <textarea v-model="shot.prompt" rows="5" class="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm leading-6 outline-none focus:border-cyan-300 focus:bg-white" @input="markShotPlanEdited(shot, { promptChanged: true })" @blur="syncAnimationPromptFromCurrentShot(shot)"></textarea>
                     </label>
                     <div class="flex flex-wrap gap-2">
@@ -3668,8 +4242,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
               <label>
                 <span class="text-xs font-black text-slate-400">图片模型</span>
                 <select v-model="imageModel" class="mt-2 w-full rounded-xl border border-slate-200 bg-white px-3 py-3 text-sm font-bold outline-none">
-                  <option value="gpt-image-2">GPT Image 2（默认）</option>
-                  <option value="gpt-image-2-official">GPT Image 2（备用）</option>
+                  <option value="gpt-image-2">GPT Image 2（默认·ToAPIs）</option>
                   <option value="gpt-image-1">gpt-image-1</option>
                 </select>
               </label>
@@ -3719,7 +4292,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                   </label>
                 </div>
                 <label class="block">
-                  <span class="text-xs font-black text-slate-400">图片提示词</span>
+                  <span class="text-xs font-black text-slate-400">{{ workbenchProps.localMode ? '首帧提示词（第 0 秒静态画面）' : '图片提示词' }}</span>
                   <textarea v-model="selectedShot.prompt" rows="9" class="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm leading-7 outline-none focus:border-cyan-300 focus:bg-white" @input="markShotPlanEdited(selectedShot, { promptChanged: true })" @blur="syncAnimationPromptFromCurrentShot(selectedShot)"></textarea>
                 </label>
                 <label class="block">
@@ -3805,12 +4378,12 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                 <Video :size="22" />
               </div>
               <div>
-                <h2 class="font-black text-slate-950">04 首帧图生表演动画</h2>
-                <p class="mt-1 text-xs text-slate-400">使用已确认分镜图作为首帧图，优先生成角色表情、姿态和情绪动作，而不是简单推镜。</p>
+                <h2 class="font-black text-slate-950">{{ workbenchProps.localMode ? '05 本机 H3 分镜生成' : '04 首帧图生表演动画' }}</h2>
+                <p class="mt-1 text-xs text-slate-400">{{ workbenchProps.localMode ? '使用已确认分镜图，通过本机 ComfyUI API 提交任务；只读取 04 步音频的时长，不上传音频内容，配音在最终组装时加入。' : '使用已确认分镜图作为首帧图，优先生成角色表情、姿态和情绪动作，而不是简单推镜。' }}</p>
               </div>
             </div>
 
-            <div class="mb-5 grid gap-3 md:grid-cols-4">
+            <div v-if="!workbenchProps.localMode" class="mb-5 grid gap-3 md:grid-cols-4">
               <div class="rounded-2xl border border-violet-100 bg-violet-50 p-4 md:col-span-2">
                 <div class="text-sm font-black text-violet-900">第三方视频生成服务</div>
                 <p class="mt-2 text-xs leading-5 text-violet-700">
@@ -3842,6 +4415,17 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                   <span class="text-xs text-slate-500">已固定关闭，统一用网站 TTS 和 BGM，降低单镜头成本。</span>
                 </div>
               </label>
+            </div>
+
+            <div v-if="workbenchProps.localMode" class="mb-5 grid gap-3 md:grid-cols-3">
+              <div class="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 md:col-span-2">
+                <div class="text-sm font-black text-emerald-900">本机 ComfyUI API · 127.0.0.1:8188</div>
+                <p class="mt-2 text-xs leading-5 text-emerald-700">固定使用 MiniMax H3 低显存工作流，原始输出 768P。每个任务都保留任务号、状态和刷新结果按钮。</p>
+              </div>
+              <div class="rounded-2xl border border-slate-200 bg-white p-4 text-xs leading-6 text-slate-600">
+                <div class="font-black text-slate-900">时长规则</div>
+                <p>最短 4 秒，按音频向上取整，最长 15 秒。</p>
+              </div>
             </div>
 
             <div v-if="false" class="mb-5 rounded-2xl border border-violet-100 bg-white p-4">
@@ -4018,7 +4602,7 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                       {{ shot.animationPromptApproved ? '提示词已确认' : (shot.animationPromptEdited ? '手动提示词' : '系统提示词') }}
                     </span>
                     <span class="rounded-full bg-violet-50 px-2 py-1 text-[10px] font-black text-violet-700">
-                      建议剪辑 {{ shot.duration }}s
+                      {{ workbenchProps.localMode && !shot.voiceUrl ? '待音频定时长' : `建议剪辑 ${shot.duration}s` }}
                     </span>
                     <span v-if="animationRiskForShot(shot).level === 'high'" class="rounded-full bg-rose-50 px-2 py-1 text-[10px] font-black text-rose-700">
                       高风险已降级
@@ -4028,14 +4612,15 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
 
                 <div class="mt-4 grid gap-4 xl:grid-cols-[1fr_320px]">
                   <div class="space-y-3">
-                    <div class="grid gap-3 rounded-xl border border-slate-100 bg-slate-50 p-3 md:grid-cols-[1fr_220px] md:items-end">
+                    <div class="grid gap-3 rounded-xl border border-slate-100 bg-slate-50 p-3 md:items-end" :class="workbenchProps.localMode ? '' : 'md:grid-cols-[1fr_220px]'">
                       <div class="text-xs leading-5 text-slate-500">
                         <div class="font-black text-slate-700">本镜头视频模型</div>
                         <p class="mt-1">
-                          当前：{{ shotAnimationModelLabel(shot) }}。{{ shotRefinementRecommended(shot) ? '本镜头属于重点镜头，建议需要时切精修。' : '本镜头默认普通模型即可。' }}
+                          <template v-if="workbenchProps.localMode">本地 MiniMax H3（固定）。四视图只用于生成一致的分镜首帧；本步骤使用已确认首帧和 04 步音频时长生成动画。</template>
+                          <template v-else>当前：{{ shotAnimationModelLabel(shot) }}。{{ shotRefinementRecommended(shot) ? '本镜头属于重点镜头，建议需要时切精修。' : '本镜头默认普通模型即可。' }}</template>
                         </p>
                       </div>
-                      <label>
+                      <label v-if="!workbenchProps.localMode">
                         <span class="text-xs font-black text-slate-400">人工切换</span>
                         <select :value="shot.animationModel || defaultAnimationModel()" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-black outline-none focus:border-violet-300" @change="onShotAnimationModelChange(shot, ($event.target as HTMLSelectElement).value)">
                           <option v-for="option in animationModelOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
@@ -4047,20 +4632,31 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
                       <p class="mt-1">{{ shot.storyFact || '未生成' }}</p>
                     </div>
                     <div class="rounded-xl border border-violet-100 bg-violet-50 p-3 text-xs leading-5 text-violet-900">
-                      <div class="font-black">动作拆解（建议 {{ shot.duration }} 秒，素材生成 5 秒）</div>
-                      <p class="mt-1 whitespace-pre-wrap">{{ shot.animationBeats || '未生成' }}</p>
+                      <div class="font-black">{{ workbenchProps.localMode && !shot.voiceUrl ? '动作拆解（待音频确认）' : `动作拆解（建议 ${shot.duration} 秒，素材生成 ${workbenchProps.localMode ? shot.duration : 5} 秒）` }}</div>
+                      <p v-if="!workbenchProps.localMode || shot.voiceUrl" class="mt-1 whitespace-pre-wrap">{{ shot.animationBeats || '未生成' }}</p>
+                      <p v-else class="mt-1 text-violet-600">等待第 04 步音频生成后，按真实音频时长生成导演时间轴。</p>
                     </div>
                     <label class="block">
                       <span class="text-xs font-black text-slate-400">建议剪辑时长</span>
-                      <select :value="shot.duration" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-violet-300" @change="updateShotEditDuration(shot, ($event.target as HTMLSelectElement).value)">
-                        <option :value="3">3 秒：轻表演 / 对话</option>
-                        <option :value="4">4 秒：单动作 / 短互动</option>
+                      <div v-if="workbenchProps.localMode" class="mt-1 rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm font-black text-slate-700">
+                        {{ shot.voiceUrl ? `${shot.duration} 秒（按音频 ${shot.audioDuration || 0} 秒自动规划）` : '待第 04 步音频确认后自动规划' }}
+                      </div>
+                      <select v-else :value="shot.duration" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-sm outline-none focus:border-violet-300" @change="updateShotEditDuration(shot, ($event.target as HTMLSelectElement).value)">
+                        <option :value="4">4 秒：普通表演 / 短互动</option>
                         <option :value="5">5 秒：连续动作 / 状态变化</option>
                       </select>
                     </label>
-                    <label class="block">
+                    <label v-if="!workbenchProps.localMode || shot.voiceUrl" class="block">
                       <span class="text-xs font-black text-slate-400">动画提示词</span>
                       <textarea v-model="shot.animationPrompt" rows="6" class="mt-1 w-full resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm leading-6 outline-none focus:border-violet-300 focus:bg-white" @input="markAnimationPromptEdited(shot)" @blur="saveDraft(false)"></textarea>
+                    </label>
+                    <div v-else class="rounded-xl border border-dashed border-slate-200 bg-white px-4 py-4 text-xs leading-5 text-slate-500">
+                      动画提示词尚未定稿。请先在第 04 步生成本镜头音频，系统会根据实际秒数生成分段导演提示词。
+                    </div>
+                    <label class="block">
+                      <span class="text-xs font-black text-slate-400">本镜头配音音频 URL（可选）</span>
+                      <input v-model="shot.voiceUrl" class="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-violet-300" placeholder="粘贴 04 步生成或上传后的 mp3 / wav 地址；本地绘本只用于确定时长和后期合成" @blur="saveDraft(false)" />
+                      <span class="mt-1 block text-[11px] leading-5 text-slate-400">当前绘本模式不会把旁白音频传给 H3，避免角色被旁白驱动口型；音频会在最终组装时作为后期配音加入。多角色对白的分段音频参考模式后续单独启用。</span>
                     </label>
                     <div class="flex flex-wrap gap-2">
                       <button class="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-black text-slate-700" @click="refreshAnimationPrompt(shot)">
@@ -4113,22 +4709,86 @@ watch(videoModelConfig, scheduleAutoSave, { deep: true });
             </div>
           </section>
 
+          <section v-if="activeStage === 'upscale' && workbenchProps.localMode" class="rounded-[2rem] border border-slate-100 bg-white p-5 shadow-sm md:p-6">
+            <div class="mb-5 flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
+              <div class="flex items-center gap-3">
+                <div class="flex h-11 w-11 items-center justify-center rounded-2xl bg-fuchsia-50 text-fuchsia-600"><Maximize2 :size="22" /></div>
+                <div>
+                  <h2 class="font-black text-slate-950">06 分镜超分</h2>
+                  <p class="mt-1 text-xs text-slate-400">只对已确认的 H3 分镜执行 Real-ESRGAN，输出统一 2560×1440 的 2K 素材。</p>
+                </div>
+              </div>
+              <button class="inline-flex items-center gap-2 rounded-xl bg-fuchsia-600 px-4 py-3 text-sm font-black text-white" @click="upscaleAllLocalShots">
+                <Maximize2 :size="16" />超分全部已确认分镜
+              </button>
+            </div>
+            <div class="grid gap-4 lg:grid-cols-2">
+              <article v-for="shot in shots" :key="`upscale-${shot.id}`" class="rounded-2xl border border-slate-100 bg-slate-50 p-4">
+                <div class="flex items-center justify-between gap-3">
+                  <div class="text-sm font-black text-slate-900">镜头 {{ shot.id }}</div>
+                  <span class="text-xs font-bold" :class="shot.upscaledVideoUrl ? 'text-emerald-600' : 'text-slate-400'">{{ shot.upscaledVideoUrl ? '2K 已完成' : '待超分' }}</span>
+                </div>
+                <video v-if="shot.upscaledVideoUrl || shot.videoUrl" class="mt-3 aspect-video w-full rounded-xl bg-black object-cover" controls :src="shot.upscaledVideoUrl || shot.videoUrl"></video>
+                <button class="mt-3 inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2 text-xs font-black text-white disabled:bg-slate-300" :disabled="shot.upscaleLoading || !shot.videoApproved" @click="upscaleLocalShot(shot)">
+                  <Loader2 v-if="shot.upscaleLoading" :size="14" class="animate-spin" />
+                  <Maximize2 v-else :size="14" />{{ shot.upscaledVideoUrl ? '重新超分' : '超分至 2K' }}
+                </button>
+                <p v-if="shot.upscaleError" class="mt-2 text-xs font-bold text-red-600">{{ shot.upscaleError }}</p>
+              </article>
+            </div>
+          </section>
+
           <section v-if="activeStage === 'audio'" class="rounded-[2rem] border border-slate-100 bg-white p-5 shadow-sm md:p-6">
             <div class="mb-5 flex items-center gap-3">
               <div class="flex h-11 w-11 items-center justify-center rounded-2xl bg-blue-50 text-blue-600">
                 <Volume2 :size="22" />
               </div>
               <div>
-                <h2 class="font-black text-slate-950">{{ workbenchProps.staticMode ? '04 声音、BGM 与字幕' : '05 声音、BGM 与字幕' }}</h2>
-                <p class="mt-1 text-xs text-slate-400">组装视频时使用这些参数。音色生成依赖当前服务器 Fish Audio 连通性。</p>
+                <h2 class="font-black text-slate-950">{{ workbenchProps.localMode ? '04 分镜音频与时长' : (workbenchProps.staticMode ? '04 声音、BGM 与字幕' : '05 声音、BGM 与字幕') }}</h2>
+                <p class="mt-1 text-xs text-slate-400">{{ workbenchProps.localMode ? '先生成带情绪标签的逐镜音频，再用真实音频时长规划对应 H3 视频。' : '组装视频时使用这些参数；对白镜头的情绪配音也可以填回单镜头，作为 H3 全能参考音频。' }}</p>
               </div>
+            </div>
+            <div v-if="workbenchProps.localMode" class="mb-5 space-y-4">
+              <div class="flex flex-col gap-3 rounded-2xl border border-cyan-100 bg-cyan-50 p-4 md:flex-row md:items-end md:justify-between">
+                <label class="flex-1">
+                  <span class="text-xs font-black text-cyan-800">统一朗读音色 ID</span>
+                  <input v-model="voiceId" class="mt-2 w-full rounded-xl border border-cyan-200 bg-white px-4 py-3 font-mono text-sm outline-none focus:border-cyan-400" placeholder="填写声音广场中的 Fish Audio 音色 ID" />
+                </label>
+                <button class="inline-flex items-center justify-center gap-2 rounded-xl bg-cyan-600 px-5 py-3 text-sm font-black text-white" @click="generateAllLocalShotAudios">
+                  <Volume2 :size="16" />生成全部缺失音频
+                </button>
+              </div>
+              <article v-for="shot in shots" :key="`audio-${shot.id}`" class="grid gap-4 rounded-2xl border border-slate-100 bg-slate-50 p-4 lg:grid-cols-[minmax(0,1fr)_300px]">
+                <div>
+                  <div class="text-sm font-black text-slate-900">镜头 {{ shot.id }} · {{ shot.emotion || '自然' }}</div>
+                  <p class="mt-2 text-xs font-bold text-slate-400">原始台词</p>
+                  <p class="mt-1 text-sm leading-6 text-slate-700">{{ shot.english }}</p>
+                  <p class="mt-1 text-xs text-slate-400">{{ shot.chinese }}</p>
+                  <label class="mt-3 block">
+                    <span class="flex items-center justify-between gap-3 text-xs font-black text-cyan-700">
+                      情绪标签台词
+                      <button type="button" class="font-bold text-slate-400 hover:text-cyan-700" @click="prepareShotVoiceText(shot, true)">恢复系统标签</button>
+                    </span>
+                    <textarea v-model="shot.voiceText" rows="3" class="mt-2 w-full resize-y rounded-xl border border-cyan-200 bg-white px-3 py-2 text-sm leading-6 outline-none focus:border-cyan-400" placeholder="系统会按镜头情绪自动加入 Fish Audio 标签，也可在生成前手动编辑"></textarea>
+                  </label>
+                </div>
+                <div class="space-y-2">
+                  <audio v-if="shot.voiceUrl" class="w-full" controls :src="shot.voiceUrl"></audio>
+                  <div class="text-xs text-slate-500">音频 {{ shot.audioDuration || 0 }} 秒 · H3 {{ shot.duration }} 秒</div>
+                  <button class="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2 text-xs font-black text-white disabled:bg-slate-300" :disabled="shot.audioLoading" @click="generateLocalShotAudio(shot)">
+                    <Loader2 v-if="shot.audioLoading" :size="14" class="animate-spin" />
+                    <Volume2 v-else :size="14" />{{ shot.voiceUrl ? '重新生成' : '生成配音' }}
+                  </button>
+                  <p v-if="shot.audioError" class="text-xs font-bold text-red-600">{{ shot.audioError }}</p>
+                </div>
+              </article>
             </div>
             <div class="mb-5 rounded-2xl border border-cyan-100 bg-cyan-50 p-4 text-sm leading-6 text-cyan-800">
               <div class="font-black">合成规则</div>
-              <p class="mt-1">不加入片头和片尾分镜；第 1 个正文镜头就是视频开头，正文镜头统一按句间停顿处理。</p>
+              <p class="mt-1">{{ workbenchProps.localMode ? '不加入片头和片尾分镜；第 1 个正文镜头就是视频开头。配音只用于确定分镜时长，并在最终组装时加入，不作为 H3 参考输入。' : '不加入片头和片尾分镜；第 1 个正文镜头就是视频开头。对白或旁白镜头先生成带情绪标签的配音，再把音频 URL 填到对应分镜，H3 会按 @音频1 约束口型、表情和节奏；风声、雨声等环境音效写进提示词即可。' }}</p>
             </div>
 
-            <div class="grid gap-4 md:grid-cols-3">
+            <div v-if="!workbenchProps.localMode" class="grid gap-4 md:grid-cols-3">
               <label>
                 <span class="text-xs font-black text-slate-400">朗读音色 ID</span>
                 <input v-model="voiceId" class="mt-2 w-full rounded-2xl border border-slate-200 px-4 py-3 font-mono text-sm outline-none focus:border-cyan-300" />

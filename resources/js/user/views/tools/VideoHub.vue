@@ -33,6 +33,15 @@ const videoTypes = [
     enabled: true,
   },
   {
+    title: '本地绘本工作台',
+    status: '本机 H3',
+    icon: Video,
+    route: '/tools/local-storybook-video',
+    desc: '复用动画绘本资产与分镜流程，先生成逐镜情绪配音，再按真实音频时长调用本机 H3，审核后逐镜超分至 2K。',
+    points: ['分镜配音', '时长规划', '本机 H3', '分镜超分'],
+    enabled: true,
+  },
+  {
     title: '宣传片生成',
     status: '已接入',
     icon: Megaphone,

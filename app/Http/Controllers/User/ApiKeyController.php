@@ -6,11 +6,13 @@ use App\Http\Controllers\Controller;
 use App\Models\AiGatewayModelPolicy;
 use App\Models\AiGatewayRequestLog;
 use App\Models\AiGatewayUserLimit;
+use App\Models\AiApiIntegrationModel;
 use App\Models\PlatformApiKey;
 use App\Services\ApiKeyProvisioner;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class ApiKeyController extends Controller
 {
@@ -169,30 +171,21 @@ class ApiKeyController extends Controller
 
     private function availableModels(): array
     {
-        $catalog = collect((array) config('ai_gateway.model_catalog', []))
-            ->filter(fn (array $item) => (bool) ($item['visible'] ?? false))
-            ->values();
+        $approved = [
+            'gpt-5.6-sol', 'deepseek-chat', 'MiniMax-M2.7', 'gpt-image-2', 'gpt-image-2-youkou',
+            'minimax-h3-comfy', 'seedance2.0特惠版',
+            'hailuo-h3-cankaosheng-fast', 'hailuo-h3-cankaosheng-night', 's2-pro',
+        ];
 
-        $policies = AiGatewayModelPolicy::whereIn('model', $catalog->pluck('model')->all())
-            ->get()
-            ->keyBy('model');
-
-        return $catalog
-            ->map(function (array $item) use ($policies) {
-                $policy = $policies->get($item['model']);
-
-                return [
-                    'model' => $item['model'],
-                    'label' => $item['label'] ?? $item['model'],
-                    'type' => $item['type'] ?? 'chat',
-                    'description' => $item['description'] ?? '',
-                    'default' => (bool) ($item['default'] ?? false),
-                    'experimental' => (bool) ($item['experimental'] ?? false),
-                    'request_price' => (float) ($policy?->request_price ?? ($item['request_price'] ?? 0)),
-                    'image_price' => (float) ($policy?->image_price ?? ($item['image_price'] ?? 0)),
-                ];
-            })
-            ->values()
-            ->all();
+        return collect((array) config('ai_gateway.model_catalog', []))
+            ->where('visible', true)
+            ->whereIn('model', $approved)
+            ->unique('model')
+            ->map(fn (array $item): array => [
+                'model' => $item['model'],
+                'label' => $item['label'] ?? $item['model'],
+                'type' => $item['type'],
+                'default' => (bool) ($item['default'] ?? false),
+            ])->values()->all();
     }
 }

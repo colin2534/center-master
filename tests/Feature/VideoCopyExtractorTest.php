@@ -9,6 +9,7 @@ use App\Models\UserWallet;
 use App\Support\BackgroundArtisan;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
+use Symfony\Component\Process\Process;
 use Tests\TestCase;
 
 class VideoCopyExtractorTest extends TestCase
@@ -172,7 +173,7 @@ class VideoCopyExtractorTest extends TestCase
             mkdir($directory, 0775, true);
         }
         $path = $directory.'/'.$material->id.'.mp4';
-        file_put_contents($path, str_repeat('video-data', 200));
+        $this->createTestVideo($path);
 
         try {
             $response = $this->actingAs($user, 'web')
@@ -185,6 +186,44 @@ class VideoCopyExtractorTest extends TestCase
             );
         } finally {
             @unlink($path);
+        }
+    }
+
+    public function test_it_downloads_audio_extracted_from_the_cached_video(): void
+    {
+        $user = User::query()->create(['phone' => '13800990507', 'nick_name' => 'Audio Download User']);
+        $material = ContentMaterial::query()->create([
+            'user_id' => $user->id,
+            'source_platform' => 'douyin',
+            'source_method' => 'link',
+            'source_url' => 'https://v.douyin.com/audio-download-test/',
+            'content_type' => 'video',
+            'status' => 'inbox',
+            'title' => 'Audio download material',
+        ]);
+
+        $directory = storage_path('app/content-material-preview');
+        if (!is_dir($directory)) {
+            mkdir($directory, 0775, true);
+        }
+        $videoPath = $directory.'/'.$material->id.'.mp4';
+        $audioPath = $directory.'/'.$material->id.'.mp3';
+        $this->createTestVideo($videoPath);
+
+        try {
+            $response = $this->actingAs($user, 'web')
+                ->get('/user/content-materials/'.$material->id.'/download/audio');
+
+            $response->assertOk();
+            $this->assertStringContainsString(
+                'attachment; filename=material-'.$material->id.'-audio.mp3',
+                (string) $response->headers->get('content-disposition')
+            );
+            $this->assertFileExists($audioPath);
+            $this->assertGreaterThan(256, filesize($audioPath));
+        } finally {
+            @unlink($videoPath);
+            @unlink($audioPath);
         }
     }
 
@@ -240,5 +279,17 @@ class VideoCopyExtractorTest extends TestCase
             ],
             'music' => ['play_url' => ['url_list' => ['https://cdn.test/audio.mp3']]],
         ];
+    }
+
+    private function createTestVideo(string $path): void
+    {
+        $process = new Process([
+            'ffmpeg', '-y', '-f', 'lavfi', '-i', 'color=c=black:s=64x64:d=0.5',
+            '-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.5',
+            '-shortest', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', $path,
+        ]);
+        $process->setTimeout(30)->run();
+
+        $this->assertTrue($process->isSuccessful(), $process->getErrorOutput());
     }
 }

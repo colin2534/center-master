@@ -10,7 +10,9 @@ use Illuminate\Support\Facades\Http;
 
 $shareUrl = $argv[1] ?? 'https://v.douyin.com/5oMafkSfaK8/';
 $fallbackAwemeId = $argv[2] ?? '7668993889910529131';
-$root = storage_path('app/manual-productions/reference-douyin');
+$outputName = trim((string) ($argv[3] ?? 'reference-douyin'));
+$outputName = preg_replace('/[^A-Za-z0-9._-]+/', '-', $outputName) ?: 'reference-douyin';
+$root = storage_path('app/manual-productions/'.$outputName);
 @mkdir($root, 0777, true);
 
 $apiKey = (string) config('services.tikhub.api_key');
@@ -41,7 +43,10 @@ if (!$response->successful() || (int) ($body['code'] ?? 200) !== 200) {
 
 $item = $body['data'] ?? [];
 for ($i = 0; $i < 5; $i++) {
-    foreach (['data', 'aweme_detail', 'item', 'video'] as $key) {
+    if (isset($item['aweme_id']) || isset($item['desc']) || isset($item['video'])) {
+        break;
+    }
+    foreach (['data', 'aweme_detail', 'item'] as $key) {
         if (is_array($item[$key] ?? null) && !array_is_list($item[$key])) {
             $item = $item[$key];
             continue 2;

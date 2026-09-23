@@ -63,7 +63,7 @@ class AiGatewayService
     {
         $payload = $request->all();
         $payload['model'] = $policy->upstream_model;
-        $integration = $this->defaultIntegration(AiApiIntegration::CATEGORY_CHAT);
+        $integration = $this->defaultIntegration(AiApiIntegration::CATEGORY_CHAT, $policy->upstream_model);
 
         return Http::timeout(180)
             ->withToken($this->integrationApiKey($integration, (string) config('ai_gateway.yunwu_api_key')))
@@ -75,6 +75,9 @@ class AiGatewayService
     {
         $integration = $this->imageIntegrationForModel($policy->upstream_model, $policy);
         $url = $this->integrationUrl($integration, '/images/edits', false);
+        if (strtolower(trim((string) ($integration?->provider ?? ''))) === 'youkou') {
+            return $this->forwardYoukouImageEdit($request, $policy, $integration, $url);
+        }
         $client = Http::timeout(240)
             ->connectTimeout(15)
             ->withOptions($this->imageRequestOptions($url, $integration, 240))
@@ -87,15 +90,21 @@ class AiGatewayService
             // Request::allFiles(), so read the live Symfony FileBag directly.
             $file = $request->files->get($field);
             if (! $file) continue;
-            $multipart[] = [
-                'name' => $field,
-                'contents' => file_get_contents($file->getRealPath()),
-                'filename' => $file->getClientOriginalName(),
-            ];
+            foreach (is_array($file) ? $file : [$file] as $item) {
+                $multipart[] = [
+                    'name' => is_array($file) ? $field.'[]' : $field,
+                    'contents' => file_get_contents($item->getRealPath()),
+                    'filename' => $item->getClientOriginalName(),
+                ];
+            }
         }
 
         $payload = $request->except(['image', 'mask', 'model']);
-        $payload['model'] = $policy->upstream_model;
+        // The workbench alias is already normalized for generations; edits must
+        // send the same upstream model name, while retaining pixel dimensions.
+        $payload['model'] = $policy->upstream_model === 'gpt-image-2-official'
+            ? 'gpt-image-2'
+            : $policy->upstream_model;
         foreach ($payload as $name => $value) {
             if ($value === null) continue;
             $multipart[] = [
@@ -105,6 +114,59 @@ class AiGatewayService
         }
 
         return $client->asMultipart()->send('POST', $url, ['multipart' => $multipart]);
+    }
+
+    private function forwardYoukouImageEdit(
+        Request $request,
+        AiGatewayModelPolicy $policy,
+        AiApiIntegration $integration,
+        string $url
+    ): Response {
+        $token = $this->integrationApiKey($integration, $this->imageProviderFallbackKey($integration));
+        $files = $request->files->get('image');
+        $images = [];
+
+        foreach (is_array($files) ? $files : array_filter([$files]) as $file) {
+            $uploadUrl = $this->integrationUrl($integration, '/media/uploads', false);
+            $upload = Http::timeout(120)
+                ->connectTimeout(15)
+                ->withOptions($this->imageRequestOptions($uploadUrl, $integration, 120))
+                ->withToken($token)
+                ->attach('file', file_get_contents($file->getRealPath()), $file->getClientOriginalName())
+                ->post($uploadUrl);
+
+            if (! $upload->successful()) {
+                return $upload;
+            }
+
+            $uploadedUrl = trim((string) ($upload->json('url') ?: $upload->json('data.url')));
+            if ($uploadedUrl === '') {
+                throw new RuntimeException('Youkou reference upload returned no URL.');
+            }
+            $images[] = $uploadedUrl;
+        }
+
+        if ($images === []) {
+            throw new RuntimeException('Youkou image edit requires at least one reference image.');
+        }
+
+        $payload = $request->except(['image', 'mask', 'model']);
+        $payload['model'] = $policy->upstream_model;
+        $payload['images'] = $images;
+
+        return Http::timeout(240)
+            ->connectTimeout(15)
+            ->withOptions($this->imageRequestOptions($url, $integration, 240))
+            ->withToken($token)
+            ->withHeaders(['Content-Type' => 'application/json'])
+            ->post($url, $payload);
+    }
+
+    public function forwardGoofishImageEdit(Request $request): Response
+    {
+        $policy = $this->resolveModelPolicy('image_edit', $request->input('model'));
+
+        return $this->forwardImageEdit($request, $policy);
     }
 
     public function forwardImageGeneration(Request $request, AiGatewayModelPolicy $policy): Response
@@ -135,7 +197,7 @@ class AiGatewayService
             $integration = $this->imageIntegrationForModel($model, $policy);
             $url = $this->integrationUrl($integration, '/images/generations');
             $token = $this->integrationApiKey($integration, $this->imageProviderFallbackKey($integration));
-            $body = $this->imageGenerationBodyForModel($payload, $model);
+            $body = $this->imageGenerationBodyForModel($payload, $model, $integration);
             // Image requests are not guaranteed to be idempotent. A timeout or 5xx response can
             // still finish upstream, so retrying may create and charge for duplicate images.
             $maxAttempts = 1;
@@ -511,10 +573,10 @@ class AiGatewayService
         return max(1, (int) config('ai_gateway.default_chat_token_price_unit', 1000000));
     }
 
-    private function defaultIntegration(string $category): ?AiApiIntegration
+    private function defaultIntegration(string $category, ?string $model = null): ?AiApiIntegration
     {
         try {
-            return AiApiIntegration::defaultFor($category);
+            return AiApiIntegration::defaultFor($category, $model) ?? AiApiIntegration::defaultFor($category);
         } catch (\Throwable) {
             return null;
         }
@@ -523,6 +585,9 @@ class AiGatewayService
     private function imageIntegrationForModel(string $model, AiGatewayModelPolicy $policy): ?AiApiIntegration
     {
         try {
+            $preferredProvider = $model === $policy->upstream_model
+                ? trim((string) $policy->provider)
+                : '';
             $modelCandidates = array_values(array_unique(array_filter([
                 $model,
                 $policy->model,
@@ -532,9 +597,26 @@ class AiGatewayService
             $integration = AiApiIntegration::query()
                 ->where('category', AiApiIntegration::CATEGORY_IMAGE)
                 ->where('enabled', true)
-                ->whereIn('model', $modelCandidates)
-                ->orderByRaw('CASE WHEN model = ? THEN 0 ELSE 1 END', [$model])
+                ->when($preferredProvider !== '', fn ($query) => $query->where('provider', $preferredProvider))
+                ->whereHas('models', fn ($query) => $query->whereIn('model', $modelCandidates)
+                    ->where('enabled', true)->where('is_default', true))
                 ->first();
+
+            if (! $integration) {
+                $integration = AiApiIntegration::query()
+                    ->where('category', AiApiIntegration::CATEGORY_IMAGE)->where('enabled', true)
+                    ->when($preferredProvider !== '', fn ($query) => $query->where('provider', $preferredProvider))
+                    ->whereHas('models', fn ($query) => $query->whereIn('model', $modelCandidates)->where('enabled', true))
+                    ->first();
+            }
+
+            if (! $integration) {
+                $integration = AiApiIntegration::query()
+                    ->where('category', AiApiIntegration::CATEGORY_IMAGE)->where('enabled', true)
+                    ->when($preferredProvider !== '', fn ($query) => $query->where('provider', $preferredProvider))
+                    ->whereIn('model', $modelCandidates)
+                    ->orderByDesc('is_default')->first();
+            }
 
             if ($integration) {
                 return $integration;
@@ -551,6 +633,7 @@ class AiGatewayService
         return match (strtolower(trim((string) ($integration?->provider ?? '')))) {
             'toapis' => (string) config('ai_gateway.toapis_api_key', ''),
             'openlux' => (string) config('ai_gateway.openlux_image_api_key', ''),
+            'youkou' => (string) config('ai_gateway.youkou_api_key', ''),
             default => (string) config('ai_gateway.yunwu_api_key', ''),
         };
     }
@@ -567,11 +650,13 @@ class AiGatewayService
         ];
         $imageHost = strtolower((string) parse_url($url, PHP_URL_HOST));
         $provider = strtolower(trim((string) ($integration?->provider ?? '')));
-        $requiresProxy = in_array($provider, ['yunwu', 'openlux'], true)
+        $requiresProxy = in_array($provider, ['yunwu', 'openlux', 'toapis'], true)
             || $imageHost === 'yunwu.ai'
             || str_ends_with($imageHost, '.yunwu.ai')
             || $imageHost === 'openlux.ai'
-            || str_ends_with($imageHost, '.openlux.ai');
+            || str_ends_with($imageHost, '.openlux.ai')
+            || $imageHost === 'toapis.com'
+            || str_ends_with($imageHost, '.toapis.com');
 
         if (! $requiresProxy) {
             return $options;
@@ -603,7 +688,7 @@ class AiGatewayService
     {
         $baseUrl = trim((string) ($integration?->base_url ?? ''));
         if ($baseUrl === '') {
-            $baseUrl = (string) config('ai_gateway.yunwu_base_url', 'https://yunwu.ai/v1');
+            $baseUrl = (string) config('ai_gateway.yunwu_base_url', 'https://api.openlux.ai/v1');
         }
 
         $path = $useConfiguredPath ? trim((string) ($integration?->endpoint_path ?? '')) : '';
@@ -628,10 +713,13 @@ class AiGatewayService
             || str_contains($body, '璐熻浇');
     }
 
-    private function imageGenerationBodyForModel(array $payload, string $model): array
+    private function imageGenerationBodyForModel(array $payload, string $model, ?AiApiIntegration $integration = null): array
     {
         $body = $payload;
         $body['model'] = $model;
+
+        $isToapisGptImage2 = $model === 'gpt-image-2'
+            && strtolower(trim((string) ($integration?->provider ?? ''))) === 'toapis';
 
         if ($model === 'gpt-image-2' && blank($body['quality'] ?? null)) {
             $body['quality'] = 'auto';
@@ -645,7 +733,7 @@ class AiGatewayService
             unset($body['style'], $body['background']);
         }
 
-        if ($model === 'gpt-image-2-official') {
+        if ($model === 'gpt-image-2-official' || $isToapisGptImage2) {
             $body['model'] = 'gpt-image-2';
             $body['size'] = $this->toapisImageAspectRatio((string) ($body['size'] ?? '1:1'));
             $body['resolution'] = '1k';
@@ -698,6 +786,7 @@ class AiGatewayService
             try {
                 $poll = Http::timeout(45)
                     ->connectTimeout(15)
+                    ->withOptions($this->imageRequestOptions($statusUrl, $integration, 45))
                     ->withToken($token)
                     ->get($statusUrl);
             } catch (\Throwable) {

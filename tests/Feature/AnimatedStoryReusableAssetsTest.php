@@ -47,7 +47,7 @@ it('promotes repeated scenes into reusable assets and links every matching shot'
             ],
             [
                 'id' => 2,
-                'recommended_edit_duration' => 3,
+                'recommended_edit_duration' => 4,
                 'english' => $lines[1],
                 'chinese' => '校车站空空的。',
                 'scene' => '同一个校车站，路边站牌和清晨街道保持一致。',
@@ -55,7 +55,7 @@ it('promotes repeated scenes into reusable assets and links every matching shot'
                 'linked_assets' => '小狐狸',
                 'image_prompt' => '同一个校车站，小狐狸望着空路，儿童绘本风格，不要文字。',
                 'story_fact' => '校车已经离开。',
-                'animation_beats' => '0-3秒小狐狸低头停住。',
+                'animation_beats' => '0-4秒小狐狸低头停住。',
             ],
             [
                 'id' => 3,

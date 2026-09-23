@@ -38,6 +38,12 @@ const newKeyName = ref('插件 API Key');
 const oneTimeKey = ref('');
 const notice = ref('');
 const baseUrl = computed(() => `${location.origin}/v1`);
+const modelGroups = computed(() => [
+  { type: 'chat', label: 'Chat / 文本', items: models.value.filter((item) => item.type === 'chat') },
+  { type: 'image', label: '图片', items: models.value.filter((item) => item.type === 'image') },
+  { type: 'video', label: '视频', items: models.value.filter((item) => item.type === 'video') },
+  { type: 'audio', label: '音频', items: models.value.filter((item) => item.type === 'audio') },
+]);
 
 const loadData = async () => {
   loading.value = true;
@@ -235,20 +241,24 @@ onMounted(loadData);
           <div class="mt-1 text-xs text-slate-400">插件里填写下列模型名即可调用。</div>
         </div>
       </div>
-      <div v-if="models.length" class="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-        <div v-for="item in models" :key="item.model" class="rounded-xl border border-slate-100 bg-slate-50 p-4">
+      <div v-if="models.length" class="space-y-6">
+        <div v-for="group in modelGroups" :key="group.type" v-show="group.items.length">
+          <div class="mb-3 text-sm font-black text-slate-800">{{ group.label }}</div>
+          <div class="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+        <div v-for="item in group.items" :key="item.model" class="rounded-xl border border-slate-100 bg-slate-50 p-4">
           <div class="flex items-center justify-between gap-3">
             <div class="min-w-0">
               <div class="text-sm font-black text-slate-900">{{ item.label || item.model }}</div>
               <div class="mt-1 font-mono text-xs text-slate-400">{{ item.model }}</div>
             </div>
-            <span class="shrink-0 rounded-full bg-white px-2 py-1 text-[11px] font-bold text-slate-500">{{ item.type }}</span>
           </div>
           <div class="mt-3 flex flex-wrap gap-2">
             <span v-if="item.default" class="rounded-full bg-cyan-50 px-2 py-1 text-[11px] font-bold text-cyan-700">默认</span>
             <span v-if="item.experimental" class="rounded-full bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-700">实验中</span>
           </div>
           <div v-if="item.description" class="mt-3 text-xs leading-5 text-slate-500">{{ item.description }}</div>
+        </div>
+          </div>
         </div>
       </div>
       <div v-else class="rounded-xl bg-slate-50 p-5 text-sm text-slate-400">暂未开放模型。</div>
