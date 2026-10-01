@@ -140,6 +140,7 @@ const router = createRouter({
         { path: 'settings', name: 'Settings', component: () => import('../views/settings/Index.vue'), meta: { title: '设置' } },
         { path: 'settings/api-gateway', name: 'ApiGatewaySettings', component: () => import('../views/settings/ApiGatewayWide.vue'), meta: { title: '模型中转' } },
         { path: 'settings/xhs-assistant', name: 'XhsAssistantSettings', component: () => import('../views/settings/XhsAssistant.vue'), meta: { title: '小红书助手' } },
+        { path: 'marketing/goofish-assistant', name: 'GoofishAssistant', component: () => import('../views/assets/GoofishAssistantPromo.vue'), meta: { title: '闲鱼助手' } },
 
         { path: 'archive/list', name: 'ArchiveList', component: () => import('../views/archive/List.vue'), meta: { title: '档案管理' } },
         { path: 'archive/consult', name: 'ArchiveConsult', component: () => import('../views/archive/Consult.vue'), meta: { title: 'AI咨询' } },

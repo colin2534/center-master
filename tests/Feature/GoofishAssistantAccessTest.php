@@ -13,6 +13,16 @@ function makeGoofishAssistantUser(string $phone = '13800770001', float $balance 
     return $user;
 }
 
+it('links an unopened plugin session directly to membership and keeps its authorization code', function () {
+    $user = makeGoofishAssistantUser('13800770009');
+
+    $this->actingAs($user, 'web')
+        ->get('/user/goofish-assistant/authorize?code=ABCD1234')
+        ->assertOk()
+        ->assertSee('/user#/marketing/goofish-assistant?code=ABCD1234', false)
+        ->assertSee('开通会员并授权');
+});
+
 it('purchases a separate 30 day goofish assistant membership for 15 yuan', function () {
     $user = makeGoofishAssistantUser();
 

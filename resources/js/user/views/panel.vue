@@ -78,7 +78,7 @@ const menuItems: MenuItem[] = [
         icon: Smartphone,
         children: [
           { title: '小红书', route: '/ai/workflow?type=xiaohongshu_bomb' },
-          { title: '闲鱼', route: '/ai/workflow?type=public_domain_xianyu_rewrite' },
+          { title: '闲鱼', route: '/marketing/goofish-assistant' },
           { title: '抖音', route: '/ai/workflow?type=public_domain_douyin_script' },
         ],
       },
