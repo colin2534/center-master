@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Route;
 
 // ------------------------------- 基础路由
-Route::get('/', fn() => redirect('/user'));
+Route::view('/', 'home')->name('home');
 Route::get('/r/{code}', '\App\Http\Controllers\User\Account@referralRedirect')
     ->where('code', '[A-Z2-9]{8}');
 // 本地测试专用接口
