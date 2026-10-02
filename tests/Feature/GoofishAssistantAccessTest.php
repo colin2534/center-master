@@ -13,6 +13,18 @@ function makeGoofishAssistantUser(string $phone = '13800770001', float $balance 
     return $user;
 }
 
+it('redirects a guest plugin login to the website and preserves the device code', function () {
+    $this->get('/user/goofish-assistant/authorize?code=ABCD1234')
+        ->assertRedirect('/user#/marketing/goofish-assistant?connect=1&code=ABCD1234');
+});
+
+it('starts plugin login at the membership page with automatic device connection', function () {
+    $session = $this->postJson('/v1/goofish-assistant/device-sessions', [
+        'device_id' => 'login-flow-device', 'device_name' => 'Login PC',
+    ])->assertCreated()->json('data');
+    expect($session['authorization_url'])->toEndWith('/user#/marketing/goofish-assistant?connect=1&code='.$session['user_code']);
+});
+
 it('links an unopened plugin session directly to membership and keeps its authorization code', function () {
     $user = makeGoofishAssistantUser('13800770009');
 

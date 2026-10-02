@@ -20,6 +20,7 @@ const error = ref('');
 const accountError = ref('');
 const deviceError = ref('');
 const code = ref(typeof route.query.code === 'string' ? route.query.code.toUpperCase() : '');
+const pluginConnection = route.query.connect === '1';
 const expiryText = computed(() => subscription.value?.expires_at ? new Date(subscription.value.expires_at).toLocaleString() : '尚未开通');
 const canAuthorize = computed(() => subscription.value?.active && code.value.trim().length === 8 && !authorizing.value && !loading.value && !buying.value);
 const money = (value: number) => Number(value).toFixed(2);
@@ -70,6 +71,8 @@ async function purchase() {
     subscription.value = response.data.data;
     notice.value = code.value ? '会员已开通，点击下方“授权当前插件”即可连接。' : `${active ? '续费' : '开通'}成功。请打开本地闲鱼插件登录，或在下方填写设备授权码。`;
     await load();
+    buying.value = false;
+    if (pluginConnection && code.value && subscription.value?.active) await authorize();
   } catch (e: any) {
     notice.value = failureMessage(e, '开通未完成，请刷新会员状态后再尝试。');
   } finally {
@@ -123,7 +126,10 @@ const features = [
   { icon: FilePenLine, title: 'AI 文案改写', text: '结合商品信息调整标题与详情文案，减少重复编辑。' },
   { icon: Image, title: '图片二创', text: '对参考商品图片进行编辑与二次创作，结果用于自己的草稿。' },
 ];
-onMounted(load);
+onMounted(async () => {
+  await load();
+  if (pluginConnection && canAuthorize.value && !error.value) await authorize();
+});
 </script>
 
 <template>

@@ -30,6 +30,9 @@ class UserLoginRequire extends \Illuminate\Auth\Middleware\Authenticate
         if ($login) {
             return $next($request);
         } else {
+            if ($request->is('user/goofish-assistant/authorize') && ! $request->expectsJson()) {
+                return redirect('/user#/marketing/goofish-assistant?connect=1&code='.rawurlencode((string) $request->query('code')));
+            }
             return Controller::JsonResponse(Controller::ResponseStatus_NEEDLOGIN, 'Please login to your account');
         }
     }

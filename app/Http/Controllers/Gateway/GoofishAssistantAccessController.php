@@ -28,7 +28,7 @@ class GoofishAssistantAccessController extends Controller
         return response()->json(['data' => [
             'session_id' => $session->id,
             'user_code' => $session->user_code,
-            'authorization_url' => rtrim((string) config('app.url'), '/').'/user/goofish-assistant/authorize?code='.$session->user_code,
+            'authorization_url' => rtrim((string) config('app.url'), '/').'/user#/marketing/goofish-assistant?connect=1&code='.$session->user_code,
             'expires_at' => $session->expires_at->toIso8601String(),
         ]], 201);
     }
