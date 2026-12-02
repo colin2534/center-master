@@ -193,32 +193,7 @@ class TalkingHeadProjectController extends Controller
         if (!$audioPath || !is_file($audioPath)) {
             return response()->json(['code' => 422, 'msg' => '请先上传或生成最终音频。'], 422);
         }
-        if (trim((string) config('voice_clone.api_key', '')) === '') {
-            return response()->json(['code' => 503, 'msg' => '语音转录服务暂时不可用，请联系管理员。'], 503);
-        }
-
-        try {
-            $client = Http::connectTimeout((int) config('voice_clone.connect_timeout', 60))
-                ->timeout((int) config('voice_clone.timeout', 300))
-                ->withToken((string) config('voice_clone.api_key'));
-            $proxy = trim((string) config('voice_clone.proxy', ''));
-            if ($proxy !== '') {
-                $client = $client->withOptions(['proxy' => $proxy]);
-            }
-            $response = $client
-                ->attach('audio', fopen($audioPath, 'r'), basename($audioPath))
-                ->post(rtrim((string) config('voice_clone.base_url', 'https://api.fish.audio'), '/').'/'.ltrim((string) env('VOICE_CLONE_ASR_PATH', '/v1/asr'), '/'), [
-                    'language' => null,
-                    'ignore_timestamps' => false,
-                ]);
-            if (!$response->successful()) {
-                throw new RuntimeException('语音转录暂时未完成，请稍后重试。');
-            }
-        } catch (ConnectionException) {
-            throw new RuntimeException('语音转录服务暂时无法连接，请稍后重试。');
-        }
-
-        $responseData = $response->json() ?: [];
+        $responseData = app(\App\Services\Audio\AliyunAsrService::class)->transcribeFile($audioPath);
         $text = trim((string) ($responseData['text'] ?? ''));
         $segments = collect($responseData['segments'] ?? [])->map(fn ($item) => [
             'text' => trim((string) ($item['text'] ?? '')),
@@ -235,7 +210,7 @@ class TalkingHeadProjectController extends Controller
         $payload['audio_duration'] = collect($segments)->max('end') ?: data_get($payload, 'audio_duration');
         $project->forceFill(['payload' => $payload, 'current_step' => 3])->save();
 
-        return $this->Success($project->fresh()->toWorkbenchArray(true), '真实音频时间轴已生成。');
+        return $this->Success($project->fresh()->toWorkbenchArray(true), '音频转录已完成；当前 ASR 不提供字级时间轴。');
     }
 
     public function planMotion(Request $request, int $id): JsonResponse
@@ -287,7 +262,7 @@ class TalkingHeadProjectController extends Controller
 
     private function callJsonModel(string $system, array $input, int $userId, string $detail, array $meta): array
     {
-        $integration = AiApiIntegration::defaultFor(AiApiIntegration::CATEGORY_CHAT);
+        $integration = AiApiIntegration::requireDefault(AiApiIntegration::CATEGORY_CHAT);
         $apiKey = trim((string) ($integration?->api_key ?: config('ai_gateway.yunwu_api_key')));
         if ($apiKey === '') {
             throw new RuntimeException('AI 服务暂时不可用，请联系管理员。');

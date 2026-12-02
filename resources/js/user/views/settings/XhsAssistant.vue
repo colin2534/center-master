@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import axios from 'axios';
+import InternalAssistantDownload from '../../components/InternalAssistantDownload.vue';
 import { CheckCircle2, Clipboard, ExternalLink, KeyRound, RefreshCw, Wallet } from 'lucide-vue-next';
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
@@ -88,6 +89,7 @@ onMounted(loadData);
 
 <template>
   <div class="mx-auto w-full max-w-6xl p-4 md:p-8">
+    <InternalAssistantDownload product="xhs" />
     <div v-if="notice" class="fixed right-6 top-6 z-50 rounded-lg bg-slate-950 px-4 py-3 text-sm font-bold text-white shadow-xl">
       {{ notice }}
     </div>

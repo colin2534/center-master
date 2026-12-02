@@ -93,6 +93,7 @@ it('resolves a Fish Audio voice id to a cached sample audio URL', function () {
         'voice_clone.base_url' => 'https://api.fish.test',
         'voice_clone.api_key' => 'fish-test-key',
     ]);
+    configureAiCategoryForTest('audio');
     Storage::fake('public');
     Http::fake([
         'https://api.fish.test/model/voice-001' => Http::response([

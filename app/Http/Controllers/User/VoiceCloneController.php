@@ -300,11 +300,7 @@ class VoiceCloneController extends Controller
 
     private function defaultAudioIntegration(): ?AiApiIntegration
     {
-        try {
-            return AiApiIntegration::defaultFor(AiApiIntegration::CATEGORY_AUDIO);
-        } catch (Throwable) {
-            return null;
-        }
+        return AiApiIntegration::requireDefault(AiApiIntegration::CATEGORY_AUDIO);
     }
 
     private function readVoices(int $userId): array

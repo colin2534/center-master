@@ -18,7 +18,7 @@ class CanvasDirectorPlanningService
             return $this->result($plan, 'script');
         }
 
-        $integration = AiApiIntegration::defaultFor(AiApiIntegration::CATEGORY_CHAT);
+        $integration = AiApiIntegration::requireDefault(AiApiIntegration::CATEGORY_CHAT);
         $key = trim((string) ($integration?->api_key ?: config('ai_gateway.minimax_api_key')));
         $base = rtrim((string) ($integration?->base_url ?: config('ai_gateway.minimax_base_url', 'https://api.minimaxi.com/v1')), '/');
         $endpoint = ltrim((string) ($integration?->endpoint_path ?: 'chat/completions'), '/');

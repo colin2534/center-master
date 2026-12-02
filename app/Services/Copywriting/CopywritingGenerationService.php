@@ -23,7 +23,8 @@ class CopywritingGenerationService
 {
     public function generate(User $user, array $materials, array $context, string $model, array $settings): array
     {
-        $integration = AiApiIntegration::defaultFor(AiApiIntegration::CATEGORY_CHAT);
+        $integration = AiApiIntegration::requireDefault(AiApiIntegration::CATEGORY_CHAT);
+        $model = $integration->model;
         $apiKey = trim((string) ($integration?->api_key ?: config('ai_gateway.yunwu_api_key')));
         if ($apiKey === '') {
             throw new RuntimeException('AI 文案服务暂时不可用，请联系管理员。');

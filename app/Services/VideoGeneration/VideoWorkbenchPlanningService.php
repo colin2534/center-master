@@ -23,17 +23,10 @@ class VideoWorkbenchPlanningService
     {
         @set_time_limit(300);
 
-        $integration = AiApiIntegration::defaultFor(AiApiIntegration::CATEGORY_CHAT);
+        $integration = AiApiIntegration::requireDefault(AiApiIntegration::CATEGORY_CHAT);
         $apiKey = trim((string) ($integration?->api_key ?: config('ai_gateway.yunwu_api_key')));
 
-        $requestedModel = trim((string) ($input['model'] ?? ''));
-        $configuredPlanModel = trim((string) config('ai_gateway.video_workbench_plan_model', ''));
-        $model = $requestedModel !== ''
-            ? $requestedModel
-            : ($configuredPlanModel !== ''
-                ? $configuredPlanModel
-                : trim((string) ($integration?->model ?: config('ai_gateway.default_chat_model', 'gpt-5.5'))));
-        $fallbackModel = trim((string) config('ai_gateway.video_workbench_plan_fallback_model', 'gemini-2.5-pro'));
+        $model = $integration->model;
         $minimum = app(YunwuBilling::class)->minimumCharge('chat', $model);
         $balance = (float) (UserWallet::query()->whereKey($user->id)->value('balance') ?? 0);
         if ($balance < $minimum) {
@@ -47,8 +40,8 @@ class VideoWorkbenchPlanningService
         $shotBudget = $this->estimateShotBudget((string) $input['script']);
         $batchSize = max(2, (int) config('ai_gateway.video_workbench_plan_batch_size', 5));
         $planned = count($segments) > $batchSize
-            ? $this->generateBatchedPlan($apiKey, $url, $model, $fallbackModel, $input, $segments, $batchSize, $shotBudget)
-            : $this->generateSinglePlan($apiKey, $url, $model, $fallbackModel, $input, $shotBudget);
+            ? $this->generateBatchedPlan($apiKey, $url, $model, $input, $segments, $batchSize, $shotBudget)
+            : $this->generateSinglePlan($apiKey, $url, $model, $input, $shotBudget);
 
         $result = $planned['result'];
         if (! is_array($result['assets'] ?? null) || $result['shots'] === []) {
@@ -79,7 +72,7 @@ class VideoWorkbenchPlanningService
         return $result + ['model' => $usedModel, 'billing' => $billing + ['charged' => $amount]];
     }
 
-    private function generateSinglePlan(string $apiKey, string $url, string $model, string $fallbackModel, array $input, int $shotBudget): array
+    private function generateSinglePlan(string $apiKey, string $url, string $model, array $input, int $shotBudget): array
     {
         $requested = [
             'mode' => $input['mode'],
@@ -90,7 +83,7 @@ class VideoWorkbenchPlanningService
             'target_shot_count' => $shotBudget,
             'shot_length_policy' => '按场景演绎和实际对话时长拆成生产镜头，不按句子拆分；一个镜头可包含同一场景同一小段剧情中的连续台词、反应、小动作和轻微运镜，时长必须 4-10 秒；超过 10 秒再拆，低于 4 秒的半句、停顿、反应必须合并进相邻镜头。',
         ];
-        $plan = $this->requestPlanJsonWithFallback($apiKey, $url, $model, $fallbackModel, $this->systemPrompt(), $requested);
+        $plan = $this->requestPlanJson($apiKey, $url, $model, $this->systemPrompt(), $requested);
         if (! is_array($plan['decoded']['assets'] ?? null) || empty($plan['decoded']['shots']) || ! is_array($plan['decoded']['shots'])) {
             throw new RuntimeException('AI 返回的脚本规划不完整，请重新拆解；本次不会扣费。');
         }
@@ -106,13 +99,12 @@ class VideoWorkbenchPlanningService
         string $apiKey,
         string $url,
         string $model,
-        string $fallbackModel,
         array $input,
         array $segments,
         int $batchSize,
         int $shotBudget
     ): array {
-        $globalPlan = $this->requestPlanJsonWithFallback($apiKey, $url, $model, $fallbackModel, $this->globalPlanPrompt(), [
+        $globalPlan = $this->requestPlanJson($apiKey, $url, $model, $this->globalPlanPrompt(), [
             'mode' => 'global_plan',
             'title' => $input['title'] ?? '',
             'complete_script_segments' => $segments,
@@ -155,7 +147,7 @@ class VideoWorkbenchPlanningService
             $end = (int) array_key_last($chunk) + 1;
             $chunkLength = array_sum(array_map(fn ($segment) => mb_strlen((string) $segment), $chunk));
             $chunkBudget = max(1, (int) round($shotBudget * ($chunkLength / $totalLength)));
-            $batch = $this->requestPlanJsonWithFallback($apiKey, $url, $model, $fallbackModel, $this->shotBatchPrompt(), [
+            $batch = $this->requestPlanJson($apiKey, $url, $model, $this->shotBatchPrompt(), [
                 'mode' => 'shot_batch',
                 'title' => $input['title'] ?? '',
                 'complete_script_segments' => $segments,
@@ -235,83 +227,20 @@ class VideoWorkbenchPlanningService
         ];
     }
 
-    private function requestPlanJsonWithFallback(string $apiKey, string $url, string $model, string $fallbackModel, string $systemPrompt, array $input): array
+    private function requestPlanJson(string $apiKey, string $url, string $model, string $systemPrompt, array $input): array
     {
-        $usedModel = $model;
         try {
-            $endpoint = $this->chatEndpointForModel($model, $apiKey, $url);
-            if (trim($endpoint['api_key']) === '') {
-                throw new RuntimeException('AI 脚本拆解服务暂时不可用，请联系管理员配置当前模型 API。');
-            }
-            $response = $this->requestPlan($endpoint['api_key'], $endpoint['url'], $model, $systemPrompt, $input);
-        } catch (ConnectionException $exception) {
-            if ($fallbackModel === '' || $fallbackModel === $model) {
-                throw new RuntimeException('AI 脚本拆解连接超时，请稍后重试；本次不会扣费。');
-            }
-            Log::warning('video_workbench_plan_primary_timeout_retry_fallback', [
-                'model' => $model,
-                'fallback_model' => $fallbackModel,
-                'mode' => $input['mode'] ?? '',
-                'message' => $exception->getMessage(),
-            ]);
-            $fallbackEndpoint = $this->chatEndpointForModel($fallbackModel, $apiKey, $url);
-            if (trim($fallbackEndpoint['api_key']) === '') {
-                throw new RuntimeException('AI 脚本拆解服务暂时不可用，请联系管理员配置备用模型 API。');
-            }
-            try {
-                $response = $this->requestPlan($fallbackEndpoint['api_key'], $fallbackEndpoint['url'], $fallbackModel, $systemPrompt, $input);
-            } catch (ConnectionException $fallbackException) {
-                Log::warning('video_workbench_plan_fallback_timeout', [
-                    'model' => $fallbackModel,
-                    'mode' => $input['mode'] ?? '',
-                    'message' => $fallbackException->getMessage(),
-                ]);
-                throw new RuntimeException('AI 脚本拆解服务连接不稳定，请稍后重试；本次不会扣费。');
-            }
-            $usedModel = $fallbackModel;
+            $response = $this->requestPlan($apiKey, $url, $model, $systemPrompt, $input);
+        } catch (ConnectionException) {
+            throw new RuntimeException('AI 脚本拆解连接超时，请稍后重试；本次不会扣费。');
         }
-
-        if (! $response->successful()) {
-            if (in_array($response->status(), [408, 429, 500, 502, 503, 504], true) && $fallbackModel !== '' && $fallbackModel !== $model) {
-                Log::warning('video_workbench_plan_primary_failed_retry_fallback', [
-                    'model' => $model,
-                    'fallback_model' => $fallbackModel,
-                    'mode' => $input['mode'] ?? '',
-                    'status' => $response->status(),
-                ]);
-                $fallbackEndpoint = $this->chatEndpointForModel($fallbackModel, $apiKey, $url);
-                if (trim($fallbackEndpoint['api_key']) === '') {
-                    throw new RuntimeException('AI 脚本拆解服务暂时不可用，请联系管理员配置备用模型 API。');
-                }
-                try {
-                    $response = $this->requestPlan($fallbackEndpoint['api_key'], $fallbackEndpoint['url'], $fallbackModel, $systemPrompt, $input);
-                } catch (ConnectionException $fallbackException) {
-                    Log::warning('video_workbench_plan_fallback_timeout', [
-                        'model' => $fallbackModel,
-                        'mode' => $input['mode'] ?? '',
-                        'message' => $fallbackException->getMessage(),
-                    ]);
-                    throw new RuntimeException('AI 脚本拆解服务连接不稳定，请稍后重试；本次不会扣费。');
-                }
-                $usedModel = $fallbackModel;
-            }
-            if (! $response->successful()) {
-                throw new RuntimeException('AI 脚本拆解失败，请稍后重试；本次不会扣费。');
-            }
-        }
-
+        if (!$response->successful()) throw new RuntimeException('AI 脚本拆解失败，请稍后重试；本次不会扣费。');
         $body = $response->json() ?: [];
-        $raw = preg_replace('/^```(?:json)?\s*|\s*```$/u', '', trim((string) data_get($body, 'choices.0.message.content', '')));
+        $raw = preg_replace('/^\x60\x60\x60(?:json)?\\s*|\\s*\x60\x60\x60$/u', '', trim((string) data_get($body, 'choices.0.message.content', '')));
         $decoded = json_decode((string) $raw, true);
-        if (! is_array($decoded)) {
-            throw new RuntimeException('AI 返回的脚本规划不是有效 JSON；本次不会扣费。');
-        }
-
-        return [
-            'decoded' => $decoded,
-            'model' => $usedModel,
-            'billing' => app(YunwuBilling::class)->chat($usedModel, (array) ($body['usage'] ?? []), $body),
-        ];
+        if (!is_array($decoded)) throw new RuntimeException('AI 返回的脚本规划不是有效 JSON；本次不会扣费。');
+        return ['decoded' => $decoded, 'model' => $model,
+            'billing' => app(YunwuBilling::class)->chat($model, (array) ($body['usage'] ?? []), $body)];
     }
 
     private function requestPlan(string $apiKey, string $url, string $model, string $systemPrompt, array $input)
@@ -327,31 +256,7 @@ class VideoWorkbenchPlanningService
         ]);
     }
 
-    /**
-     * @return array{api_key: string, url: string}
-     */
-    private function chatEndpointForModel(string $model, string $defaultApiKey, string $defaultUrl): array
-    {
-        $deepseekModel = trim((string) config('ai_gateway.deepseek_chat_model', 'deepseek-chat'));
-        $deepseekKey = trim((string) config('ai_gateway.deepseek_api_key', ''));
-        if ($deepseekKey !== '' && in_array($model, array_filter([$deepseekModel, 'deepseek-chat', 'deepseek-reasoner']), true)) {
-            return [
-                'api_key' => $deepseekKey,
-                'url' => rtrim((string) config('ai_gateway.deepseek_base_url', 'https://api.deepseek.com/v1'), '/').'/chat/completions',
-            ];
-        }
 
-        $minimaxModel = trim((string) config('ai_gateway.minimax_chat_model', 'MiniMax-M2.7'));
-        $minimaxKey = trim((string) config('ai_gateway.minimax_api_key', ''));
-        if ($minimaxKey !== '' && in_array($model, array_filter([$minimaxModel, 'MiniMax-M2.7']), true)) {
-            return [
-                'api_key' => $minimaxKey,
-                'url' => rtrim((string) config('ai_gateway.minimax_base_url', 'https://api.minimaxi.com/v1'), '/').'/chat/completions',
-            ];
-        }
-
-        return ['api_key' => $defaultApiKey, 'url' => $defaultUrl];
-    }
 
     private function splitScriptSegments(string $script): array
     {

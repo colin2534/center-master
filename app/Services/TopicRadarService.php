@@ -174,11 +174,8 @@ class TopicRadarService
                 return;
             }
 
-            $relevant = $persisted->filter(function (TopicRadarDiscovery $discovery) use ($rule): bool {
-                $relevance = data_get($this->scorer->score($discovery, $rule), 'components.relevance');
-
-                return $relevance === null || (float) $relevance > 0;
-            })->values();
+            // Keep all retrieved works available for inspection, even when keywords do not match literally.
+            $relevant = $persisted->values();
 
             $scored = $this->executePipelineStep($run, 'score', $relevant->count(), function () use ($rule, $relevant): Collection {
                 return $relevant->map(fn (TopicRadarDiscovery $discovery) => $this->scorer->score($discovery, $rule));
@@ -448,6 +445,8 @@ class TopicRadarService
         $step = $this->startStep($run, $stepKey, $source === 'hot_lists' || $source === 'tracked_accounts' ? 1 : $keywords->count());
         $requestCount = 0;
         $discoveries = [];
+        $searchErrors = 0;
+        $expanded = [];
 
         try {
             if ($source === 'hot_lists') {
@@ -457,27 +456,49 @@ class TopicRadarService
                 $requestCount = 1;
                 $discoveries = $this->storedDiscoveryProvider->trackedSources($rule);
             } else {
-                foreach ($keywords as $keyword) {
+                $queue = $keywords->values()->all();
+                $seen = collect($queue)->pluck('keyword')->map(fn ($value) => mb_strtolower(trim((string) $value)))->all();
+                for ($index = 0; $index < count($queue); $index++) {
+                    $keyword = $queue[$index];
                     $requestCount++;
-                    $result = $this->activeDiscoveryProvider->search($rule, $keyword, $source);
-                    array_push($discoveries, ...($result['discoveries'] ?? []));
+                    try {
+                        $result = $this->activeDiscoveryProvider->search($rule, $keyword, $source);
+                    } catch (Throwable) {
+                        $searchErrors++;
+                        continue;
+                    }
+                    foreach ($result['discoveries'] ?? [] as $discovery) {
+                        $discovery['raw']['search_keyword'] = $keyword->keyword;
+                        $discoveries[] = $discovery;
+                    }
                     $this->keywordService->recordSuggestions(
                         $rule,
                         $result['suggested_keywords'] ?? [],
                         'platform_suggestion',
                         ['platform' => $source],
                     );
+                    foreach ($result['suggested_keywords'] ?? [] as $suggestion) {
+                        $suggestion = trim((string) $suggestion);
+                        if ($suggestion === '' || in_array(mb_strtolower($suggestion), $seen, true) || count($expanded) >= 2) continue;
+                        if (collect($rule->excluded_keywords ?: [])->contains(fn ($word) => $word !== '' && mb_stripos($suggestion, $word) !== false)) continue;
+                        $seen[] = mb_strtolower($suggestion);
+                        $expanded[] = $suggestion;
+                        $queue[] = new TopicRadarKeyword(['keyword' => $suggestion]);
+                    }
                 }
             }
 
             $costPerRequest = (float) config("topic_radar.discovery.costs.{$source}", 0);
             $step->forceFill([
-                'status' => 'completed',
+                'status' => $searchErrors === $requestCount && $requestCount > 0 ? 'failed' : 'completed',
                 'output_count' => count($discoveries),
+                'error_count' => $searchErrors,
+                'error_message' => $searchErrors > 0 ? '部分关键词搜索失败，已保留成功结果。' : null,
                 'cost' => round($requestCount * $costPerRequest, 6),
                 'metadata' => [
                     'request_count' => $requestCount,
                     'cost_per_request' => $costPerRequest,
+                    'expanded_keywords' => $expanded,
                 ],
                 'finished_at' => now(),
             ])->save();
@@ -601,7 +622,7 @@ class TopicRadarService
     private function completeRun(TopicRadarRun $run, TopicRadarRule $rule, int $candidateCount, int $topicCount): void
     {
         $sourceSteps = $run->steps()->whereIn('step_key', array_keys(self::SOURCE_STEPS))->get();
-        $failedSources = $sourceSteps->where('status', 'failed')->count();
+        $failedSources = $sourceSteps->filter(fn ($step) => $step->status === 'failed' || (int) $step->error_count > 0)->count();
         $successfulSources = $sourceSteps->where('status', 'completed')->count();
         $status = $failedSources === 0
             ? 'completed'
@@ -609,12 +630,6 @@ class TopicRadarService
         $scannedCount = TopicRadarDiscovery::query()
             ->where('user_id', $rule->user_id)
             ->where('topic_radar_rule_id', $rule->id)
-            ->get()
-            ->filter(function (TopicRadarDiscovery $discovery) use ($rule): bool {
-                $relevance = data_get($this->scorer->score($discovery, $rule), 'components.relevance');
-
-                return $relevance === null || (float) $relevance > 0;
-            })
             ->count();
 
         $run->forceFill([
@@ -684,7 +699,6 @@ class TopicRadarService
     {
         $topicQuery = TopicRadarTopic::query()
             ->where('user_id', $userId)
-            ->where('scores->components->relevance', '>', 0)
             ->with(['rule:id,name,recommended_formats', 'discoveries' => fn ($query) => $query->orderByDesc('topic_radar_discoveries.last_seen_at')])
             ->latest('total_score')
             ->latest('last_seen_at');
@@ -720,6 +734,22 @@ class TopicRadarService
                 ->latest('id')
                 ->get(),
             'candidates' => $visibleCandidates->all(),
+            'discoveries' => TopicRadarDiscovery::query()
+                ->where('user_id', $userId)
+                ->with('rule:id,name')
+                ->latest('last_seen_at')
+                ->limit(1000)
+                ->get()
+                ->map(fn (TopicRadarDiscovery $item) => [
+                    'id' => $item->id, 'rule_id' => $item->topic_radar_rule_id,
+                    'rule_name' => $item->rule?->name, 'title' => $item->title,
+                    'summary' => $item->summary, 'source_platform' => $item->source_platform,
+                    'source_type' => $item->source_type, 'source_url' => $item->source_url,
+                    'search_keyword' => data_get($item->raw_snapshot, 'search_keyword'),
+                    'author_name' => $item->author_name, 'metrics' => $item->metrics,
+                    'published_at' => $item->published_at?->toDateTimeString(),
+                    'last_seen_at' => $item->last_seen_at?->toDateTimeString(),
+                ])->all(),
             'stats' => [
                 'today_candidates' => TopicRadarTopic::query()->where('user_id', $userId)->where('scores->components->relevance', '>', 0)->where('last_seen_at', '>=', $today)->count(),
                 'priority_candidates' => TopicRadarTopic::query()->where('user_id', $userId)->where('scores->components->relevance', '>', 0)->where('total_score', '>=', 55)->whereNotIn('status', ['irrelevant'])->count(),

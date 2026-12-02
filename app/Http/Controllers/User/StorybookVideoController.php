@@ -601,8 +601,8 @@ class StorybookVideoController extends Controller
             'reference_audios.*' => 'string',
             'prompt' => 'required|string|min:5|max:5000',
             'aspect_ratio' => 'nullable|in:16:9,9:16,1:1',
-            'duration' => 'nullable|integer|min:2|max:15',
-            'resolution' => 'nullable|in:720p,1080p,720P,768p,768P,1080P,2K,4K',
+            'duration' => 'nullable|integer|min:2|max:30',
+            'resolution' => 'nullable|in:480p,720p,1080p,720P,768p,768P,1080P,2K,4K',
             'audio' => 'nullable|boolean',
         ], [
             'prompt.required' => 'Please fill in the animation prompt first.',
@@ -655,12 +655,16 @@ class StorybookVideoController extends Controller
                     'filename_prefix' => 'video/h3_storybook_'.$request->user()->id,
                 ];
                 $h3Task = $useReferencePipeline
-                    ? app(H3ComfyVideoService::class)->submitReferenceToVideo($h3Input)
-                    : app(H3ComfyVideoService::class)->submitImageToVideo($h3Input);
+                    ? app(H3ComfyVideoService::class)->withRoute($modelConfig)->submitReferenceToVideo($h3Input)
+                    : app(H3ComfyVideoService::class)->withRoute($modelConfig)->submitImageToVideo($h3Input);
                 $rawTaskId = trim((string) ($h3Task['raw_task_id'] ?? $h3Task['task_id'] ?? ''));
                 if ($rawTaskId === '') {
                     throw new RuntimeException('H3 video task submitted but no task ID was returned.');
                 }
+                \App\Models\AiVideoTaskRoute::updateOrCreate(
+                    ['user_id' => (int) $request->user()->id, 'task_id' => $this->encodeVideoTaskId('h3_comfy', $rawTaskId)],
+                    ['config' => $modelConfig]
+                );
 
                 $billing = $this->chargeAnimatedShotVideo((int) $request->user()->id, $shotCost, $modelConfig['model'], $clientBusinessId, [
                     'provider' => $modelConfig['provider'],
@@ -700,7 +704,10 @@ class StorybookVideoController extends Controller
             $submitRequest = $adapter->buildSubmitRequest($modelConfig, [
                 'prompt' => trim((string) $validated['prompt']),
                 'first_frame_url' => $normalizedFirstFrame,
-                'reference_images' => array_values(array_filter(array_map('strval', (array) ($validated['reference_images'] ?? [])))) ?: [$normalizedFirstFrame],
+                'reference_images' => array_values(array_filter(array_map('strval', (array) ($validated['reference_images'] ?? [])))) ?: [$imageUrl],
+                'reference_videos' => array_map(fn ($source) => $modelConfig['provider'] === 'fenglang'
+                    ? app(\App\Services\Media\PublicVideoReference::class)->resolve($source) : $source,
+                    array_values((array) ($validated['reference_videos'] ?? []))),
                 'reference_audios' => array_map(
                     fn (string $source): string => $this->resolveVideoAudioInput($source, (string) $modelConfig['provider'], $modelConfig),
                     array_values(array_filter(array_map('strval', (array) ($validated['reference_audios'] ?? []))))
@@ -708,7 +715,7 @@ class StorybookVideoController extends Controller
                 'aspect_ratio' => $videoAspectRatio,
                 'resolution' => $resolution,
                 'duration' => (int) ($validated['duration'] ?? 5),
-                'audio' => false,
+                'audio' => (bool) ($validated['audio'] ?? false),
             ], fn (string $source, string $transport): string => $this->resolveVideoImageInput($source, $transport, $modelConfig['provider'], $modelConfig));
             if ($modelConfig['provider'] === 'apiz' && isset($submitRequest['payload']['params']) && is_array($submitRequest['payload']['params'])) {
                 $submitRequest['payload']['params']['client_business_id'] = $clientBusinessId;
@@ -737,8 +744,17 @@ class StorybookVideoController extends Controller
             }
 
             $data = $response->json();
+            if (($data['success'] ?? true) === false) {
+                throw new RuntimeException('视频上游拒绝提交：'.(string) ($data['code'] ?? 'UNKNOWN'));
+            }
             $taskId = $adapter->extractTaskId($data, $modelConfig);
             $videoUrl = $adapter->extractVideoUrl($data, $modelConfig);
+            if ($taskId !== '') {
+                \App\Models\AiVideoTaskRoute::updateOrCreate(
+                    ['user_id' => (int) $request->user()->id, 'task_id' => $this->encodeVideoTaskId($modelConfig['provider'], $taskId)],
+                    ['config' => $modelConfig]
+                );
+            }
             $billing = $this->chargeAnimatedShotVideo((int) $request->user()->id, $shotCost, $modelConfig['model'], $clientBusinessId, [
                 'provider' => $modelConfig['provider'],
                 'duration' => (int) ($validated['duration'] ?? 5),
@@ -804,44 +820,7 @@ class StorybookVideoController extends Controller
 
     public function animatedShotStatus(string $taskId): JsonResponse
     {
-        try {
-            [$provider, $rawTaskId] = $this->decodeVideoTaskId($taskId);
-            if ($provider === 'h3_comfy') {
-                $data = app(H3ComfyVideoService::class)->status($rawTaskId);
-                $data['provider'] = $provider;
-                $data['raw_task_id'] = $rawTaskId;
-                $data['task_id'] = $taskId;
-
-                return response()->json([
-                    'code' => 200,
-                    'msg' => 'success',
-                    'data' => $data,
-                ]);
-            }
-
-            $response = $provider === 'yunwu'
-                ? $this->yunwuHttp()->get($this->yunwuUrl('/video/generations/'.rawurlencode($rawTaskId)))
-                : $this->toapisHttp()->get($this->toapisUrl('/videos/generations/'.rawurlencode($rawTaskId)));
-
-            if (!$response->successful()) {
-                throw new RuntimeException($this->upstreamErrorMessage($this->responseJson($response), $response->body(), 'Animation task query failed'));
-            }
-
-            $data = $this->normalizeVideoTask($this->responseJson($response));
-            $data['provider'] = $provider;
-            $data['raw_task_id'] = $rawTaskId;
-            $data['task_id'] = $taskId;
-
-            return response()->json([
-                'code' => 200,
-                'msg' => 'success',
-                'data' => $data,
-            ]);
-        } catch (Throwable $e) {
-            Log::warning('Animated storybook video status check failed', ['message' => $e->getMessage()]);
-
-            return response()->json(['code' => 500, 'msg' => $this->formatAnimatedShotError($e)], 500);
-        }
+        return $this->animatedShotStatusWithConfig(request()->merge(['task_id' => $taskId]));
     }
 
     public function animatedShotStatusWithConfig(Request $request): JsonResponse
@@ -851,17 +830,32 @@ class StorybookVideoController extends Controller
             'model' => 'nullable|string|max:80',
             'model_config' => 'nullable|array',
         ]);
+        $taskCandidates = array_merge([$validated['task_id']], array_map(
+            fn ($provider) => $this->encodeVideoTaskId($provider, $validated['task_id']),
+            ['h3_comfy', 'fenglang', 'youkou', 'toapis', 'apiz', 'yunwu']));
+        $snapshot = \App\Models\AiVideoTaskRoute::where('user_id', $request->user()->id)
+            ->whereIn('task_id', $taskCandidates)->first();
+        if (!$snapshot && \App\Models\AiVideoTaskRoute::whereIn('task_id', $taskCandidates)->exists()) {
+            return response()->json(['code' => 403, 'msg' => '无权查询该任务。'], 403);
+        }
 
         try {
             $model = (string) ($validated['model'] ?? config('ai_gateway.default_video_model', 'pixverse-video'));
             $adapter = app(WorkbenchVideoModelAdapter::class);
-            $modelConfig = $this->resolveWorkbenchVideoConfig($validated['model_config'] ?? [], $model);
+            [$encodedProvider, $rawTaskId] = $this->decodeVideoTaskId($validated['task_id']);
+            $modelConfig = $snapshot?->config;
+            if (!$modelConfig) {
+                // Historical tasks keep their original provider, never the new category default.
+                $originalProvider = (string) data_get($validated, 'model_config.provider', $encodedProvider);
+                $modelConfig = app(WorkbenchVideoModelAdapter::class)->normalizeConfig(
+                    $this->defaultWorkbenchVideoConfig($originalProvider, $model), $model);
+            }
             if ($modelConfig['provider'] === 'h3_comfy') {
                 [$provider, $rawTaskId] = $this->decodeVideoTaskId(trim((string) $validated['task_id']));
                 if ($provider !== 'h3_comfy') {
                     $rawTaskId = trim((string) $validated['task_id']);
                 }
-                $data = app(H3ComfyVideoService::class)->status($rawTaskId);
+                $data = app(H3ComfyVideoService::class)->withRoute($modelConfig)->status($rawTaskId);
                 $data['provider'] = 'h3_comfy';
                 $data['raw_task_id'] = $rawTaskId;
                 $data['task_id'] = $this->encodeVideoTaskId('h3_comfy', $rawTaskId);
@@ -872,7 +866,7 @@ class StorybookVideoController extends Controller
                     'data' => $data,
                 ]);
             }
-            $statusRequest = $adapter->buildStatusRequest($modelConfig, trim((string) $validated['task_id']));
+            $statusRequest = $adapter->buildStatusRequest($modelConfig, $rawTaskId);
 
             $http = $this->videoWorkbenchHttp($statusRequest);
             $response = strtolower((string) ($statusRequest['method'] ?? 'get')) === 'post'
@@ -1287,34 +1281,9 @@ class StorybookVideoController extends Controller
 
     private function animatedStoryPlanApiConfig(): array
     {
-        $provider = trim((string) config('ai_gateway.storybook_plan_provider', ''));
-        $model = trim((string) config('ai_gateway.storybook_plan_model', config('ai_gateway.default_chat_model', 'gpt-5.6-sol')));
-        $integrationQuery = AiApiIntegration::query()
-            ->where('category', AiApiIntegration::CATEGORY_CHAT)
-            ->where('enabled', true);
-        if ($provider !== '') {
-            $integrationQuery->where('provider', $provider);
-        }
-        if ($model !== '') {
-            $integrationQuery->where('model', $model);
-        }
-        $integration = $integrationQuery->orderByDesc('is_default')->latest('updated_at')->first()
-            ?? AiApiIntegration::defaultFor(AiApiIntegration::CATEGORY_CHAT);
-        if ($model === '') {
-            $model = trim((string) ($integration?->model ?? config('ai_gateway.default_chat_model', 'gpt-5.5')));
-        }
-
-        $api = [
-            'base_url' => trim((string) ($integration?->base_url ?? config('ai_gateway.yunwu_base_url', 'https://api.openlux.ai/v1'))),
-            'api_key' => trim((string) ($integration?->api_key ?? config('ai_gateway.yunwu_api_key', ''))),
-            'model' => $model,
-            'path' => trim((string) ($integration?->endpoint_path ?? '/chat/completions')),
-        ];
-        if ($api['base_url'] === '' || $api['api_key'] === '' || $api['model'] === '') {
-            throw new RuntimeException('后台默认 Chat 接口未配置完整');
-        }
-
-        return $api;
+        $integration = AiApiIntegration::requireDefault(AiApiIntegration::CATEGORY_CHAT);
+        return ['base_url' => $integration->base_url, 'api_key' => $integration->api_key,
+            'model' => $integration->model, 'path' => $integration->endpoint_path ?: '/chat/completions'];
     }
 
     private function requestAnimatedStoryPlanJson(array $api, array $messages, int $maxTokens, bool $retry = true): array
@@ -1526,10 +1495,10 @@ class StorybookVideoController extends Controller
             throw new RuntimeException('单次最多支持 60 个分镜');
         }
 
-        $integration = AiApiIntegration::defaultFor(AiApiIntegration::CATEGORY_CHAT);
+        $integration = AiApiIntegration::requireDefault(AiApiIntegration::CATEGORY_CHAT);
         $baseUrl = trim((string) ($integration?->base_url ?? config('ai_gateway.yunwu_base_url', 'https://api.openlux.ai/v1')));
         $apiKey = trim((string) ($integration?->api_key ?? config('ai_gateway.yunwu_api_key', '')));
-        $model = trim((string) config('ai_gateway.storybook_plan_model', 'gpt-5.6-luna'));
+        $model = $integration->model;
         if ($model === '') {
             $model = trim((string) ($integration?->model ?? config('ai_gateway.default_chat_model', 'gpt-5.5')));
         }
@@ -1695,6 +1664,9 @@ class StorybookVideoController extends Controller
     private function formatAnimatedShotError(Throwable $exception): string
     {
         $rawMessage = $exception->getMessage();
+        if (str_starts_with($rawMessage, '丰浪参考素材必须') || str_contains($rawMessage, '尚未配置有效的默认接入')) {
+            return $rawMessage;
+        }
         $message = Str::lower($rawMessage);
 
         if (
@@ -2170,7 +2142,7 @@ class StorybookVideoController extends Controller
 
     private function videoProvider(string $model): string
     {
-        foreach ((array) config('ai_gateway.model_catalog', []) as $item) {
+        foreach ((array) \App\Services\AiGateway\AiCategoryCatalog::models() as $item) {
             if (($item['model'] ?? '') === $model && ($item['type'] ?? '') === 'video') {
                 return (string) ($item['provider'] ?? 'yunwu');
             }
@@ -2182,23 +2154,28 @@ class StorybookVideoController extends Controller
     private function resolveWorkbenchVideoConfig(mixed $input, string $model): array
     {
         $input = is_array($input) ? $input : [];
-        $provider = trim((string) ($input['provider'] ?? '')) ?: $this->videoProvider($model);
-        $defaults = $this->defaultWorkbenchVideoConfig($provider, $model);
-
-        foreach ($input as $key => $value) {
-            if ($value === null || $value === '') {
-                continue;
-            }
-            $defaults[$key] = $value;
+        $local = $model === 'minimax-h3-comfy' || ($input['provider'] ?? '') === 'h3_comfy';
+        $integration = AiApiIntegration::requireDefault($local ? 'video_local' : 'video_cloud');
+        $config = ['provider' => $integration->provider, 'base_url' => $integration->base_url,
+            'api_key' => (string) $integration->api_key, 'model' => $integration->model];
+        if ($local) {
+            $config += ['auth_type' => filled($integration->api_key) ? 'bearer' : 'none',
+                'transport' => str_starts_with((string) $integration->endpoint_path, '/v1/video/') ? 'h3_pipeline' : 'comfy',
+                'submit_path' => '/prompt', 'query_path' => '/history/{task_id}'];
+        } elseif (filled($integration->endpoint_path)) {
+            $config['submit_path'] = $integration->endpoint_path;
         }
-
-        return app(WorkbenchVideoModelAdapter::class)->normalizeConfig($defaults, $model);
+        return app(WorkbenchVideoModelAdapter::class)->normalizeConfig($config, $integration->model);
     }
 
     private function defaultWorkbenchVideoConfig(string $provider, string $model): array
     {
         $provider = trim($provider) ?: 'yunwu';
-        $integration = $this->defaultApiIntegration(AiApiIntegration::CATEGORY_VIDEO);
+        $integration = AiApiIntegration::query()->where('provider', $provider)->first();
+        if ($provider === 'fenglang' && $integration) {
+            return ['provider' => $provider, 'base_url' => $integration->base_url,
+                'api_key' => $integration->api_key, 'model' => $model];
+        }
         $baseUrl = match ($provider) {
             'apiz' => (string) config('ai_gateway.apiz_base_url', 'https://api.apiz.ai'),
             'h3_comfy' => (string) config('services.h3_comfy.base_url', ''),
@@ -2437,6 +2414,7 @@ class StorybookVideoController extends Controller
 
     private function resolveVideoImageInput(string $source, string $transport, string $provider, ?array $modelConfig = null): string
     {
+        if ($provider === 'fenglang') return app(\App\Services\Media\PublicVideoReference::class)->resolve($source);
         $transport = trim($transport) ?: 'auto';
         if ($transport === 'auto') {
             $transport = match ($provider) {
@@ -2492,7 +2470,7 @@ class StorybookVideoController extends Controller
 
     private function decodeVideoTaskId(string $taskId): array
     {
-        foreach (['h3_comfy', 'yunwu', 'toapis', 'apiz', 'youkou'] as $provider) {
+        foreach (['h3_comfy', 'fenglang', 'yunwu', 'toapis', 'apiz', 'youkou'] as $provider) {
             $prefix = $provider.'_';
             if (!str_starts_with($taskId, $prefix)) {
                 continue;
@@ -2507,31 +2485,7 @@ class StorybookVideoController extends Controller
         return ['toapis', $taskId];
     }
 
-    private function yunwuApiKey(): string
-    {
-        $integration = $this->defaultApiIntegration(AiApiIntegration::CATEGORY_VIDEO);
-        $apiKey = trim((string) ($integration?->api_key ?: config('ai_gateway.yunwu_api_key', '')));
-        if ($apiKey === '') {
-            throw new RuntimeException('YUNWU_API_KEY is not configured.');
-        }
 
-        return $apiKey;
-    }
-
-    private function yunwuHttp(): PendingRequest
-    {
-        return Http::connectTimeout(30)
-            ->timeout(300)
-            ->withToken($this->yunwuApiKey());
-    }
-
-    private function yunwuUrl(string $path): string
-    {
-        $integration = $this->defaultApiIntegration(AiApiIntegration::CATEGORY_VIDEO);
-        $baseUrl = (string) ($integration?->base_url ?: config('ai_gateway.yunwu_base_url', 'https://api.openlux.ai/v1'));
-
-        return rtrim($baseUrl, '/').'/'.ltrim($path, '/');
-    }
 
     private function yunwuVideoImageInput(string $source): string
     {
@@ -2703,6 +2657,7 @@ class StorybookVideoController extends Controller
 
     private function resolveVideoAudioInput(string $source, string $provider, ?array $modelConfig = null): string
     {
+        if ($provider === 'fenglang') return app(\App\Services\Media\PublicVideoReference::class)->resolve($source);
         if ($provider !== 'youkou') {
             return $source;
         }
@@ -3800,11 +3755,7 @@ ASS;
 
     private function defaultApiIntegration(string $category): ?AiApiIntegration
     {
-        try {
-            return AiApiIntegration::defaultFor($category);
-        } catch (Throwable) {
-            return null;
-        }
+        return AiApiIntegration::requireDefault($category);
     }
 
     private function ffconcatPath(string $path): string

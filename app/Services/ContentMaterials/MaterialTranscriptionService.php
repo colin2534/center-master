@@ -20,9 +20,7 @@ class MaterialTranscriptionService
             @set_time_limit(0);
         }
 
-        if (trim((string) config('voice_clone.api_key', '')) === '') {
-            throw new RuntimeException('转录服务当前不可用，请联系开发者完成配置。');
-        }
+        \App\Models\AiApiIntegration::requireDefault('asr');
 
         $workDir = storage_path('app/transcription-tmp');
         if (!is_dir($workDir) && !mkdir($workDir, 0775, true) && !is_dir($workDir)) {
@@ -60,18 +58,7 @@ class MaterialTranscriptionService
                 }
             }
 
-            $response = $this->http()
-                ->attach('audio', fopen($audio, 'r'), 'material.mp3')
-                ->post($this->url((string) env('VOICE_CLONE_ASR_PATH', '/v1/asr')), [
-                    'language' => null,
-                    'ignore_timestamps' => false,
-                ]);
-
-            if (!$response->successful()) {
-                throw new RuntimeException('口播转录暂时未完成，请稍后重试。');
-            }
-
-            $data = $response->json() ?: [];
+            $data = app(\App\Services\Audio\AliyunAsrService::class)->transcribeFile($audio);
             $text = trim((string) ($data['text'] ?? ''));
             if ($text === '') {
                 throw new RuntimeException('未识别到可用口播内容，请检查原视频后重试。');
@@ -127,21 +114,6 @@ class MaterialTranscriptionService
         return $material->fresh();
     }
 
-    private function http()
-    {
-        $request = Http::connectTimeout((int) config('voice_clone.connect_timeout', 60))
-            ->timeout((int) config('voice_clone.timeout', 300))
-            ->withToken((string) config('voice_clone.api_key'));
-
-        $proxy = trim((string) config('voice_clone.proxy', ''));
-
-        return $proxy !== '' ? $request->withOptions(['proxy' => $proxy]) : $request;
-    }
-
-    private function url(string $path): string
-    {
-        return rtrim((string) config('voice_clone.base_url', 'https://api.fish.audio'), '/').'/'.ltrim($path, '/');
-    }
 
     private function downloadSourceAudio(ContentMaterial $material, string $audioPath): bool
     {

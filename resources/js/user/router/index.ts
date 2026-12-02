@@ -49,7 +49,7 @@ const router = createRouter({
         {
           path: 'assets/real-ip',
           name: 'RealIpAssets',
-          component: comingSoon,
+          component: () => import('../views/assets/RealIpAssets.vue'),
           meta: {
             title: '真人IP资产',
             description: '真人IP资产将用于存放人物定位、人设、经历、表达风格和案例素材，当前先预留入口。',

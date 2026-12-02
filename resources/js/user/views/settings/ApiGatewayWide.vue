@@ -28,87 +28,17 @@ onMounted(loadData);
 </script>
 
 <template>
-  <div class="min-h-full bg-[#f7f8fa] text-slate-950">
-    <div v-if="notice" class="fixed right-6 top-6 z-50 rounded-lg bg-slate-950 px-4 py-3 text-sm font-bold text-white shadow-xl">{{ notice }}</div>
-
-    <section class="border-b border-slate-200 bg-white">
-      <div class="mx-auto flex w-full max-w-[1480px] flex-col gap-6 px-5 py-9 lg:flex-row lg:items-end lg:justify-between lg:px-10">
-        <div>
-          <div class="flex items-center gap-2 text-sm font-black text-cyan-700"><Activity :size="17"/> AI 服务统一入口</div>
-          <h1 class="mt-3 text-3xl font-black tracking-normal md:text-4xl">模型中转</h1>
-          <p class="mt-3 max-w-3xl text-sm leading-7 text-slate-500 md:text-base">一个平台地址调用文本、图片、视频和音频模型。模型供应线路由平台统一管理，前端只呈现当前可用服务。</p>
-        </div>
-        <div class="flex flex-col gap-2 sm:flex-row">
-          <input v-model="newKeyName" class="min-w-[240px] rounded-lg border border-slate-300 bg-white px-4 py-3 text-sm outline-none focus:border-cyan-500" placeholder="新 Key 名称"/>
-          <button class="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-950 px-5 py-3 text-sm font-black text-white" @click="createKey"><Plus :size="18"/>生成 Key</button>
-        </div>
-      </div>
-    </section>
-
-    <section class="border-b border-slate-200 bg-[#f0fbfc]">
-      <div class="mx-auto grid w-full max-w-[1480px] gap-px overflow-hidden border-x border-slate-200 bg-slate-200 sm:grid-cols-2 lg:grid-cols-4">
-        <div class="bg-white p-5 lg:p-6"><div class="flex items-center gap-2 text-xs font-black text-slate-400"><Wallet :size="15"/>账户余额</div><div class="mt-2 text-2xl font-black">¥{{ Number(limit.balance||0).toFixed(2) }}</div></div>
-        <div class="bg-white p-5 lg:p-6"><div class="text-xs font-black text-slate-400">累计请求</div><div class="mt-2 text-2xl font-black">{{ summary.request_count||0 }}</div></div>
-        <div class="bg-white p-5 lg:p-6"><div class="text-xs font-black text-slate-400">图片请求</div><div class="mt-2 text-2xl font-black">{{ summary.image_count||0 }}</div></div>
-        <div class="bg-white p-5 lg:p-6"><div class="text-xs font-black text-slate-400">累计消费</div><div class="mt-2 text-2xl font-black">¥{{ Number(summary.billed_amount||0).toFixed(4) }}</div></div>
-      </div>
-    </section>
-
-    <main class="mx-auto w-full max-w-[1480px] px-5 py-10 lg:px-10">
-      <section class="grid gap-8 xl:grid-cols-[0.85fr_1.15fr]">
-        <div>
-          <div class="text-sm font-black text-cyan-700">接入配置</div>
-          <h2 class="mt-2 text-2xl font-black">复制一次，即可调用全部开放模型</h2>
-          <p class="mt-2 text-sm leading-6 text-slate-500">适用于本地插件、OpenClaw、Hermes 及兼容 OpenAI 接口的工具。</p>
-          <div class="mt-6 border-y border-slate-200">
-            <div class="flex flex-col gap-3 py-5 sm:flex-row sm:items-center">
-              <div class="min-w-0 flex-1"><div class="text-xs font-black text-slate-400">BASE URL</div><div class="mt-1 break-all font-mono text-sm">{{ baseUrl }}</div></div>
-              <button class="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-bold" @click="copyText(baseUrl,'Base URL 已复制')"><Copy :size="16"/>复制地址</button>
-            </div>
-          </div>
-          <div v-if="oneTimeKey" class="mt-4 border border-amber-200 bg-amber-50 p-4"><div class="flex items-center gap-2 text-sm font-black text-amber-900"><CheckCircle2 :size="17"/>新 Key 仅完整展示一次</div><div class="mt-3 flex flex-col gap-3 sm:flex-row"><code class="min-w-0 flex-1 break-all bg-white p-3 text-xs">{{ oneTimeKey }}</code><button class="rounded-lg bg-amber-500 px-4 py-2 text-sm font-black text-white" @click="copyText(oneTimeKey,'新 Key 已复制')">复制</button></div></div>
-        </div>
-
-        <div class="border border-slate-200 bg-white">
-          <div class="flex items-center justify-between border-b border-slate-200 px-5 py-4"><div><div class="font-black">API Key</div><div class="mt-1 text-xs text-slate-400">{{ keys.length }} 个接入凭证</div></div><KeyRound :size="21" class="text-cyan-700"/></div>
-          <div class="max-h-[390px] divide-y divide-slate-100 overflow-y-auto">
-            <div v-for="key in keys" :key="key.id" class="flex flex-col gap-4 p-5 md:flex-row md:items-center md:justify-between">
-              <div class="min-w-0"><div class="flex flex-wrap items-center gap-2 font-black">{{ key.name }}<span v-if="key.is_default" class="bg-cyan-50 px-2 py-0.5 text-xs text-cyan-700">默认</span><span class="px-2 py-0.5 text-xs" :class="key.status==='active'?'bg-emerald-50 text-emerald-700':'bg-slate-100 text-slate-500'">{{ key.status==='active'?'启用':'停用' }}</span></div><div class="mt-1 font-mono text-xs text-slate-400">{{ key.plain_key||key.key_prefix }}</div><div class="mt-1 text-xs text-slate-400">最后使用：{{ formatTime(key.last_used_at) }}</div></div>
-              <div class="flex flex-wrap gap-2">
-                <button class="border border-slate-200 p-2" title="复制" @click="copyKey(key)"><Copy :size="15"/></button>
-                <button class="border border-slate-200 p-2 disabled:opacity-30" title="设为默认" :disabled="key.is_default" @click="setDefaultKey(key)"><Star :size="15"/></button>
-                <button class="border border-slate-200 p-2" :title="key.status==='active'?'停用':'启用'" @click="toggleKey(key)"><Power :size="15"/></button>
-                <button class="border border-slate-200 p-2" title="重置" @click="resetKey(key)"><RefreshCw :size="15"/></button>
-                <button class="border border-red-100 p-2 text-red-600" title="删除" @click="deleteKey(key)"><Trash2 :size="15"/></button>
-              </div>
-            </div>
-            <div v-if="!keys.length&&!loading" class="p-8 text-center text-sm text-slate-400">暂无 API Key</div>
-          </div>
-        </div>
-      </section>
-
-      <section class="mt-12 border-y border-slate-200 py-10">
-        <div class="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-          <div><div class="text-sm font-black text-cyan-700">可用能力</div><h2 class="mt-2 text-2xl font-black">按任务选择模型</h2><p class="mt-2 text-sm text-slate-500">这里只显示后台已经开放的模型，不展示底层供应线路。</p></div>
-        </div>
-        <div class="mt-8 divide-y divide-slate-200 border-t border-slate-200">
-          <div v-for="group in groups" :key="group.type" class="grid gap-6 py-9 lg:grid-cols-[240px_1fr]">
-            <div>
-              <div class="flex items-center gap-3"><component :is="group.icon" :size="25" class="text-cyan-700"/><h3 class="text-xl font-black">{{ group.label }}</h3><span class="bg-slate-100 px-2 py-1 text-xs font-black text-slate-500">{{ group.items.length }}</span></div>
-              <p class="mt-3 text-sm leading-6 text-slate-500">{{ group.description }}</p>
-            </div>
-            <div v-if="group.items.length" class="grid gap-px overflow-hidden border border-slate-200 bg-slate-200 sm:grid-cols-2 xl:grid-cols-3">
-              <div v-for="item in group.items" :key="item.model" class="min-h-[92px] bg-white p-5"><div class="font-black">{{ item.label||item.model }}</div><div class="mt-2 break-all font-mono text-xs text-slate-400">{{ item.model }}</div></div>
-            </div>
-            <div v-else class="border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-400">该分类暂未开放模型</div>
-          </div>
-        </div>
-      </section>
-
-      <section class="mt-12">
-        <div class="mb-5 flex items-end justify-between"><div><div class="text-sm font-black text-cyan-700">调用记录</div><h2 class="mt-2 text-2xl font-black">最近使用情况</h2></div><button class="inline-flex items-center gap-2 border border-slate-300 px-4 py-2.5 text-sm font-bold" @click="loadData"><RefreshCw :size="16" :class="{'animate-spin':loading}"/>刷新</button></div>
-        <div class="overflow-x-auto border border-slate-200 bg-white"><table class="w-full min-w-[760px] text-left text-sm"><thead class="border-b border-slate-200 bg-slate-50 text-xs text-slate-500"><tr><th class="px-5 py-3">时间</th><th class="px-5 py-3">模型</th><th class="px-5 py-3">类型</th><th class="px-5 py-3">状态</th><th class="px-5 py-3">扣费</th><th class="px-5 py-3">耗时</th></tr></thead><tbody class="divide-y divide-slate-100"><tr v-for="log in logs" :key="log.id"><td class="px-5 py-3 text-slate-500">{{ formatTime(log.created_at) }}</td><td class="px-5 py-3 font-mono">{{ log.model }}</td><td class="px-5 py-3">{{ log.request_type }}</td><td class="px-5 py-3">{{ log.status }}</td><td class="px-5 py-3">{{ log.billed_amount }}</td><td class="px-5 py-3">{{ log.latency_ms||0 }}ms</td></tr><tr v-if="!logs.length"><td colspan="6" class="px-5 py-10 text-center text-slate-400">暂无调用记录</td></tr></tbody></table></div>
-      </section>
-    </main>
+  <div class="gateway">
+    <div v-if="notice" class="notice" role="status">{{ notice }}</div>
+    <header class="page-header"><div><span class="eyebrow">AI SERVICE</span><h1>模型中转</h1><p>统一管理接入凭证，查看可用模型及调用情况。</p></div><div class="create-key"><label class="sr-only" for="gateway-key-name">新 Key 名称</label><input id="gateway-key-name" v-model="newKeyName" placeholder="新 Key 名称"/><button class="primary" @click="createKey"><Plus :size="16"/>生成 Key</button></div></header>
+    <section class="stats" aria-label="账户与调用概况"><div><span><Wallet :size="15"/>账户余额</span><strong>¥{{ Number(limit.balance||0).toFixed(2) }}</strong></div><div><span>累计请求</span><strong>{{ summary.request_count||0 }}</strong></div><div><span>图片请求</span><strong>{{ summary.image_count||0 }}</strong></div><div><span>累计消费</span><strong>¥{{ Number(summary.billed_amount||0).toFixed(4) }}</strong></div></section>
+    <div class="connection"><section class="box address"><div class="box-title"><div><h2>接入配置</h2><p>适用于兼容 OpenAI 接口的工具与插件。</p></div><Activity :size="19"/></div><div class="address-content"><label>BASE URL</label><div class="address-row"><code>{{ baseUrl }}</code><button class="secondary" @click="copyText(baseUrl,'Base URL 已复制')"><Copy :size="15"/>复制地址</button></div></div><div v-if="oneTimeKey" class="one-time"><div><CheckCircle2 :size="16"/>新 Key 仅完整展示一次</div><code>{{ oneTimeKey }}</code><button class="secondary" @click="copyText(oneTimeKey,'新 Key 已复制')">复制</button></div></section>
+    <section class="box keys"><div class="box-title"><div><h2>API Key</h2><p>{{ keys.length }} 个接入凭证</p></div><KeyRound :size="19"/></div><div class="key-list"><div v-for="key in keys" :key="key.id" class="key-row"><div class="key-info"><div class="key-heading"><strong>{{ key.name }}</strong><span v-if="key.is_default" class="tag default">默认</span><span class="tag" :class="key.status==='active'?'active':'inactive'">{{ key.status==='active'?'启用':'停用' }}</span></div><code>{{ key.plain_key||key.key_prefix }}</code><small>最后使用：{{ formatTime(key.last_used_at) }}</small></div><div class="key-actions"><button title="复制" aria-label="复制" @click="copyKey(key)"><Copy :size="15"/></button><button title="设为默认" aria-label="设为默认" :disabled="key.is_default" @click="setDefaultKey(key)"><Star :size="15"/></button><button :title="key.status==='active'?'停用':'启用'" :aria-label="key.status==='active'?'停用':'启用'" @click="toggleKey(key)"><Power :size="15"/></button><button title="重置" aria-label="重置" @click="resetKey(key)"><RefreshCw :size="15"/></button><button class="danger" title="删除" aria-label="删除" @click="deleteKey(key)"><Trash2 :size="15"/></button></div></div><div v-if="!keys.length" class="empty">{{ loading ? '加载中…' : '暂无 API Key' }}</div></div></section></div>
+    <section class="section"><div class="section-header"><div><h2>可用模型</h2><p>按任务类型查看后台已开放的模型。</p></div></div><div class="model-groups"><div v-for="group in groups" :key="group.type" class="model-group"><div class="group-heading"><div class="group-name"><component :is="group.icon" :size="19"/><h3>{{ group.label }}</h3><span>{{ group.items.length }}</span></div><p>{{ group.description }}</p></div><div v-if="group.items.length" class="model-grid"><div v-for="item in group.items" :key="item.model" class="model"><strong>{{ item.label||item.model }}</strong><code>{{ item.model }}</code></div></div><div v-else class="empty model-empty">{{ loading ? '加载中…' : '该分类暂未开放模型' }}</div></div></div></section>
+    <section class="section"><div class="section-header"><div><h2>调用记录</h2><p>查看最近的模型使用情况。</p></div><button class="secondary" @click="loadData"><RefreshCw :size="15" :class="{'animate-spin':loading}"/>刷新</button></div><div class="table-wrap"><table><thead><tr><th>时间</th><th>模型</th><th>类型</th><th>状态</th><th>扣费</th><th>耗时</th></tr></thead><tbody><tr v-for="log in logs" :key="log.id"><td>{{ formatTime(log.created_at) }}</td><td><code>{{ log.model }}</code></td><td>{{ log.request_type }}</td><td>{{ log.status }}</td><td>{{ log.billed_amount }}</td><td>{{ log.latency_ms||0 }}ms</td></tr><tr v-if="!logs.length"><td colspan="6" class="empty">{{ loading ? '加载中…' : '暂无调用记录' }}</td></tr></tbody></table></div></section>
   </div>
 </template>
+
+<style scoped>
+.gateway{padding:26px 28px 48px;color:#191a24}.page-header{display:flex;justify-content:space-between;align-items:end;gap:20px;margin-bottom:20px}.eyebrow{font-size:10px;font-weight:600;letter-spacing:.16em;color:#746276}.page-header h1{margin:5px 0;font-size:25px;line-height:1.3;font-weight:750}.page-header p,.section-header p,.box-title p{margin:4px 0 0;color:#555765;font-size:13px}.create-key,.address-row,.key-actions{display:flex;align-items:center;gap:8px}.create-key input{width:200px;min-width:0;border:1px solid #d5d5df;border-radius:6px;background:#fff;padding:9px 11px;font-size:13px}.primary,.secondary{display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:6px;white-space:nowrap;font-size:13px;font-weight:600;padding:9px 12px}.primary{background:#d51455;color:white}.primary:hover{background:#b90f49}.secondary{background:#fff;border:1px solid #d5d5df;color:#363744}.secondary:hover{border-color:#c72c6d;color:#b91451}.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));background:#fff;border:1px solid #d9d9e0;border-radius:8px;box-shadow:0 1px 3px rgb(20 20 40 / 7%)}.stats>div{padding:15px 18px;min-width:0}.stats>div+div{border-left:1px solid #e8e8ed}.stats span{display:flex;align-items:center;gap:6px;color:#555765;font-size:12px;font-weight:600}.stats strong{display:block;margin-top:7px;font-size:21px;font-weight:700}.connection{display:grid;grid-template-columns:minmax(0,.85fr) minmax(0,1.15fr);gap:12px;margin-top:18px;align-items:start}.box,.model-groups,.table-wrap{background:#fff;border:1px solid #d9d9e0;border-radius:8px;box-shadow:0 1px 3px rgb(20 20 40 / 7%);min-width:0}.box-title{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:16px 18px;border-bottom:1px solid #e8e8ed}.box-title h2,.section-header h2{font-size:16px;font-weight:700}.box-title svg,.group-name svg{color:#5547b1}.address-content{padding:18px}.address-content label{display:block;color:#666875;font-size:11px;font-weight:700;letter-spacing:.08em;margin-bottom:8px}.address-row code{flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px;color:#343442}.one-time{margin:0 18px 18px;padding:13px;border:1px solid #eecb8a;background:#fff9ec;border-radius:6px;color:#785214;font-size:13px}.one-time div{display:flex;gap:6px;align-items:center;font-weight:700}.one-time code{display:block;overflow-wrap:anywhere;margin:9px 0}.key-list{max-height:390px;overflow-y:auto}.key-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:15px 18px}.key-row+.key-row{border-top:1px solid #efeff2}.key-info{min-width:0}.key-heading{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.key-heading strong{font-size:14px}.key-info code,.key-info small{display:block;margin-top:5px;overflow-wrap:anywhere;color:#5e606d;font-size:12px}.tag{font-size:11px;padding:2px 7px;border-radius:4px;font-weight:600}.default{color:#b4164c;background:#fce7ef}.active{color:#08764b;background:#e8f6ef}.inactive{color:#666;background:#f0f0f2}.key-actions{flex-wrap:wrap}.key-actions button{display:grid;place-items:center;width:34px;height:34px;border:1px solid #e0e0e7;border-radius:5px;color:#555765}.key-actions button:hover{background:#f5f4f7}.key-actions button:disabled{opacity:.35}.key-actions .danger{color:#c5294d}.section{margin-top:25px}.section-header{display:flex;align-items:end;justify-content:space-between;gap:12px;margin-bottom:11px}.model-group{display:grid;grid-template-columns:220px minmax(0,1fr);gap:16px;padding:17px 18px}.model-group+.model-group{border-top:1px solid #e9e9ee}.group-name{display:flex;align-items:center;gap:9px}.group-name h3{font-size:14px;font-weight:700}.group-name span{background:#eeedf3;color:#555765;border-radius:4px;padding:2px 6px;font-size:11px;font-weight:700}.group-heading p{font-size:12px;color:#666875;margin:7px 0 0}.model-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.model{background:#f5f5f7;border:1px solid #e5e5ea;border-radius:6px;padding:11px 12px;min-width:0}.model strong{display:block;font-size:13px;font-weight:650;overflow-wrap:anywhere}.model code{display:block;color:#646572;font-size:11px;margin-top:5px;overflow-wrap:anywhere}.empty{padding:24px;text-align:center;color:#666875;font-size:13px}.model-empty{border:1px dashed #d5d5df;border-radius:6px}.table-wrap{overflow-x:auto}table{width:100%;min-width:720px;text-align:left;font-size:13px;border-collapse:collapse}th{background:#f7f7f9;color:#555765;font-size:12px;font-weight:600}th,td{padding:12px 16px;border-bottom:1px solid #ededf0}tbody tr:last-child td{border:0}td code{overflow-wrap:anywhere}.notice{position:fixed;right:24px;top:24px;z-index:50;background:#262331;color:#fff;padding:11px 16px;border-radius:6px;font-size:13px}button:focus-visible,input:focus-visible{outline:2px solid #6556bb;outline-offset:2px}@media(max-width:1200px){.connection{grid-template-columns:1fr}.model-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:700px){.gateway{padding:18px 16px 40px}.page-header{align-items:stretch;flex-direction:column}.create-key input{flex:1;width:auto}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.stats>div:nth-child(3){border-left:0;border-top:1px solid #e8e8ed}.stats>div:nth-child(4){border-top:1px solid #e8e8ed}.model-group{grid-template-columns:1fr;gap:10px}.model-grid{grid-template-columns:1fr 1fr}.key-row{align-items:flex-start;flex-direction:column}.address-row{align-items:flex-start;flex-direction:column}.section{margin-top:20px}}@media(max-width:400px){.model-grid{grid-template-columns:1fr}}
+</style>

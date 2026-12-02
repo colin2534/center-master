@@ -137,7 +137,7 @@ export default defineComponent({
 </script>
 
 <template>
-  <div class="flex h-screen bg-gray-50">
+  <div class="admin-shell flex h-screen bg-gray-50">
     <!-- 左侧边栏 -->
     <aside class="sticky top-4 m-4 mr-0 flex h-[calc(100vh-2rem)] w-64 flex-col overflow-hidden rounded-2xl bg-white shadow-sm">
       <!-- 用户信息展示 -->
@@ -208,13 +208,23 @@ export default defineComponent({
     </aside>
 
     <!-- 右侧内容区 -->
-    <main class="m-4 ml-0 flex-1 overflow-y-auto rounded-l-2xl bg-gray-50 p-8">
+    <main class="admin-content m-4 ml-0 min-w-0 flex-1 overflow-y-auto rounded-l-2xl bg-gray-50 p-8">
       <router-view />
     </main>
   </div>
 </template>
 
 <style scoped>
+@media(max-width:760px){
+  .admin-shell{display:block;height:auto;min-height:100vh}
+  .admin-shell>aside{position:relative;top:0;margin:0;width:100%;height:auto;border-radius:0;box-shadow:none}
+  .admin-shell>aside>div{display:none}
+  .admin-shell nav{padding:8px}
+  .admin-shell nav>ul{display:flex;gap:8px;overflow-x:auto}
+  .admin-shell nav>ul>li{flex-shrink:0}
+  .admin-shell nav ul ul{margin-left:0}
+  .admin-content{margin:0;padding:8px;border-radius:0;overflow:visible}
+}
 /* 滚动条样式优化 */
 aside nav::-webkit-scrollbar {
   width: 4px;

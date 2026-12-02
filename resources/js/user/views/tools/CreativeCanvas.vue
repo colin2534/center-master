@@ -43,11 +43,8 @@ function edgeKeydown(event: KeyboardEvent) {
 const loading = ref(false), saving = ref(false), working = ref(false), error = ref(''), notice = ref('');
 const materialsOpen = ref(false), materials = ref<any[]>([]), materialQuery = ref(''), materialPage = ref(1), materialLastPage = ref(1);
 const models = ref<any[]>([]), defaults = ref({ image: '', video: '' });
-const canvasImageModel = 'gpt-image-2-youkou';
-const canvasImageModels = [
-  {model:'gpt-image-2-youkou',label:'GPT Image 2（官方3）'},
-  {model:'gpt-image-2',label:'GPT Image 2（官方2）'},
-];
+const canvasImageModel = computed(() => defaults.value.image);
+const canvasImageModels = computed(() => models.value.filter(item => item.type === 'image'));
 const lastSaved = ref('');
 const router = useRouter();
 const screen = ref({ width: window.innerWidth, height: window.innerHeight });
@@ -99,13 +96,8 @@ function inputReferenceLabel(node: CanvasNode) {
   if (node.data.kind === 'audio') return `@音频${index}`;
   return nodeLabels[node.data.kind];
 }
-const canvasVideoModels = [
-  {model:'minimax-h3-comfy',label:'本地 MiniMax H3 多参考（0.3MP 抽卡）'},
-  {model:'seedance2.0特惠版',label:'Seedance 2.0 特惠版'},
-  {model:'hailuo-h3-cankaosheng-fast',label:'海螺 H3 参考生 · 快速'},
-  {model:'hailuo-h3-cankaosheng-night',label:'海螺 H3 参考生 · 凌晨半价'},
-];
-const modelOptions = computed(() => selected.value?.data.kind === 'videoGen' ? canvasVideoModels : canvasImageModels);
+const canvasVideoModels = computed(() => models.value.filter(item => item.type === 'video'));
+const modelOptions = computed(() => selected.value?.data.kind === 'videoGen' ? canvasVideoModels.value : canvasImageModels.value);
 const selectedVideoResolutions = computed(() => videoResolutionOptions(selected.value?.data.model || ''));
 function changeVideoModel(event: Event) {
   if (!selected.value) return;
@@ -138,7 +130,7 @@ async function openProject(id: number) {
   try {
     project.value = apiData(await axios.get(`/user/creative-canvases/${id}`));
     nodes.value = project.value.graph.nodes; edges.value = project.value.graph.edges;
-    nodes.value.forEach(n => { if (n.data.kind === 'imageGen') n.data.model = canvasImageModel; });
+    nodes.value.forEach(n => { if (n.data.kind === 'imageGen') n.data.model = canvasImageModel.value; });
     await nextTick(); await setViewport(project.value.graph.viewport);
     lastSaved.value = fingerprint();
   } catch (e) { error.value = describeError(e); }
@@ -179,8 +171,8 @@ async function back() {
 function add(kind: string, data: any = {}, position?: { x: number; y: number }) {
   const target = document.querySelector('.canvas-stage')?.getBoundingClientRect();
   const point = position || (target ? screenToFlowCoordinate({ x: target.left + target.width / 2 - 130, y: target.top + 100 }) : { x: 80, y: 80 });
-  const n = { id: crypto.randomUUID(), type: 'creative', position: point, data: { kind, title: nodeLabels[kind], text: '', model: kind === 'imageGen' ? canvasImageModel : defaults.value[kind === 'videoGen' ? 'video' : 'image'], duration: 10, ratio: '16:9', resolution: '720p', megapixels: 0.3, ...data } };
-  if (kind === 'imageGen') n.data.model = canvasImageModel;
+  const n = { id: crypto.randomUUID(), type: 'creative', position: point, data: { kind, title: nodeLabels[kind], text: '', model: kind === 'imageGen' ? canvasImageModel.value : defaults.value[kind === 'videoGen' ? 'video' : 'image'], duration: 10, ratio: '16:9', resolution: '720p', megapixels: 0.3, ...data } };
+  if (kind === 'imageGen') n.data.model = canvasImageModel.value;
   if (kind === 'storyScript' && !n.data.storyPlan) n.data.storyPlan = newStoryPlan();
   if (kind === 'directorConsole' && !n.data.directorPlan) n.data.directorPlan = newDirectorPlan();
   nodes.value.push(n); selectedId.value = n.id; return n;
@@ -309,7 +301,7 @@ async function submitStoryAsset(asset:any) {
   if(!String(asset.prompt||'').trim())throw new Error(`${asset.name}缺少生图提示词。`);
   asset.requestId=crypto.randomUUID();asset.status='生成中';
   if(!await save())throw new Error('资产生成尚未提交：画布保存失败。');
-  const result=apiData(await axios.post('/user/image-studio/generate',{prompt:asset.prompt,model:canvasImageModel,reference_urls:[],reference_mode:'separate',size:'1536x1024',aspect_ratio:'16:9',client_request_id:asset.requestId},{timeout:600000}));
+  const result=apiData(await axios.post('/user/image-studio/generate',{prompt:asset.prompt,model:canvasImageModel.value,reference_urls:[],reference_mode:'separate',size:'1536x1024',aspect_ratio:'16:9',client_request_id:asset.requestId},{timeout:600000}));
   const url=result.images?.[0]?.url||result.url||'';
   if(url){asset.url=url;asset.status='已完成';}else asset.status=result.status||'处理中';
   await save();
@@ -562,7 +554,7 @@ async function generate() {
   const n = selected.value; if (!n || working.value) return;
   error.value = '';
   try {
-    if (n.data.kind === 'imageGen' && !canvasImageModels.some(m => m.model === n.data.model)) n.data.model = canvasImageModel;
+    if (n.data.kind === 'imageGen' && !canvasImageModels.value.some(m => m.model === n.data.model)) n.data.model = canvasImageModel.value;
     const input = generationInput(n, nodes.value, edges.value);
     if (!n.data.model) throw new Error('请先选择已配置的模型。');
     if (n.data.requestId || n.data.taskId || n.data.submissionStarted) throw new Error('此节点已有提交记录。请刷新结果；如连接中断且无任务编号，请先核对生成记录。');
@@ -603,7 +595,7 @@ async function refreshResult() {
   try {
     const result = n.data.requestId
       ? apiData(await axios.get(`/user/image-studio/results/${n.data.requestId}`))
-      : apiData(await axios.post('/user/animated-storybook-video/shot-video/status', { task_id: n.data.rawTaskId || n.data.taskId, model: n.data.submittedModel || n.data.model }));
+      : apiData(await axios.post('/user/animated-storybook-video/shot-video/status', { task_id: n.data.taskId || n.data.rawTaskId, model: n.data.submittedModel || n.data.model }));
     addResults(n, result); await save();
   } catch (e) { error.value = describeError(e); }
   finally { working.value = false; }

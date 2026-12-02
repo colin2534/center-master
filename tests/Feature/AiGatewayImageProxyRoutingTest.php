@@ -67,23 +67,11 @@ it('routes toapis image generation through the configured server proxy', functio
         ->and(data_get($options, 'curl.'.CURLOPT_HTTP_VERSION))->toBe(CURL_HTTP_VERSION_1_1);
 });
 
-it('builds the default image integration from toapis settings', function () {
-    config([
-        'ai_gateway.toapis_base_url' => 'https://toapis.com/v1',
-        'ai_gateway.toapis_api_key' => 'toapis-test-key',
-        'ai_gateway.default_image_model' => 'gpt-image-2',
-    ]);
-
-    $image = collect(AiApiIntegration::defaultDefinitions())
-        ->firstWhere('category', AiApiIntegration::CATEGORY_IMAGE);
-    $model = collect(config('ai_gateway.model_catalog'))
-        ->firstWhere('model', 'gpt-image-2');
-
-    expect($image['name'])->toBe('ToAPIs GPT Image 2')
-        ->and($image['provider'])->toBe('toapis')
-        ->and($image['base_url'])->toBe('https://toapis.com/v1')
-        ->and($image['api_key'])->toBe('toapis-test-key')
-        ->and($model['provider'])->toBe('toapis');
+it('reads the image default from the category database instead of environment definitions', function () {
+    $image = AiApiIntegration::create(['category' => 'image', 'name' => 'Configured ToAPIs', 'provider' => 'toapis',
+        'base_url' => 'https://toapis.com/v1', 'api_key' => 'test-key', 'model' => 'gpt-image-2', 'enabled' => true, 'is_default' => true]);
+    expect(AiApiIntegration::requireDefault('image')->id)->toBe($image->id);
+    expect(collect(\App\Services\AiGateway\AiCategoryCatalog::models())->firstWhere('type', 'image')['provider'])->toBe('toapis');
 });
 
 it('keeps direct yunwu access when no application proxy is configured', function () {

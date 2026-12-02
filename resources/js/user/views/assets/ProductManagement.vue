@@ -123,7 +123,7 @@ onMounted(load);
 </script>
 
 <template>
-  <main class="mx-auto max-w-[1600px] space-y-5 px-4 py-6 md:px-7 md:py-8">
+  <main class="products-page space-y-5 px-4 py-6 md:px-7 md:py-8">
     <header class="flex flex-col gap-4 border-b border-slate-200 pb-6 sm:flex-row sm:items-end sm:justify-between">
       <div>
         <p class="text-xs font-bold text-cyan-700">资产知识库</p>
@@ -138,7 +138,7 @@ onMounted(load);
     <p v-if="error" class="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm font-semibold text-rose-700">{{ error }}</p>
 
     <section class="overflow-hidden rounded-lg border border-slate-200 bg-white">
-      <div class="flex flex-col gap-3 border-b border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between">
+      <div class="list-toolbar flex flex-col gap-3 border-b border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between">
         <b class="text-sm text-slate-900">商品列表</b>
         <label class="relative">
           <Search class="absolute left-3 top-2.5 text-slate-400" :size="15" />
@@ -245,6 +245,17 @@ onMounted(load);
 </template>
 
 <style scoped>
+.products-page { color:#191a24; }
+.products-page header h1 { font-size:25px; font-weight:750; }
+.products-page > header > button { background:#d51455; }
+.products-page > header > button:hover { background:#b90f49; }
+.products-page .text-cyan-700 { color:#b91850; }
+.products-page .bg-cyan-50 { background:#fce7ef; }
+.products-page > section { border-color:#d9d9e0; box-shadow:0 1px 3px rgb(20 20 40 / 7%); }
+.products-page .list-toolbar { padding:18px; }
+.products-page thead { background:#f5f5f7; color:#555765; }
+.products-page tbody tr:hover { background:#faf8fa; }
+.products-page tbody td { vertical-align:top; }
 .field-label {
   display: grid;
   gap: 7px;
@@ -266,7 +277,7 @@ onMounted(load);
 }
 .field-control::placeholder { color: #94a3b8; }
 .field-control:focus {
-  border-color: #0e7490;
-  box-shadow: 0 0 0 3px rgba(14, 116, 144, 0.12);
+  border-color: #c72c6d;
+  box-shadow: 0 0 0 3px rgba(199, 44, 109, 0.12);
 }
 </style>

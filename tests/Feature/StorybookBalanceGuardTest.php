@@ -82,6 +82,7 @@ it('allows animated story chat planning to start with any positive balance', fun
         'ai_gateway.yunwu_base_url' => 'https://chat.example.test/v1',
         'ai_gateway.default_chat_model' => 'gpt-test',
     ]);
+    configureAiCategoryForTest('chat');
     Http::fake([
         '*' => Http::response([
             'choices' => [[

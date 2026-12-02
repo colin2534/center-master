@@ -105,55 +105,18 @@ class VideoWorkbenchPlanningTest extends TestCase
         $this->assertSame(0, UserTransaction::query()->where('user_id', $user->id)->count());
     }
 
-    public function test_timeout_status_retries_with_configured_fallback_model(): void
+    public function test_timeout_does_not_submit_a_hidden_fallback(): void
     {
-        config(['ai_gateway.video_workbench_plan_fallback_model' => 'gemini-2.5-pro']);
-        $user = User::query()->create(['phone' => '13800990703']);
-        UserWallet::query()->create(['id' => $user->id, 'balance' => 10]);
+        config(['ai_gateway.video_workbench_plan_fallback_model' => 'retired-model']);
+        $user = User::create(['phone' => '13800990703']);
+        UserWallet::create(['id' => $user->id, 'balance' => 10]);
         $this->chatIntegration();
-
-        Http::fakeSequence('chat.example.test/*')
-            ->push(['error' => ['message' => 'gateway timeout']], 504)
-            ->push([
-                'choices' => [['message' => ['content' => json_encode([
-                    'condensed_script' => '灯神从神灯出现后变成凡人。',
-                    'assets' => [
-                        'characters' => [[
-                            'name' => '灯神（烟雾形态）',
-                            'description' => '蓝紫烟雾连接神灯的灯神',
-                            'visual' => '只有上半身，华丽神仙服饰',
-                            'style_anchor' => '奇幻轻喜剧质感，蓝紫烟雾身体，华丽精灵服饰',
-                            'aliases' => ['灯神'],
-                        ]],
-                        'scenes' => [],
-                        'props' => [],
-                        'costumes' => [],
-                    ],
-                    'shots' => [[
-                        'index' => 1,
-                        'title' => '灯神出现',
-                        'script_excerpt' => '灯神从神灯出现。',
-                        'summary' => '灯神出现',
-                        'duration' => 4,
-                        'linked_characters' => ['灯神（烟雾形态）'],
-                        'linked_scenes' => [],
-                        'linked_props' => [],
-                        'linked_costumes' => [],
-                    ]],
-                ], JSON_UNESCAPED_UNICODE)]]],
-                'usage' => ['prompt_tokens' => 100, 'completion_tokens' => 100],
-            ], 200);
-
-        $response = $this->actingAs($user, 'web')->postJson('/user/video-workbench/plan', [
-            'mode' => 'lead-video',
-            'title' => '灯神',
-            'script' => '灯神从神灯出现后变成凡人。',
-            'model' => 'plan-model',
-        ]);
-
-        $response->assertOk()
-            ->assertJsonPath('data.model', 'gemini-2.5-pro')
-            ->assertJsonPath('data.assets.characters.0.style_anchor', '奇幻轻喜剧质感，蓝紫烟雾身体，华丽精灵服饰');
+        Http::fake(['chat.example.test/*' => Http::response(['error' => ['message' => 'timeout']], 504)]);
+        $this->actingAs($user)->postJson('/user/video-workbench/plan', [
+            'mode' => 'lead-video', 'title' => 'Test', 'script' => '这是一段测试故事脚本。', 'model' => 'stale-model',
+        ])->assertStatus(422);
+        Http::assertSentCount(1);
+        $this->assertSame(0, UserTransaction::count());
     }
 
     public function test_long_lead_video_script_uses_global_plan_and_coarser_shot_batches(): void
@@ -265,7 +228,7 @@ class VideoWorkbenchPlanningTest extends TestCase
         $this->assertStringContainsString('旅人说“来杯....”随后灯神说“Sure.”', $prompt);
     }
 
-    public function test_requested_plan_model_overrides_configured_default(): void
+    public function test_category_default_overrides_requested_and_legacy_plan_models(): void
     {
         config([
             'ai_gateway.video_workbench_plan_model' => 'configured-model',
@@ -310,9 +273,9 @@ class VideoWorkbenchPlanningTest extends TestCase
             'script' => '旅人拿起神灯。',
             'model' => 'user-selected-model',
         ])->assertOk()
-            ->assertJsonPath('data.model', 'user-selected-model');
+            ->assertJsonPath('data.model', 'plan-model');
 
-        $this->assertSame(['user-selected-model'], $requestedModels);
+        $this->assertSame(['plan-model'], $requestedModels);
     }
 
     public function test_minimax_official_plan_model_uses_minimax_endpoint_without_yunwu_key(): void
@@ -324,6 +287,9 @@ class VideoWorkbenchPlanningTest extends TestCase
             'ai_gateway.video_workbench_plan_fallback_model' => '',
             'ai_gateway.yunwu_api_key' => '',
         ]);
+        AiApiIntegration::create(['category' => 'chat', 'name' => 'MiniMax selected default', 'provider' => 'minimax',
+            'base_url' => 'https://minimax.example.test/v1', 'api_key' => 'minimax-secret', 'model' => 'MiniMax-M2.7',
+            'endpoint_path' => '/chat/completions', 'enabled' => true, 'is_default' => true]);
         $user = User::query()->create(['phone' => '13800990706']);
         UserWallet::query()->create(['id' => $user->id, 'balance' => 10]);
 

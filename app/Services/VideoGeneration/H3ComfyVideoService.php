@@ -9,6 +9,22 @@ use RuntimeException;
 
 class H3ComfyVideoService
 {
+    private ?array $route = null;
+
+    public function withRoute(array $route): self
+    {
+        $instance = clone $this;
+        $instance->route = $route;
+        return $instance;
+    }
+
+    private function routeConfig(): array
+    {
+        if ($this->route !== null) return $this->route;
+        $integration = \App\Models\AiApiIntegration::requireDefault('video_local');
+        return ['base_url' => $integration->base_url, 'api_key' => (string) $integration->api_key,
+            'transport' => str_starts_with((string) $integration->endpoint_path, '/v1/video/') ? 'h3_pipeline' : 'comfy'];
+    }
     public function submitImageToVideo(array $input): array
     {
         $prompt = trim((string) ($input['prompt'] ?? ''));
@@ -595,7 +611,7 @@ class H3ComfyVideoService
             ->timeout((int) config('services.h3_comfy.timeout', 300))
             ->acceptJson();
 
-        $token = trim((string) config('services.h3_comfy.token', ''));
+        $token = trim((string) ($this->routeConfig()['api_key'] ?? ''));
         if ($token !== '') {
             $request = $request->withToken($token);
         }
@@ -609,7 +625,7 @@ class H3ComfyVideoService
             ->timeout((int) config('services.h3_pipeline.timeout', 300))
             ->acceptJson();
 
-        $token = trim((string) config('services.h3_pipeline.token', ''));
+        $token = trim((string) ($this->routeConfig()['api_key'] ?? ''));
         if ($token !== '') {
             $request = $request->withToken($token);
         }
@@ -619,12 +635,12 @@ class H3ComfyVideoService
 
     private function usesPipeline(): bool
     {
-        return trim((string) config('services.h3_pipeline.base_url', '')) !== '';
+        return ($this->routeConfig()['transport'] ?? 'comfy') === 'h3_pipeline';
     }
 
     private function pipelineUrl(string $path): string
     {
-        $baseUrl = rtrim((string) config('services.h3_pipeline.base_url', ''), '/');
+        $baseUrl = rtrim((string) $this->routeConfig()['base_url'], '/');
         if ($baseUrl === '') {
             throw new RuntimeException('H3 final video pipeline Base URL is not configured.');
         }
@@ -634,7 +650,7 @@ class H3ComfyVideoService
 
     private function url(string $path): string
     {
-        $baseUrl = rtrim((string) config('services.h3_comfy.base_url', ''), '/');
+        $baseUrl = rtrim((string) $this->routeConfig()['base_url'], '/');
         if ($baseUrl === '') {
             throw new RuntimeException('H3 ComfyUI Base URL is not configured.');
         }

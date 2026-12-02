@@ -38,23 +38,15 @@ Route::group([
 Route::get('/user', function () {
     return view('user');
 }); // 用户中心页面
+Route::get('/user/internal-assistants', [\App\Http\Controllers\User\InternalAssistantDownloadController::class, 'index']);
+Route::get('/user/internal-assistants/{package}/download', [\App\Http\Controllers\User\InternalAssistantDownloadController::class, 'download']);
 if (app()->environment('local')) {
     Route::get('/dev-login', function () {
-        $user = User::firstOrCreate(
-            ['phone' => '13800138000'],
-            ['nick_name' => 'Local Demo User']
-        );
-
-        $wallet = $user->wallet()->firstOrCreate(['id' => $user->id]);
-        $wallet->forceFill([
-            'workflow_points' => max((float) $wallet->workflow_points, 1000),
-            'balance' => max((float) $wallet->balance, 100),
-        ])->save();
+        abort_unless(in_array(request()->ip(), ['127.0.0.1', '::1'], true), 404);
+        $user = User::where('phone', '13800138000')->firstOrFail();
 
         Auth::guard('web')->login($user, true);
         request()->session()->regenerate();
-        app(\App\Services\ApiKeyProvisioner::class)->ensureDefaultForUser($user);
-
         return redirect('/user');
     });
 }
@@ -334,9 +326,6 @@ Route::group([
     $router->post('/api-integrations', 'ApiIntegrationController@store');
     $router->patch('/api-integrations/{id}', 'ApiIntegrationController@update')->where('id', '[0-9]+');
     $router->patch('/api-integrations/{id}/default', 'ApiIntegrationController@setDefault')->where('id', '[0-9]+');
-    $router->patch('/api-integration-models/{id}/default', 'ApiIntegrationController@setDefaultModel')->where('id', '[0-9]+');
-    $router->patch('/api-integration-models/{id}', 'ApiIntegrationController@updateModel')->where('id', '[0-9]+');
-    $router->post('/api-integrations/discover-models', 'ApiIntegrationController@discoverModels');
     $router->delete('/api-integrations/{id}', 'ApiIntegrationController@destroy')->where('id', '[0-9]+');
     $router->get('/voice-gallery', 'VoiceGalleryController@index');
     $router->post('/voice-gallery/generate-missing-samples', 'VoiceGalleryController@generateMissingSamples');

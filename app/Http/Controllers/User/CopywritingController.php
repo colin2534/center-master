@@ -237,7 +237,7 @@ class CopywritingController extends Controller
 
     private function availableModels(): array
     {
-        $catalog = collect((array) config('ai_gateway.model_catalog', []))->filter(fn ($item) => ($item['visible'] ?? false) && ($item['type'] ?? 'chat') === 'chat')->values();
+        $catalog = collect((array) \App\Services\AiGateway\AiCategoryCatalog::models())->filter(fn ($item) => ($item['visible'] ?? false) && ($item['type'] ?? 'chat') === 'chat')->values();
         $policies = AiGatewayModelPolicy::query()->whereIn('model', $catalog->pluck('model'))->get()->keyBy('model');
         return $catalog->map(fn ($item) => [
             'model' => $item['model'], 'label' => $item['label'] ?? $item['model'], 'description' => $item['description'] ?? '',

@@ -22,6 +22,14 @@ use RuntimeException;
 
 class AiGatewayService
 {
+    private function chatCategory(array $payload): string
+    {
+        return collect($payload['messages'] ?? [])->contains(fn ($message) =>
+            is_array($message['content'] ?? null) && collect($message['content'])->contains(fn ($part) =>
+                is_array($part) && in_array($part['type'] ?? '', ['image_url', 'input_image'], true)))
+            ? AiApiIntegration::CATEGORY_VISION : AiApiIntegration::CATEGORY_CHAT;
+    }
+
     public function authenticate(Request $request): PlatformApiKey
     {
         $authorization = (string) $request->header('Authorization', '');
@@ -45,7 +53,8 @@ class AiGatewayService
             throw new RuntimeException('User API gateway access is disabled.');
         }
 
-        $policy = $this->resolveModelPolicy($requestType, $model);
+        $category = $requestType === 'chat' ? $this->chatCategory($request->all()) : 'image';
+        $policy = $this->resolveModelPolicy($requestType, $model, $category);
         $this->assertModelAllowed($apiKey, $limit, $policy->model);
         $this->assertRateLimit($apiKey, $request);
         $this->assertQuota($apiKey, $limit, $requestType);
@@ -62,8 +71,9 @@ class AiGatewayService
     public function forwardChat(Request $request, AiGatewayModelPolicy $policy): Response
     {
         $payload = $request->all();
-        $payload['model'] = $policy->upstream_model;
-        $integration = $this->defaultIntegration(AiApiIntegration::CATEGORY_CHAT, $policy->upstream_model);
+        $category = $this->chatCategory($payload);
+        $integration = $this->defaultIntegration($category);
+        $payload['model'] = $integration->model;
 
         return Http::timeout(180)
             ->withToken($this->integrationApiKey($integration, (string) config('ai_gateway.yunwu_api_key')))
@@ -102,9 +112,7 @@ class AiGatewayService
         $payload = $request->except(['image', 'mask', 'model']);
         // The workbench alias is already normalized for generations; edits must
         // send the same upstream model name, while retaining pixel dimensions.
-        $payload['model'] = $policy->upstream_model === 'gpt-image-2-official'
-            ? 'gpt-image-2'
-            : $policy->upstream_model;
+        $payload['model'] = $integration->model;
         foreach ($payload as $name => $value) {
             if ($value === null) continue;
             $multipart[] = [
@@ -171,89 +179,16 @@ class AiGatewayService
 
     public function forwardImageGeneration(Request $request, AiGatewayModelPolicy $policy): Response
     {
-        $payload = $request->only([
-            'prompt',
-            'size',
-            'quality',
-            'style',
-            'background',
-            'response_format',
-        ]);
-        $primaryModel = $policy->upstream_model;
-        $payload['model'] = $primaryModel;
+        $integration = AiApiIntegration::requireDefault('image');
+        $url = $this->integrationUrl($integration, '/images/generations');
+        $payload = $request->only(['prompt', 'size', 'quality', 'style', 'background', 'response_format']);
         $payload['n'] = 1;
-        if ($primaryModel === 'gpt-image-2' && blank($payload['quality'] ?? null)) {
-            $payload['quality'] = 'auto';
-        }
-        $models = [$primaryModel];
-        if ($primaryModel === 'gpt-image-2' && $this->hasToapisImageFallback()) {
-            $models[] = 'gpt-image-2-official';
-        }
-        $deadline = microtime(true) + 240;
-
-        $response = null;
-        $lastException = null;
-        foreach ($models as $model) {
-            $integration = $this->imageIntegrationForModel($model, $policy);
-            $url = $this->integrationUrl($integration, '/images/generations');
-            $token = $this->integrationApiKey($integration, $this->imageProviderFallbackKey($integration));
-            $body = $this->imageGenerationBodyForModel($payload, $model, $integration);
-            // Image requests are not guaranteed to be idempotent. A timeout or 5xx response can
-            // still finish upstream, so retrying may create and charge for duplicate images.
-            $maxAttempts = 1;
-            for ($attempt = 0; $attempt < $maxAttempts; $attempt++) {
-                $remainingSeconds = (int) floor($deadline - microtime(true));
-                if ($remainingSeconds < 20) {
-                    break 2;
-                }
-
-                $timeoutSeconds = min(210, $remainingSeconds);
-                $client = Http::timeout(min(210, $remainingSeconds))
-                    ->connectTimeout(15)
-                    ->withOptions($this->imageRequestOptions($url, $integration, $timeoutSeconds))
-                    ->withToken($token)
-                    ->withHeaders(['Content-Type' => 'application/json']);
-
-                try {
-                    $response = $client->post($url, $body);
-                } catch (\Throwable $exception) {
-                    // A disconnected synchronous image request can still complete upstream.
-                    // Never submit a fallback when the primary outcome is ambiguous.
-                    throw $exception;
-                }
-
-                if ($model === $primaryModel && $this->isDefinitiveImageRejection($response)) {
-                    continue;
-                }
-
-                return $this->completeAsyncImageGenerationIfNeeded($response, $integration, $token);
-            }
-        }
-
-        if (!$response && $lastException) {
-            throw $lastException;
-        }
-
-        return $response;
-    }
-
-    private function hasToapisImageFallback(): bool
-    {
-        try {
-            return AiApiIntegration::query()
-                ->where('category', AiApiIntegration::CATEGORY_IMAGE)
-                ->where('enabled', true)
-                ->where('provider', 'toapis')
-                ->where('model', 'gpt-image-2-official')
-                ->exists();
-        } catch (\Throwable) {
-            return false;
-        }
-    }
-
-    private function isDefinitiveImageRejection(Response $response): bool
-    {
-        return in_array($response->status(), [400, 401, 402, 403, 404, 409, 422, 429], true);
+        $body = $this->imageGenerationBodyForModel($payload, $integration->model, $integration);
+        // No automatic retry: an ambiguous timeout may already have incurred an upstream charge.
+        $response = Http::timeout(210)->connectTimeout(15)
+            ->withOptions($this->imageRequestOptions($url, $integration, 210))
+            ->withToken($integration->api_key)->post($url, $body);
+        return $this->completeAsyncImageGenerationIfNeeded($response, $integration, $integration->api_key);
     }
 
     public function recordResult(
@@ -359,21 +294,16 @@ class AiGatewayService
         $transaction->save();
     }
 
-    private function resolveModelPolicy(string $requestType, ?string $model): AiGatewayModelPolicy
+    private function resolveModelPolicy(string $requestType, ?string $model, ?string $category = null): AiGatewayModelPolicy
     {
         $expectedType = $this->expectedPolicyType($requestType);
-        $fallback = $requestType === 'chat'
-            ? (string) config('ai_gateway.default_chat_model')
-            : (string) config('ai_gateway.default_image_model');
-
-        $model = $model ?: $fallback;
+        $integration = AiApiIntegration::requireDefault($category ?? ($requestType === 'chat' ? 'chat' : 'image'));
+        $model = $integration->model;
         $policy = AiGatewayModelPolicy::where('model', $model)->first();
 
         if (!$policy) {
-            $catalogItem = $this->configuredModel($model);
-            if (!$catalogItem) {
-                throw new RuntimeException('Model is not available.');
-            }
+            $catalogItem = ['model' => $integration->model, 'upstream_model' => $integration->model,
+                'provider' => $integration->provider, 'type' => $expectedType];
 
             if (($catalogItem['type'] ?? null) !== $expectedType) {
                 throw new RuntimeException('Model is not available for this endpoint.');
@@ -386,9 +316,9 @@ class AiGatewayService
             throw new RuntimeException('Model is not available for this endpoint.');
         }
 
-        if (!$policy->enabled) {
-            throw new RuntimeException('Model is disabled.');
-        }
+        // Policies retain prices and audit identity, never select or disable a supplier.
+        $policy->upstream_model = $integration->model;
+        $policy->provider = $integration->provider;
 
         return $policy;
     }
@@ -398,16 +328,7 @@ class AiGatewayService
         return $requestType === 'chat' ? 'chat' : 'image';
     }
 
-    private function configuredModel(string $model): ?array
-    {
-        foreach ((array) config('ai_gateway.model_catalog', []) as $item) {
-            if (($item['model'] ?? '') === $model) {
-                return $item;
-            }
-        }
 
-        return null;
-    }
 
     private function createPolicyFromCatalog(array $item): AiGatewayModelPolicy
     {
@@ -573,59 +494,14 @@ class AiGatewayService
         return max(1, (int) config('ai_gateway.default_chat_token_price_unit', 1000000));
     }
 
-    private function defaultIntegration(string $category, ?string $model = null): ?AiApiIntegration
+    private function defaultIntegration(string $category, ?string $model = null): AiApiIntegration
     {
-        try {
-            return AiApiIntegration::defaultFor($category, $model) ?? AiApiIntegration::defaultFor($category);
-        } catch (\Throwable) {
-            return null;
-        }
+        return AiApiIntegration::requireDefault($category);
     }
 
-    private function imageIntegrationForModel(string $model, AiGatewayModelPolicy $policy): ?AiApiIntegration
+    private function imageIntegrationForModel(string $model, AiGatewayModelPolicy $policy): AiApiIntegration
     {
-        try {
-            $preferredProvider = $model === $policy->upstream_model
-                ? trim((string) $policy->provider)
-                : '';
-            $modelCandidates = array_values(array_unique(array_filter([
-                $model,
-                $policy->model,
-                $policy->upstream_model,
-            ])));
-
-            $integration = AiApiIntegration::query()
-                ->where('category', AiApiIntegration::CATEGORY_IMAGE)
-                ->where('enabled', true)
-                ->when($preferredProvider !== '', fn ($query) => $query->where('provider', $preferredProvider))
-                ->whereHas('models', fn ($query) => $query->whereIn('model', $modelCandidates)
-                    ->where('enabled', true)->where('is_default', true))
-                ->first();
-
-            if (! $integration) {
-                $integration = AiApiIntegration::query()
-                    ->where('category', AiApiIntegration::CATEGORY_IMAGE)->where('enabled', true)
-                    ->when($preferredProvider !== '', fn ($query) => $query->where('provider', $preferredProvider))
-                    ->whereHas('models', fn ($query) => $query->whereIn('model', $modelCandidates)->where('enabled', true))
-                    ->first();
-            }
-
-            if (! $integration) {
-                $integration = AiApiIntegration::query()
-                    ->where('category', AiApiIntegration::CATEGORY_IMAGE)->where('enabled', true)
-                    ->when($preferredProvider !== '', fn ($query) => $query->where('provider', $preferredProvider))
-                    ->whereIn('model', $modelCandidates)
-                    ->orderByDesc('is_default')->first();
-            }
-
-            if ($integration) {
-                return $integration;
-            }
-        } catch (\Throwable) {
-            // Fall through to the configured category default.
-        }
-
-        return $this->defaultIntegration(AiApiIntegration::CATEGORY_IMAGE);
+        return AiApiIntegration::requireDefault(AiApiIntegration::CATEGORY_IMAGE);
     }
 
     private function imageProviderFallbackKey(?AiApiIntegration $integration): string
@@ -699,19 +575,7 @@ class AiGatewayService
         return rtrim($baseUrl, '/').'/'.ltrim($path, '/');
     }
 
-    private function shouldSwitchImageModel(Response $response): bool
-    {
-        if ($response->status() !== 400) {
-            return false;
-        }
 
-        $body = strtolower($response->body());
-
-        return str_contains($body, 'unknown model')
-            || str_contains($body, 'upstream')
-            || str_contains($body, 'model_not_found')
-            || str_contains($body, '璐熻浇');
-    }
 
     private function imageGenerationBodyForModel(array $payload, string $model, ?AiApiIntegration $integration = null): array
     {

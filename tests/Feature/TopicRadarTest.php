@@ -29,6 +29,19 @@ use Illuminate\Support\Facades\Schema;
 
 uses(RefreshDatabase::class);
 
+it('shows raw discovered works even when the score is zero', function () {
+    $user = topicRadarUser();
+    $rule = TopicRadarRule::query()->create(radarRuleData($user));
+    TopicRadarDiscovery::query()->create([
+        'user_id' => $user->id, 'topic_radar_rule_id' => $rule->id,
+        'source_platform' => 'douyin', 'source_type' => 'keyword',
+        'identity_hash' => hash('sha256', 'unfiltered-work'), 'title' => 'A different but useful story',
+        'source_url' => 'https://example.com/work', 'first_seen_at' => now(), 'last_seen_at' => now(),
+    ]);
+    $this->actingAs($user, 'web')->getJson('/user/topic-radar')
+        ->assertOk()->assertJsonPath('data.discoveries.0.title', 'A different but useful story');
+});
+
 it('scopes the same discovery identity to each monitor rule', function () {
     $user = topicRadarUser();
     $firstRule = TopicRadarRule::query()->create(radarRuleData($user));

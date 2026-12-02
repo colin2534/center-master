@@ -1,382 +1,92 @@
 <script setup lang="ts">
 import axios from 'axios'
-import { computed, onMounted, reactive, ref } from 'vue'
-import { CheckCircle2, Pencil, PlugZap, RefreshCw, Save, Search, Star, Trash2 } from 'lucide-vue-next'
+import { onMounted, ref } from 'vue'
+import { ChevronDown, Plus, RefreshCw, Save, Star, Trash2 } from 'lucide-vue-next'
 
-type CategoryKey = 'chat' | 'image' | 'video' | 'audio'
-
-type Category = {
-  value: CategoryKey
-  label: string
+type Provider = {
+  id?: number; category: string; name: string; provider: string; base_url: string;
+  api_key: string | null; has_api_key?: boolean; model: string; model_label?: string;
+  workspace_id?: string; endpoint_path?: string; enabled: boolean; is_default: boolean;
 }
-
-type ApiIntegration = {
-  id: number
-  category: CategoryKey
-  name: string
-  provider: string
-  base_url: string
-  api_key: null
-  api_key_masked: string
-  model: string
-  models: Array<{ id: number; model: string; upstream_model: string; enabled: boolean; is_default: boolean }>
-  endpoint_path?: string | null
-  enabled: boolean
-  is_default: boolean
-  notes?: string | null
-}
-
-const categories = ref<Category[]>([
-  { value: 'chat', label: 'Chat / 文本' },
-  { value: 'image', label: '图像' },
-  { value: 'video', label: '视频' },
-  { value: 'audio', label: '音频' },
-])
-const activeCategory = ref<CategoryKey>('chat')
-const activeIntegrationId = ref(0)
-const groups = ref<Record<CategoryKey, ApiIntegration[]>>({
-  chat: [],
-  image: [],
-  video: [],
-  audio: [],
-})
+const categories = ref<Array<{ value: string; label: string }>>([])
+const groups = ref<Record<string, Provider[]>>({})
 const loading = ref(false)
-const saving = ref(false)
-const discovering = ref(false)
-const discoveredModels = ref<string[]>([])
-const message = ref('')
+const busy = ref(false)
 const error = ref('')
-
-const form = reactive({
-  id: 0,
-  category: 'chat' as CategoryKey,
-  name: '',
-  provider: '',
-  base_url: '',
-  api_key: '',
-  model: '',
-  model_lines: '',
-  endpoint_path: '',
-  enabled: true,
-  is_default: false,
-  notes: '',
-})
-
-const currentItems = computed(() => groups.value[activeCategory.value] || [])
-const currentIntegration = computed(() => currentItems.value.find((item) => item.id === activeIntegrationId.value) || currentItems.value[0] || null)
-const activeLabel = computed(() => categories.value.find((item) => item.value === activeCategory.value)?.label || activeCategory.value)
-
-const blankForm = (category: CategoryKey) => ({
-  id: 0,
-  category,
-  name: '',
-  provider: '',
-  base_url: '',
-  api_key: '',
-  model: '',
-  model_lines: '',
-  endpoint_path: '',
-  enabled: true,
-  is_default: false,
-  notes: '',
-})
-
-const assignForm = (data: ReturnType<typeof blankForm>) => {
-  Object.assign(form, data)
-  discoveredModels.value = data.model_lines ? data.model_lines.split(/\r?\n/).map((line) => line.split('=')[0].trim()).filter(Boolean) : []
+const message = ref('')
+const adapters = [
+  ['apifan', 'APIFAN / OpenAI 兼容'], ['openai_compatible', '其他 OpenAI 兼容'],
+  ['deepseek', 'DeepSeek 官方'], ['minimax', 'MiniMax 官方'], ['toapis', 'ToAPIs'],
+  ['aliyun', '阿里云百炼'], ['fish_audio', 'Fish Audio'], ['h3_comfy', '本机 ComfyUI H3'], ['fenglang', '丰浪'],
+]
+function failure(e: any) {
+  error.value = Object.values(e.response?.data?.errors || {}).flat().join('；') || e.response?.data?.message || '操作失败，请稍后重试。'
 }
-
-const normalizeGroups = (raw: any): Record<CategoryKey, ApiIntegration[]> => ({
-  chat: Array.isArray(raw?.chat) ? raw.chat : [],
-  image: Array.isArray(raw?.image) ? raw.image : [],
-  video: Array.isArray(raw?.video) ? raw.video : [],
-  audio: Array.isArray(raw?.audio) ? raw.audio : [],
-})
-
-const showMessage = (text: string) => {
-  message.value = text
-  window.setTimeout(() => {
-    if (message.value === text) message.value = ''
-  }, 2200)
-}
-
-const loadSettings = async () => {
-  loading.value = true
-  error.value = ''
+async function load() {
+  loading.value = true; error.value = ''
   try {
-    const res = await axios.get('/api/admin/api-integrations')
-    if (Array.isArray(res.data?.data?.categories)) {
-      categories.value = res.data.data.categories
-    }
-    groups.value = normalizeGroups(res.data?.data?.groups)
-    if (!currentItems.value.some((item) => item.id === activeIntegrationId.value)) {
-      activeIntegrationId.value = currentItems.value[0]?.id || 0
-    }
-    if (!form.id) assignForm(blankForm(activeCategory.value))
-  } catch (e: any) {
-    error.value = e?.response?.data?.message || e?.message || '加载失败'
-  } finally {
-    loading.value = false
-  }
+    const { data } = await axios.get('/api/admin/api-integrations')
+    categories.value = data.data.categories; groups.value = data.data.groups
+  } catch (e) { failure(e) } finally { loading.value = false }
 }
-
-const switchCategory = (category: CategoryKey) => {
-  activeCategory.value = category
-  activeIntegrationId.value = groups.value[category]?.[0]?.id || 0
-  assignForm(blankForm(category))
+function add(category: string) {
+  const provider = ({ chat: 'apifan', vision: 'apifan', image: 'toapis', asr: 'aliyun', audio: 'fish_audio', video_local: 'h3_comfy', video_cloud: 'fenglang' } as Record<string, string>)[category]
+  groups.value[category].push({ category, name: '', provider, base_url: '', api_key: '', model: '', model_label: '', enabled: false, is_default: false })
 }
-
-const editItem = (item: ApiIntegration) => {
-  activeCategory.value = item.category
-  activeIntegrationId.value = item.id
-  assignForm({
-    id: item.id,
-    category: item.category,
-    name: item.name,
-    provider: item.provider,
-    base_url: item.base_url,
-    api_key: '',
-    model: item.model,
-    model_lines: (item.models || []).map((model) => model.upstream_model === model.model ? model.model : `${model.model} = ${model.upstream_model}`).join('\n'),
-    endpoint_path: item.endpoint_path || '',
-    enabled: item.enabled,
-    is_default: item.is_default,
-    notes: item.notes || '',
-  })
-}
-
-const payload = () => {
-  const models = form.model_lines.split(/\r?\n|,/).map((line) => line.trim()).filter(Boolean).map((line) => {
-    const [model, upstream] = line.split('=').map((part) => part.trim())
-    const current = currentItems.value.find((item: ApiIntegration) => item.id === form.id)
-    const previous = current?.models.find((item) => item.model === model)
-    return { model, upstream_model: upstream || model, enabled: true, is_default: previous?.is_default || false }
-  })
-  const data: Record<string, unknown> = {
-    category: form.category,
-    name: form.name,
-    provider: form.provider,
-    base_url: form.base_url,
-    model: models[0]?.model || form.model,
-    models,
-    endpoint_path: form.endpoint_path || null,
-    enabled: form.enabled,
-    is_default: form.is_default,
-    notes: form.notes || null,
-  }
-
-  if (form.api_key.trim() !== '') {
-    data.api_key = form.api_key.trim()
-  }
-
-  return data
-}
-
-const selectedModelNames = computed(() => new Set(form.model_lines.split(/\r?\n|,/).map((line) => line.split('=')[0].trim()).filter(Boolean)))
-
-const toggleDiscoveredModel = (model: string, checked: boolean) => {
-  const selected = new Set(selectedModelNames.value)
-  if (checked) selected.add(model)
-  else selected.delete(model)
-  form.model_lines = Array.from(selected).join('\n')
-}
-
-const discoverModels = async () => {
-  discovering.value = true
-  error.value = ''
+async function save(item: Provider, makeDefault = false) {
+  busy.value = true; error.value = ''; message.value = ''
   try {
-    const res = await axios.post('/api/admin/api-integrations/discover-models', {
-      integration_id: form.id || null,
-      base_url: form.base_url,
-      api_key: form.api_key || null,
-    })
-    discoveredModels.value = res.data?.data?.models || []
-    showMessage(`读取到 ${discoveredModels.value.length} 个模型，请勾选需要开放的模型`)
-  } catch (e: any) {
-    error.value = e?.response?.data?.message || e?.message || '读取模型失败'
-  } finally {
-    discovering.value = false
-  }
+    const body = { ...item, is_default: makeDefault || item.is_default }
+    const { data } = item.id
+      ? await axios.patch(`/api/admin/api-integrations/${item.id}`, body)
+      : await axios.post('/api/admin/api-integrations', body)
+    groups.value = data.data.groups; message.value = '已保存。新任务使用本类默认接入，已有任务不受影响。'
+  } catch (e) { failure(e) } finally { busy.value = false }
 }
-
-const saveItem = async () => {
-  saving.value = true
-  error.value = ''
+async function remove(item: Provider) {
+  if (!item.id) { groups.value[item.category] = groups.value[item.category].filter(x => x !== item); return }
+  if (!window.confirm(`删除接入“${item.name}”？不会删除历史任务或素材。`)) return
+  busy.value = true; error.value = ''; message.value = ''
   try {
-    const res = form.id
-      ? await axios.patch(`/api/admin/api-integrations/${form.id}`, payload())
-      : await axios.post('/api/admin/api-integrations', payload())
-
-    groups.value = normalizeGroups(res.data?.data?.groups)
-    activeIntegrationId.value = res.data?.data?.integration?.id || currentItems.value[0]?.id || 0
-    assignForm(blankForm(activeCategory.value))
-    showMessage('API 接入配置已保存')
-  } catch (e: any) {
-    const validation = e?.response?.data?.errors
-    if (validation) {
-      error.value = Object.values(validation).reduce<string[]>((items, item) => {
-        return items.concat(Array.isArray(item) ? item.map(String) : [String(item)])
-      }, []).join('；')
-    } else {
-      error.value = e?.response?.data?.message || e?.message || '保存失败'
-    }
-  } finally {
-    saving.value = false
-  }
+    const { data } = await axios.delete(`/api/admin/api-integrations/${item.id}`)
+    groups.value = data.data.groups; message.value = '接入已删除。'
+  } catch (e) { failure(e) } finally { busy.value = false }
 }
-
-const setDefault = async (item: ApiIntegration) => {
-  if (item.is_default) return
-  error.value = ''
-  try {
-    const res = await axios.patch(`/api/admin/api-integrations/${item.id}/default`)
-    groups.value = normalizeGroups(res.data?.data?.groups)
-    showMessage('默认接入已更新')
-  } catch (e: any) {
-    error.value = e?.response?.data?.message || e?.message || '设置默认失败'
-  }
-}
-
-const setDefaultModel = async (model: ApiIntegration['models'][number]) => {
-  if (model.is_default) return
-  error.value = ''
-  try {
-    const res = await axios.patch(`/api/admin/api-integration-models/${model.id}/default`)
-    groups.value = normalizeGroups(res.data?.data?.groups)
-    showMessage(`${model.model} 默认供应商已更新`)
-  } catch (e: any) {
-    error.value = e?.response?.data?.message || e?.message || '设置默认失败'
-  }
-}
-
-const toggleModelEnabled = async (model: ApiIntegration['models'][number], enabled: boolean) => {
-  error.value = ''
-  try {
-    const res = await axios.patch(`/api/admin/api-integration-models/${model.id}`, { enabled })
-    groups.value = normalizeGroups(res.data?.data?.groups)
-  } catch (e: any) {
-    error.value = e?.response?.data?.message || e?.message || '更新模型状态失败'
-  }
-}
-
-const deleteItem = async (item: ApiIntegration) => {
-  if (item.is_default) {
-    error.value = '默认接入不能删除，请先设置同类其他接入为默认。'
-    return
-  }
-  if (!confirm(`确认删除 ${item.name}？`)) return
-
-  error.value = ''
-  try {
-    const res = await axios.delete(`/api/admin/api-integrations/${item.id}`)
-    groups.value = normalizeGroups(res.data?.data?.groups)
-    if (form.id === item.id) assignForm(blankForm(activeCategory.value))
-    showMessage('API 接入已删除')
-  } catch (e: any) {
-    error.value = e?.response?.data?.message || e?.message || '删除失败'
-  }
-}
-
-onMounted(loadSettings)
+onMounted(load)
 </script>
 
 <template>
-  <div class="space-y-6">
-    <header class="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-      <div>
-        <h1 class="text-2xl font-bold text-gray-900">模型中转管理</h1>
-        <p class="mt-1 text-sm text-gray-500">每家供应商只配置一次地址和密钥，再登记其提供的模型；同名模型只能选择一家作为默认通道。</p>
-      </div>
-      <button
-        class="inline-flex items-center justify-center gap-2 rounded-lg border border-gray-200 bg-white px-4 py-2.5 text-sm font-semibold text-gray-700"
-        :disabled="loading || saving"
-        @click="loadSettings"
-      >
-        <RefreshCw :size="17" :class="{ 'animate-spin': loading }" /> 刷新
-      </button>
-    </header>
-
-    <p v-if="message" class="rounded-xl bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-700">{{ message }}</p>
-    <p v-if="error" class="rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-700">{{ error }}</p>
-
-    <div class="grid gap-6 xl:grid-cols-[minmax(0,1fr)_420px]">
-      <section class="min-w-0 space-y-5">
-        <article v-for="category in categories" :key="category.value" class="overflow-hidden rounded-xl bg-white shadow-sm">
-          <header class="flex items-center justify-between border-b border-gray-100 p-5"><div><strong>{{ category.label }}</strong><div class="mt-1 text-xs text-gray-400">{{ groups[category.value]?.length || 0 }} 家供应商</div></div><button class="inline-flex items-center gap-2 rounded-lg bg-gray-900 px-3 py-2 text-xs font-semibold text-white" @click="switchCategory(category.value);assignForm(blankForm(category.value))"><PlugZap :size="15"/>新增</button></header>
-          <div class="grid gap-3 p-5 sm:grid-cols-2">
-            <div v-for="item in groups[category.value]" :key="item.id" class="border border-gray-200 p-4">
-              <div class="flex items-center justify-between gap-3"><strong>{{ item.name }}</strong><button class="text-xs font-semibold text-blue-600" @click="editItem(item)"><Pencil :size="14" class="inline"/> 编辑</button></div>
-              <div class="mt-3 flex flex-wrap gap-2"><button v-for="model in item.models" :key="model.id" class="border border-gray-200 px-2 py-1 font-mono text-xs" @click="editItem(item)">{{ model.model }}</button></div>
+  <main class="ai-settings">
+    <header class="page-head"><div><h1>AI 接入管理</h1><p>按能力独立配置默认服务商。显示名称仅用于界面，请求使用接口模型 ID。</p></div><button :disabled="loading || busy" @click="load"><RefreshCw :size="16" />刷新</button></header>
+    <p v-if="error" role="alert" class="notice error">{{ error }}</p>
+    <p v-if="message" role="status" class="notice success">{{ message }}</p>
+    <p v-if="loading" role="status">正在加载配置…</p>
+    <template v-else>
+      <details v-for="category in categories" :key="category.value" class="category" open>
+        <summary><ChevronDown :size="18" /><strong>{{ category.label }}</strong><span class="default-label">{{ groups[category.value]?.find(x => x.is_default && x.enabled)?.name || '未配置默认接入' }}</span></summary>
+        <div class="category-body">
+          <p v-if="!groups[category.value]?.length" class="empty">尚无服务商，请添加接入。不会自动使用旧配置。</p>
+          <form v-for="(item, index) in groups[category.value]" :key="item.id || `new-${index}`" class="provider" @submit.prevent="save(item)">
+            <div class="provider-head"><strong>{{ item.name || '新服务商' }}</strong><span v-if="item.is_default" class="badge">本类默认</span><label class="toggle"><input v-model="item.enabled" type="checkbox" :disabled="item.is_default || busy" />启用</label></div>
+            <div class="fields">
+              <label>服务商名称<input v-model="item.name" required maxlength="80" :disabled="busy" /></label>
+              <label>接口类型<select v-model="item.provider" :disabled="busy"><option v-for="[value, label] in adapters" :key="value" :value="value">{{ label }}</option></select></label>
+              <label class="wide">Base URL<input v-model="item.base_url" type="url" required placeholder="https://…/v1" :disabled="busy" /></label>
+              <label class="wide">API Key<input v-model="item.api_key" type="password" autocomplete="new-password" :placeholder="item.has_api_key ? '已配置，留空保留原密钥' : '输入密钥（仅加密保存在服务端）'" :disabled="busy" /></label>
+              <label>默认模型显示名称<input v-model="item.model_label" placeholder="仅用于界面展示" :disabled="busy" /></label>
+              <label>接口模型 ID<input v-model="item.model" required maxlength="160" placeholder="精确填写，保留大小写" :disabled="busy" /></label>
+              <label v-if="item.category === 'asr'">业务空间 ID<input v-model="item.workspace_id" :disabled="busy" /></label>
             </div>
-            <div v-if="!groups[category.value]?.length" class="border border-dashed border-gray-200 p-7 text-center text-sm text-gray-400">暂无接入</div>
-          </div>
-        </article>
-      </section>
-
-      <aside class="rounded-xl bg-white p-5 shadow-sm">
-        <div class="mb-4 font-semibold text-gray-900">{{ form.id ? '编辑接入' : '新增接入' }}</div>
-        <div class="space-y-4">
-          <label class="block text-sm">
-            <span class="mb-1 block text-gray-500">类别</span>
-            <select v-model="form.category" class="w-full rounded-lg border border-gray-200 px-3 py-2 outline-none focus:border-blue-400">
-              <option v-for="category in categories" :key="category.value" :value="category.value">{{ category.label }}</option>
-            </select>
-          </label>
-          <label class="block text-sm">
-            <span class="mb-1 block text-gray-500">名称</span>
-            <input v-model="form.name" class="w-full rounded-lg border border-gray-200 px-3 py-2 outline-none focus:border-blue-400" placeholder="例如 OpenLux 国际站" />
-          </label>
-          <div>
-            <label class="block text-sm">
-              <span class="mb-1 block text-gray-500">供应商</span>
-              <input v-model="form.provider" class="w-full rounded-lg border border-gray-200 px-3 py-2 outline-none focus:border-blue-400" placeholder="openlux" />
-            </label>
-          </div>
-          <label class="block text-sm">
-            <span class="mb-1 block text-gray-500">提供的模型（每行一个）</span>
-            <button class="mb-3 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-blue-200 bg-blue-50 px-3 py-2.5 font-semibold text-blue-700 disabled:opacity-50" :disabled="discovering || !form.base_url" @click="discoverModels">
-              <Search :size="16" /> {{ discovering ? '正在读取模型' : '读取该中转支持的模型' }}
-            </button>
-            <div v-if="discoveredModels.length" class="max-h-64 space-y-1 overflow-y-auto rounded-lg border border-gray-200 p-2">
-              <label v-for="model in discoveredModels" :key="model" class="flex cursor-pointer items-center gap-2 rounded-md px-2 py-2 font-mono text-xs hover:bg-gray-50">
-                <input type="checkbox" :checked="selectedModelNames.has(model)" @change="toggleDiscoveredModel(model, ($event.target as HTMLInputElement).checked)" />
-                <span class="min-w-0 break-all">{{ model }}</span>
-              </label>
-            </div>
-            <div v-else class="rounded-lg border border-dashed border-gray-200 p-4 text-center text-xs text-gray-400">填写地址和密钥后点击读取，无需手工录入模型名。</div>
-            <small class="mt-2 block text-gray-400">已选择 {{ selectedModelNames.size }} 个；保存后在左侧为重合模型勾选默认供应商。</small>
-          </label>
-          <label class="block text-sm">
-            <span class="mb-1 block text-gray-500">Base URL</span>
-            <input v-model="form.base_url" class="w-full rounded-lg border border-gray-200 px-3 py-2 font-mono text-sm outline-none focus:border-blue-400" placeholder="https://example.com/v1" />
-          </label>
-          <label class="block text-sm">
-            <span class="mb-1 block text-gray-500">API Key</span>
-            <input v-model="form.api_key" class="w-full rounded-lg border border-gray-200 px-3 py-2 font-mono text-sm outline-none focus:border-blue-400" :placeholder="form.id ? '留空不修改原密钥' : '填入上游 API Key'" />
-          </label>
-          <label class="block text-sm">
-            <span class="mb-1 block text-gray-500">接口路径</span>
-            <input v-model="form.endpoint_path" class="w-full rounded-lg border border-gray-200 px-3 py-2 font-mono text-sm outline-none focus:border-blue-400" placeholder="/chat/completions" />
-          </label>
-          <label class="block text-sm">
-            <span class="mb-1 block text-gray-500">备注</span>
-            <textarea v-model="form.notes" rows="3" class="w-full resize-none rounded-lg border border-gray-200 px-3 py-2 outline-none focus:border-blue-400" placeholder="用途、价格、稳定性等内部备注"></textarea>
-          </label>
-          <div class="flex flex-wrap gap-4 text-sm">
-            <label class="inline-flex items-center gap-2">
-              <input v-model="form.enabled" type="checkbox" />
-              启用
-            </label>
-          </div>
-          <button
-            class="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:bg-gray-300"
-            :disabled="saving"
-            @click="saveItem"
-          >
-            <Save :size="17" /> {{ saving ? '保存中' : '保存配置' }}
-          </button>
+            <details class="advanced"><summary>接口路径（可选）</summary><label>请求路径<input v-model="item.endpoint_path" placeholder="例如 /chat/completions" :disabled="busy" /></label></details>
+            <footer><button type="submit" class="primary" :disabled="busy"><Save :size="15" />{{ busy ? '处理中…' : '保存' }}</button><button v-if="!item.is_default" type="button" :disabled="busy || !item.enabled" @click="save(item, true)"><Star :size="15" />保存并设为默认</button><button type="button" class="danger" :disabled="busy || item.is_default" @click="remove(item)"><Trash2 :size="15" />删除</button></footer>
+          </form>
+          <button :disabled="busy" @click="add(category.value)"><Plus :size="16" />添加服务商</button>
         </div>
-      </aside>
-    </div>
-  </div>
+      </details>
+    </template>
+  </main>
 </template>
+
+<style scoped>
+.ai-settings{max-width:1120px;margin:auto;padding:24px;color:#102a31;font-size:14px}.page-head,.provider-head,footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.page-head{justify-content:space-between;margin-bottom:20px}h1{font-size:24px;margin:0 0 8px}p{color:#60767b;margin:6px 0}.category{border:1px solid #d6e4e6;border-radius:8px;background:#fbfdfd;margin-bottom:14px}.category>summary{display:flex;align-items:center;gap:10px;padding:16px;cursor:pointer;list-style:none;background:#eaf2f3;border-radius:8px}.default-label{margin-left:auto;color:#60767b;overflow-wrap:anywhere}.category-body{padding:16px}.provider{padding:0 0 20px;margin:0 0 20px;border-bottom:1px solid #d6e4e6;min-width:0}.provider-head{margin-bottom:14px}.toggle{margin-left:auto;display:flex;gap:6px;align-items:center}.badge{font-size:12px;background:#d9f0f2;color:#066c77;padding:3px 8px;border-radius:4px}.fields{display:grid;grid-template-columns:1fr 1fr;gap:14px}.wide{grid-column:1/-1}label{display:flex;flex-direction:column;gap:6px;min-width:0}input:not([type=checkbox]),select{width:100%;min-width:0;box-sizing:border-box;border:1px solid #c4d6d9;border-radius:6px;padding:9px 10px;background:#fff;color:#102a31;font:inherit}input:focus,select:focus{outline:2px solid #d9f0f2;border-color:#087f8c}.advanced{margin:14px 0;color:#60767b}.advanced summary{cursor:pointer;margin-bottom:8px}button{display:inline-flex;justify-content:center;align-items:center;gap:6px;border:1px solid #c4d6d9;border-radius:6px;background:#fff;padding:8px 12px;font:inherit;color:#102a31;cursor:pointer}button:disabled{opacity:.5;cursor:not-allowed}.primary{background:#087f8c;color:#fff;border-color:#087f8c}.danger{color:#b93838;margin-left:auto}.notice{padding:12px;border-radius:6px;margin-bottom:14px;overflow-wrap:anywhere}.error{color:#b93838;background:#fff0f0}.success{color:#16805f;background:#e9f7f0}.empty{margin-bottom:14px}@media(max-width:760px){.ai-settings{padding:14px}.fields{grid-template-columns:1fr}.wide{grid-column:auto}.default-label{margin-left:28px;width:100%}.category>summary{flex-wrap:wrap}.category-body{padding:12px}footer{gap:8px}footer button{flex:1}.danger{margin-left:0}h1{font-size:22px}}
+</style>

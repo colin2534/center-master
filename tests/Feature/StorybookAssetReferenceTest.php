@@ -12,7 +12,7 @@ it('preserves character scene and prop reference order in multipart edits', func
     AiApiIntegration::query()->create([
         'category' => AiApiIntegration::CATEGORY_IMAGE, 'name' => 'References',
         'provider' => 'toapis', 'base_url' => 'https://references.test/v1',
-        'api_key' => 'test', 'model' => 'gpt-image-2-official',
+        'api_key' => 'test', 'model' => 'gpt-image-2',
         'endpoint_path' => '/images/generations', 'enabled' => true, 'is_default' => true,
     ]);
     $policy = AiGatewayModelPolicy::query()->updateOrCreate(['model' => 'gpt-image-2-official'], [

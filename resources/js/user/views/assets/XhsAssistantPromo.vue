@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import axios from 'axios';
+import InternalAssistantDownload from '../../components/InternalAssistantDownload.vue';
 import {
   ArrowRight,
   Check,
@@ -82,6 +83,7 @@ onMounted(loadStatus);
 
 <template>
   <div class="min-h-full bg-[#f7f8fa] text-slate-950">
+    <div class="mx-auto max-w-[1480px] px-5 lg:px-10"><InternalAssistantDownload product="xhs" /></div>
     <div v-if="notice" class="fixed right-6 top-6 z-50 rounded-lg bg-slate-950 px-4 py-3 text-sm font-bold text-white shadow-xl">
       {{ notice }}
     </div>

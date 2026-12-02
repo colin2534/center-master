@@ -7,64 +7,20 @@ use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 
-it('routes gpt image 2 through its matching yunwu integration when another image provider is default', function () {
-    AiApiIntegration::query()->create([
-        'category' => AiApiIntegration::CATEGORY_IMAGE,
-        'name' => 'Default ToAPIs Image Gateway',
-        'provider' => 'toapis',
-        'base_url' => 'https://toapis.example.test/v1',
-        'api_key' => 'toapis-test-key',
-        'model' => 'gpt-image-2-official',
-        'endpoint_path' => '/images/generations',
-        'enabled' => true,
-        'is_default' => true,
-    ]);
-
-    AiApiIntegration::query()->create([
-        'category' => AiApiIntegration::CATEGORY_IMAGE,
-        'name' => 'Yunwu GPT Image 2',
-        'provider' => 'yunwu',
-        'base_url' => 'https://yunwu.example.test/v1',
-        'api_key' => 'yunwu-test-key',
-        'model' => 'gpt-image-2',
-        'endpoint_path' => '/images/generations',
-        'enabled' => true,
-        'is_default' => false,
-    ]);
-
-    $policy = AiGatewayModelPolicy::query()->updateOrCreate(
-        ['model' => 'gpt-image-2'],
-        [
-            'provider' => 'yunwu',
-            'upstream_model' => 'gpt-image-2',
-            'type' => 'image',
-            'enabled' => true,
-            'image_price' => 0.3,
-        ]
-    );
-
-    Http::fake([
-        'yunwu.example.test/*' => Http::response([
-            'data' => [
-                ['url' => 'https://yunwu.example.test/image.png'],
-            ],
-        ]),
-    ]);
-
-    $response = app(AiGatewayService::class)->forwardImageGeneration(
-        Request::create('/user/image-studio/generate', 'POST', [
-            'prompt' => 'clear children animation storybook character',
-            'size' => '1536x1024',
-            'quality' => 'auto',
-            'response_format' => 'url',
-        ]),
-        $policy
-    );
-
+it('uses only the category default despite an old supplier policy', function () {
+    AiApiIntegration::create(['category' => 'image', 'name' => 'ToAPIs', 'provider' => 'toapis',
+        'base_url' => 'https://toapis.example.test/v1', 'api_key' => 'test-key', 'model' => 'gpt-image-2',
+        'enabled' => true, 'is_default' => true, 'endpoint_path' => '/images/generations']);
+    AiApiIntegration::create(['category' => 'image', 'name' => 'Retired', 'provider' => 'youkou',
+        'base_url' => 'https://youkou.example.test/v1', 'api_key' => 'old-key', 'model' => 'gpt-image-2',
+        'enabled' => true, 'is_default' => false]);
+    $policy = new AiGatewayModelPolicy(['model' => 'gpt-image-2-youkou', 'upstream_model' => 'old-model', 'provider' => 'youkou']);
+    Http::preventStrayRequests();
+    Http::fake(['toapis.example.test/*' => Http::response(['data' => [['url' => 'https://cdn.example/image.png']]])]);
+    $response = app(AiGatewayService::class)->forwardImageGeneration(Request::create('/', 'POST', ['prompt' => 'test image', 'size' => '1536x1024']), $policy);
     expect($response->successful())->toBeTrue();
-    Http::assertSent(fn ($request) => $request->url() === 'https://yunwu.example.test/v1/images/generations'
-        && $request['model'] === 'gpt-image-2');
-    Http::assertNotSent(fn ($request) => str_contains($request->url(), 'toapis.example.test'));
+    Http::assertSentCount(1);
+    Http::assertSent(fn ($r) => $r->url() === 'https://toapis.example.test/v1/images/generations' && $r['model'] === 'gpt-image-2');
 });
 
 it('sends the prepared current-shot character reference as a compatible image field', function () {
@@ -166,66 +122,19 @@ it('uploads references then sends youkou image edits as a json images array', fu
         && $request['images'] === ['https://cdn.youkou.test/reference.png']);
 });
 
-it('uses toapis only after yunwu definitively rejects gpt image 2', function () {
-    AiApiIntegration::query()->create([
-        'category' => AiApiIntegration::CATEGORY_IMAGE,
-        'name' => 'Default ToAPIs Image Gateway',
-        'provider' => 'toapis',
-        'base_url' => 'https://toapis.example.test/v1',
-        'api_key' => 'toapis-test-key',
-        'model' => 'gpt-image-2-official',
-        'endpoint_path' => '/images/generations',
-        'enabled' => true,
-        'is_default' => true,
-    ]);
-
-    AiApiIntegration::query()->create([
-        'category' => AiApiIntegration::CATEGORY_IMAGE,
-        'name' => 'Yunwu GPT Image 2',
-        'provider' => 'yunwu',
-        'base_url' => 'https://yunwu.example.test/v1',
-        'api_key' => 'yunwu-test-key',
-        'model' => 'gpt-image-2',
-        'endpoint_path' => '/images/generations',
-        'enabled' => true,
-        'is_default' => false,
-    ]);
-
-    $policy = AiGatewayModelPolicy::query()->updateOrCreate(
-        ['model' => 'gpt-image-2'],
-        [
-            'provider' => 'yunwu',
-            'upstream_model' => 'gpt-image-2',
-            'type' => 'image',
-            'enabled' => true,
-            'image_price' => 0.3,
-        ]
-    );
-
-    Http::fake([
-        'yunwu.example.test/*' => Http::response(['error' => ['message' => 'Unknown model']], 400),
-        'toapis.example.test/*' => Http::response([
-            'data' => [['url' => 'https://toapis.example.test/fallback.png']],
-        ], 200),
-    ]);
-
-    $response = app(AiGatewayService::class)->forwardImageGeneration(
-        Request::create('/user/image-studio/generate', 'POST', [
-            'prompt' => 'clear children animation storybook character',
-            'size' => '1536x1024',
-            'quality' => 'auto',
-            'response_format' => 'url',
-        ]),
-        $policy
-    );
-
-    expect($response->successful())->toBeTrue()
-        ->and($response->json('data.0.url'))->toBe('https://toapis.example.test/fallback.png');
-    Http::assertSentCount(2);
-    Http::assertSent(fn ($request) => $request->url() === 'https://toapis.example.test/v1/images/generations'
-        && $request['model'] === 'gpt-image-2'
-        && $request['quality'] === 'medium');
-    Http::assertNotSent(fn ($request) => $request['model'] === 'gpt-image-2-c');
+it('does not submit a second supplier after a definitive upstream rejection', function () {
+    AiApiIntegration::create(['category' => 'image', 'name' => 'ToAPIs', 'provider' => 'toapis',
+        'base_url' => 'https://toapis.example.test/v1', 'api_key' => 'test-key', 'model' => 'gpt-image-2',
+        'enabled' => true, 'is_default' => true, 'endpoint_path' => '/images/generations']);
+    AiApiIntegration::create(['category' => 'image', 'name' => 'Retired', 'provider' => 'youkou',
+        'base_url' => 'https://youkou.example.test/v1', 'api_key' => 'old-key', 'model' => 'gpt-image-2',
+        'enabled' => true, 'is_default' => false]);
+    $policy = new AiGatewayModelPolicy(['model' => 'gpt-image-2-youkou', 'upstream_model' => 'old-model', 'provider' => 'youkou']);
+    Http::preventStrayRequests();
+    Http::fake(['toapis.example.test/*' => Http::response(['error' => ['message' => 'unavailable']], 400)]);
+    $response = app(AiGatewayService::class)->forwardImageGeneration(Request::create('/', 'POST', ['prompt' => 'test image']), $policy);
+    expect($response->status())->toBe(400);
+    Http::assertSentCount(1);
 });
 
 it('keeps auto quality for gpt image 2 generation requests', function () {
@@ -711,35 +620,17 @@ it('does not route image requests through the removed apikey fun provider', func
     Http::assertNotSent(fn ($request) => str_contains($request->url(), 'api.apikey.fun'));
 });
 
-it('routes the official 3 image alias only through youkou', function () {
-    $toapis = AiApiIntegration::query()->create([
-        'category' => AiApiIntegration::CATEGORY_IMAGE, 'name' => 'ToAPIs', 'provider' => 'toapis',
-        'base_url' => 'https://toapis.example.test/v1', 'api_key' => 'toapis-key',
-        'model' => 'gpt-image-2', 'endpoint_path' => '/images/generations', 'enabled' => true, 'is_default' => true,
-    ]);
-    $toapis->models()->create(['model' => 'gpt-image-2', 'upstream_model' => 'gpt-image-2', 'enabled' => true]);
-    $youkou = AiApiIntegration::query()->create([
-        'category' => AiApiIntegration::CATEGORY_IMAGE, 'name' => 'Youkou', 'provider' => 'youkou',
-        'base_url' => 'https://youkou.example.test/v1', 'api_key' => 'youkou-key',
-        'model' => 'gpt-image-2', 'endpoint_path' => '/images/generations', 'enabled' => true, 'is_default' => false,
-    ]);
-    $youkou->models()->create(['model' => 'gpt-image-2', 'upstream_model' => 'gpt-image-2', 'enabled' => true]);
-    $policy = AiGatewayModelPolicy::query()->create([
-        'model' => 'gpt-image-2-youkou', 'provider' => 'youkou', 'upstream_model' => 'gpt-image-2',
-        'type' => 'image', 'enabled' => true, 'image_price' => 0.3,
-    ]);
-    Http::fake([
-        'youkou.example.test/*' => Http::response(['data' => [['url' => 'https://cdn.example.test/image.png']]], 200),
-        '*' => Http::response(['error' => ['message' => 'wrong provider']], 500),
-    ]);
-
-    $response = app(AiGatewayService::class)->forwardImageGeneration(
-        Request::create('/user/image-studio/generate', 'POST', ['prompt' => 'storybook fox', 'size' => '1024x1024']),
-        $policy
-    );
-
+it('ignores a retired official 3 alias when the category default is ToAPIs', function () {
+    AiApiIntegration::create(['category' => 'image', 'name' => 'ToAPIs', 'provider' => 'toapis',
+        'base_url' => 'https://toapis.example.test/v1', 'api_key' => 'test-key', 'model' => 'gpt-image-2',
+        'enabled' => true, 'is_default' => true, 'endpoint_path' => '/images/generations']);
+    AiApiIntegration::create(['category' => 'image', 'name' => 'Retired', 'provider' => 'youkou',
+        'base_url' => 'https://youkou.example.test/v1', 'api_key' => 'old-key', 'model' => 'gpt-image-2',
+        'enabled' => true, 'is_default' => false]);
+    $policy = new AiGatewayModelPolicy(['model' => 'gpt-image-2-youkou', 'upstream_model' => 'old-model', 'provider' => 'youkou']);
+    Http::preventStrayRequests();
+    Http::fake(['toapis.example.test/*' => Http::response(['data' => [['url' => 'https://cdn.example/image.png']]])]);
+    $response = app(AiGatewayService::class)->forwardImageGeneration(Request::create('/', 'POST', ['prompt' => 'test image']), $policy);
     expect($response->successful())->toBeTrue();
-    Http::assertSent(fn ($request) => $request->url() === 'https://youkou.example.test/v1/images/generations'
-        && $request['model'] === 'gpt-image-2');
-    Http::assertNotSent(fn ($request) => str_contains($request->url(), 'toapis.example.test'));
+    Http::assertNotSent(fn ($r) => str_contains($r->url(), 'youkou.example.test'));
 });

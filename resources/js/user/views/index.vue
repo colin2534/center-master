@@ -100,157 +100,38 @@ onMounted(fetchRecords);
 </script>
 
 <template>
-  <div class="mx-auto max-w-7xl space-y-6 px-4 py-4 sm:px-6 lg:px-8 lg:py-8">
-    <section class="overflow-hidden rounded-3xl bg-slate-950 text-white">
-      <div class="grid gap-6 p-6 lg:grid-cols-[1.35fr_0.65fr] lg:p-8">
-        <div class="space-y-6">
-          <div>
-            <p class="text-sm font-semibold text-cyan-200">鲸贝新媒体运营工作台</p>
-            <h1 class="mt-2 text-2xl font-black tracking-normal sm:text-4xl">
-              {{ Account.info.nick_name || '运营伙伴' }}，今天从一个高质量选题开始。
-            </h1>
-          </div>
-
-          <div class="grid gap-3 sm:grid-cols-3">
-            <div class="rounded-2xl bg-white/10 p-4">
-              <div class="flex items-center gap-2 text-sm text-slate-300">
-                <Wallet :size="16" /> 当前余额
-              </div>
-              <div class="mt-2 text-2xl font-black">{{ balance.toLocaleString() }}</div>
-              <div class="text-xs text-slate-400">账户余额</div>
-            </div>
-            <div class="rounded-2xl bg-white/10 p-4">
-              <div class="flex items-center gap-2 text-sm text-slate-300">
-                <BarChart3 :size="16" /> 今日消耗
-              </div>
-              <div class="mt-2 text-2xl font-black">{{ todayCost.toLocaleString() }}</div>
-              <div class="text-xs text-slate-400">最近记录估算</div>
-            </div>
-            <div class="rounded-2xl bg-white/10 p-4">
-              <div class="flex items-center gap-2 text-sm text-slate-300">
-                <FileClock :size="16" /> 本月消耗
-              </div>
-              <div class="mt-2 text-2xl font-black">{{ monthCost.toLocaleString() }}</div>
-              <div class="text-xs text-slate-400">最近记录估算</div>
-            </div>
-          </div>
-        </div>
-
-        <div class="rounded-3xl bg-white p-5 text-slate-900">
-          <div class="flex items-center justify-between">
-            <div>
-              <div class="text-sm font-bold text-slate-500">消耗仪表盘</div>
-              <div class="mt-1 text-3xl font-black">{{ usageRate }}%</div>
-            </div>
-            <div class="flex h-14 w-14 items-center justify-center rounded-2xl bg-cyan-50 text-cyan-600">
-              <Coins :size="28" />
-            </div>
-          </div>
-          <div class="mt-5 h-3 overflow-hidden rounded-full bg-slate-100">
-            <div class="h-full rounded-full bg-cyan-500 transition-all" :style="{ width: usageRate + '%' }"></div>
-          </div>
-          <button
-            class="mt-6 flex w-full items-center justify-center gap-2 rounded-2xl bg-slate-950 px-4 py-3 text-sm font-bold text-white transition hover:bg-slate-800"
-            @click="router.push('/ai/workflow/recharge')"
-          >
-            <PiggyBank :size="18" /> 立即充值
-          </button>
-        </div>
-      </div>
+  <div class="dashboard">
+    <header class="page-heading"><div><span class="eyebrow">YOUR CREATIVE SPACE</span><h1>工作台</h1><p>鲸贝新媒体运营工作台</p></div></header>
+    <section class="welcome"><div><span class="eyebrow">WELCOME BACK</span><h2>欢迎回来，开始今天的创作</h2><p>在这里管理素材、内容与创作任务。</p></div><button class="primary" @click="router.push('/ai/workflow')">开始创作 <ArrowRight :size="16" /></button></section>
+    <section class="metrics" aria-label="账户概况">
+      <div><span>账户余额</span><strong>¥ {{ balance.toLocaleString() }}</strong><button @click="router.push('/ai/workflow/recharge')">账户管理 →</button></div>
+      <div><span>今日消耗</span><strong>¥ {{ todayCost.toLocaleString() }}</strong><small>最近记录估算</small></div>
+      <div><span>本月消耗</span><strong>¥ {{ monthCost.toLocaleString() }}</strong><small>最近记录估算</small></div>
+      <div><span>邀请奖励</span><strong>¥ {{ referralReward.toFixed(2) }}</strong><small>累计推荐奖励</small></div>
     </section>
-
-    <section class="rounded-3xl border border-amber-100 bg-white p-5 shadow-sm sm:p-6">
-      <div class="grid gap-4 lg:grid-cols-[1fr_auto] lg:items-center">
-        <div>
-          <div class="text-sm font-bold text-amber-600">专属分享链接</div>
-          <h2 class="mt-1 text-xl font-black text-slate-900">邀请朋友使用，充值成功奖励 2 元余额</h2>
-          <div class="mt-3 break-all rounded-2xl bg-slate-50 px-4 py-3 font-mono text-sm text-slate-700">
-            {{ shareLink }}
-          </div>
-          <div class="mt-2 text-sm text-slate-500">当前累计推荐奖励：{{ referralReward.toFixed(2) }} 元</div>
-        </div>
-        <button
-          class="inline-flex items-center justify-center gap-2 rounded-2xl bg-amber-500 px-5 py-3 text-sm font-bold text-white transition hover:bg-amber-600"
-          @click="copyShareLink"
-        >
-          <Copy :size="18" /> {{ copied ? '已复制' : '复制链接' }}
-        </button>
-      </div>
-    </section>
-
-    <section class="grid gap-6 lg:grid-cols-[1fr_0.75fr]">
-      <div class="rounded-3xl border border-slate-100 bg-white p-5 shadow-sm sm:p-6">
-        <div class="mb-5 flex items-center justify-between">
-          <div>
-            <h2 class="text-xl font-black text-slate-900">常用入口</h2>
-            <p class="mt-1 text-sm text-slate-500">围绕产品资产、渠道内容和27支点策略快速开始。</p>
-          </div>
-          <Sparkles class="text-cyan-500" :size="24" />
-        </div>
-
-        <div class="grid gap-3 sm:grid-cols-2">
-          <button
-            v-for="action in quickActions"
-            :key="action.title"
-            class="group rounded-2xl border border-slate-100 p-4 text-left transition hover:border-cyan-200 hover:bg-cyan-50/50"
-            @click="router.push(action.route)"
-          >
-            <div class="flex items-center justify-between gap-3">
-              <div>
-                <div class="font-bold text-slate-900">{{ action.title }}</div>
-                <div class="mt-1 text-sm text-slate-500">{{ action.desc }}</div>
-              </div>
-              <ArrowRight class="shrink-0 text-slate-300 transition group-hover:translate-x-1 group-hover:text-cyan-600" :size="18" />
-            </div>
-          </button>
-        </div>
-      </div>
-
-      <div class="rounded-3xl border border-slate-100 bg-white p-5 shadow-sm sm:p-6">
-        <div class="mb-5 flex items-center justify-between">
-          <div>
-            <h2 class="text-xl font-black text-slate-900">最近生成</h2>
-            <p class="mt-1 text-sm text-slate-500">查看最近内容和余额消耗。</p>
-          </div>
-          <button class="text-sm font-bold text-cyan-600" @click="router.push('/ai/records')">全部记录</button>
-        </div>
-
-        <div v-if="loading" class="space-y-3">
-          <div v-for="i in 3" :key="i" class="h-16 animate-pulse rounded-2xl bg-slate-100"></div>
-        </div>
-        <div v-else-if="records.length === 0" class="rounded-2xl bg-slate-50 p-6 text-center text-sm text-slate-500">
-          暂无生成记录
-        </div>
-        <div v-else class="space-y-3">
-          <button
-            v-for="record in records.slice(0, 5)"
-            :key="record.id"
-            class="flex w-full items-center justify-between gap-4 rounded-2xl bg-slate-50 p-4 text-left transition hover:bg-cyan-50"
-            @click="router.push({ name: 'AiRecordDetail', query: { id: record.id } })"
-          >
-            <div class="min-w-0">
-              <div class="truncate font-bold text-slate-800">{{ record.model_name }}</div>
-              <div class="mt-1 text-xs text-slate-500">{{ formatTime(record.time) }} · {{ statusText(record.status) }}</div>
-            </div>
-            <div class="shrink-0 text-sm font-black text-amber-500">-{{ record.cost || 0 }}</div>
-          </button>
-        </div>
-      </div>
-    </section>
-
-    <section class="rounded-3xl border border-dashed border-cyan-200 bg-cyan-50/60 p-5 sm:p-6">
-      <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 class="text-lg font-black text-slate-900">下一步建议</h2>
-          <p class="mt-1 text-sm text-slate-600">先完善产品资产，再进入私域、半公域、公域内容生产。</p>
-        </div>
-        <button
-          class="inline-flex items-center justify-center gap-2 rounded-2xl bg-cyan-600 px-5 py-3 text-sm font-bold text-white transition hover:bg-cyan-700"
-          @click="router.push('/assets/product')"
-        >
-          <Plus :size="18" /> 完善产品资产
-        </button>
-      </div>
-    </section>
+    <section class="section"><div class="section-heading"><h2>常用入口</h2></div><div class="actions"><button v-for="action in quickActions" :key="action.title" class="action" @click="router.push(action.route)"><Sparkles :size="17"/><b>{{ action.title }}</b><span>{{ action.desc }}</span></button></div></section>
+    <div class="columns"><section class="section"><div class="section-heading"><h2>最近生成</h2><button @click="router.push('/ai/records')">查看记录 →</button></div><div class="panel records"><p v-if="loading" class="empty">加载中…</p><p v-else-if="records.length === 0" class="empty">暂无生成记录</p><button v-for="record in records.slice(0, 5)" v-else :key="record.id" class="record" @click="router.push('/ai/records')"><span class="record-name">{{ record.model_name }}</span><span>{{ statusText(record.status) }}</span><span>{{ formatTime(record.time) }}</span><span>-{{ record.cost || 0 }}</span></button></div></section>
+    <section class="section"><div class="section-heading"><h2>邀请与分享</h2></div><div class="panel invite"><h3>邀请朋友使用，充值成功奖励 2 元余额</h3><p>当前累计推荐奖励：{{ referralReward.toFixed(2) }} 元</p><p class="share-link">{{ shareLink || '暂无分享链接' }}</p><button :disabled="!shareLink" @click="copyShareLink">{{ copied ? '已复制' : '复制邀请链接' }}</button></div></section></div>
+    <section class="next"><span>先完善产品资产，再进入私域、半公域、公域内容生产。</span><button @click="router.push('/assets/product')">完善产品资产 →</button></section>
   </div>
 </template>
+
+<style scoped>
+.dashboard{padding:26px 28px 48px;color:#29273e}.page-heading{margin-bottom:18px}.page-heading h1{font-size:23px;line-height:1.3;font-weight:600;margin:6px 0}.page-heading p,.welcome p{font-size:13px;color:#777387;margin:0}.eyebrow{font-size:10px;letter-spacing:.16em;color:#947a90}.welcome{min-height:112px;display:flex;align-items:center;justify-content:space-between;gap:18px;padding:20px 24px;background:linear-gradient(110deg,#fff0f6,#f4effc);border:1px solid #f2dfeb;border-radius:8px}.welcome h2{font-size:17px;font-weight:600;margin:5px 0}.primary{display:flex;align-items:center;gap:10px;background:#d43278;color:white;border:0;border-radius:6px;padding:9px 14px;white-space:nowrap}.metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:14px;border:1px solid #eceaf0;border-radius:8px;background:white}.metrics>div{padding:15px 20px;min-width:0}.metrics>div+div{border-left:1px solid #f0eef3}.metrics span,.metrics small{display:block;font-size:12px;color:#777387}.metrics strong{display:block;font-size:20px;font-weight:500;margin:6px 0}.metrics button,.section-heading button,.next button{color:#c72c6d;font-size:12px}.section{margin-top:22px;min-width:0}.section-heading{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}.section-heading h2{font-weight:600;font-size:15px}.actions{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.action{text-align:left;min-width:0;min-height:92px;background:white;border:1px solid #eceaf0;border-radius:8px;padding:14px 17px;transition:border-color .16s,transform .16s}.action:hover{border-color:#d8b3d0;transform:translateY(-2px)}.action svg{color:#6556bb}.action b,.action span{display:block}.action b{font-size:14px;margin:6px 0 2px;font-weight:600}.action span{font-size:12px;color:#777387}.columns{display:grid;grid-template-columns:1.7fr 1fr;gap:12px}.panel{background:white;border:1px solid #eceaf0;border-radius:8px}.record{display:grid;grid-template-columns:1.5fr .8fr 1fr auto;gap:10px;width:100%;padding:13px 18px;text-align:left;font-size:12px;color:#777387;border-bottom:1px solid #f1eff4}.record:last-child{border:0}.record:hover{background:#faf7fa}.record-name{color:#514e65;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.empty{padding:24px;text-align:center;color:#777387;font-size:13px}.invite{padding:18px}.invite h3{font-size:14px;font-weight:600}.invite p{font-size:12px;color:#777387;margin:9px 0}.share-link{overflow-wrap:anywhere}.invite button{border:1px solid #ead9e5;color:#b62d6a;border-radius:6px;padding:7px 12px;font-size:12px}.invite button:disabled{opacity:.5}.next{display:flex;justify-content:space-between;gap:12px;padding:18px 0;color:#777387;font-size:12px}button:focus-visible{outline:2px solid #6556bb;outline-offset:2px}@media(max-width:1023px){.dashboard{padding:22px}}@media(max-width:700px){.dashboard{padding:18px 16px}.metrics,.actions{grid-template-columns:repeat(2,minmax(0,1fr))}.metrics>div:nth-child(3){border-left:0;border-top:1px solid #f0eef3}.metrics>div:nth-child(4){border-top:1px solid #f0eef3}.columns{grid-template-columns:1fr}.record{grid-template-columns:1fr auto}.record span:nth-child(3){display:none}.welcome{padding:16px}.next{flex-direction:column}.next button{text-align:left}}@media(prefers-reduced-motion:reduce){.action{transition:none}}
+</style>
+
+<style scoped>
+.dashboard { color: #191a24; }
+.page-heading h1 { font-size: 25px; font-weight: 750; color: #17171c; }
+.page-heading p, .welcome p { color: #555765; font-weight: 500; }
+.eyebrow { color: #746276; font-weight: 600; }
+.welcome { background: #fff7fa; border-color: #efc4d4; }
+.welcome h2 { color: #20202a; font-weight: 700; }
+.primary { background: #d51455; font-weight: 650; }
+.metrics, .panel, .action { border-color: #d9d9e0; box-shadow: 0 1px 3px rgb(20 20 40 / 7%); }
+.metrics span, .metrics small, .action span, .record, .invite p, .next { color: #555765; }
+.metrics strong { color: #17171c; font-weight: 700; font-size: 22px; }
+.section-heading h2, .action b, .invite h3 { color: #1f2028; font-weight: 700; }
+.action svg { color: #5547b1; stroke-width: 2.2; }
+.record-name { color: #333541; font-weight: 600; }
+</style>

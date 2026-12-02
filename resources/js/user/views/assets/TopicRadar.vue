@@ -18,7 +18,7 @@ import {
   TrendingUp,
   X,
 } from 'lucide-vue-next';
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 
 type RadarRule = {
   id: number;
@@ -76,6 +76,7 @@ type RadarRun = {
 
 const rules = ref<RadarRule[]>([]);
 const candidates = ref<Candidate[]>([]);
+const discoveries = ref<any[]>([]);
 const stats = ref({ today_candidates: 0, priority_candidates: 0, abnormal_posts: 0, adopted_candidates: 0 });
 const loading = ref(false);
 const scanning = ref(false);
@@ -87,8 +88,9 @@ const activeRuns = ref<RadarRun[]>([]);
 const showAdvanced = ref(false);
 const dataStats = ref({ materials: 0, sources: 0, trend_topics: 0 });
 const query = ref('');
-const activeTab = ref<'recommended' | 'abnormal' | 'adopted'>('recommended');
+const activeTab = ref<'all' | 'hot' | 'recommended' | 'abnormal' | 'adopted'>('all');
 const selectedRuleId = ref<number | null>(null);
+const discoveryLimit = ref(30);
 const scanRuleId = ref<number | null>(null);
 const ruleDialogOpen = ref(false);
 const editingRuleId = ref<number | null>(null);
@@ -122,6 +124,14 @@ const filteredCandidates = computed(() => {
     return !needle || `${item.title} ${item.rule_name} ${item.author_name}`.toLowerCase().includes(needle);
   });
 });
+const visibleDiscoveries = computed(() => {
+  const needle = query.value.trim().toLowerCase();
+  return discoveries.value.filter(item => (activeTab.value === 'hot' ? item.source_type === 'hot_list' : item.source_type !== 'hot_list')
+    && (!selectedRuleId.value || item.rule_id === selectedRuleId.value)
+    && (!needle || `${item.title || ''} ${item.author_name || ''} ${item.summary || ''}`.toLowerCase().includes(needle)));
+});
+const displayedDiscoveries = computed(() => visibleDiscoveries.value.slice(0, discoveryLimit.value));
+watch([selectedRuleId, activeTab, query], () => { discoveryLimit.value = 30; });
 
 async function loadDashboard() {
   loading.value = true;
@@ -131,6 +141,7 @@ async function loadDashboard() {
     const data = response.data?.data || {};
     rules.value = data.rules || [];
     candidates.value = data.candidates || [];
+    discoveries.value = data.discoveries || [];
     stats.value = data.stats || stats.value;
     dataStats.value = data.data_stats || dataStats.value;
     activeRuns.value = data.runs || [];
@@ -417,7 +428,7 @@ onBeforeUnmount(stopPolling);
       <div class="min-w-0">
         <div class="flex flex-col gap-3 border-b border-slate-200 pb-3 lg:flex-row lg:items-center lg:justify-between">
           <div class="flex gap-1 overflow-x-auto">
-            <button v-for="tab in [{ key: 'recommended', label: '今日推荐' }, { key: 'abnormal', label: '异常作品' }, { key: 'adopted', label: '已采用' }]" :key="tab.key" class="h-9 shrink-0 rounded-md px-3 text-sm font-bold" :class="activeTab === tab.key ? 'bg-slate-950 text-white' : 'text-slate-600 hover:bg-white'" @click="activeTab = tab.key as any">{{ tab.label }}</button>
+            <button v-for="tab in [{ key: 'all', label: '全部原始作品' }, { key: 'hot', label: '综合热榜' }, { key: 'recommended', label: '今日推荐' }, { key: 'abnormal', label: '异常作品' }, { key: 'adopted', label: '已采用' }]" :key="tab.key" class="h-9 shrink-0 rounded-md px-3 text-sm font-bold" :class="activeTab === tab.key ? 'bg-slate-950 text-white' : 'text-slate-600 hover:bg-white'" @click="activeTab = tab.key as any">{{ tab.label }}</button>
           </div>
           <label class="relative block w-full lg:w-72">
             <Search :size="15" class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -426,6 +437,16 @@ onBeforeUnmount(stopPolling);
         </div>
 
         <div v-if="loading" class="mt-3 space-y-2"><div v-for="n in 5" :key="n" class="h-36 animate-pulse rounded-md border border-slate-200 bg-white" /></div>
+        <div v-else-if="activeTab === 'all' || activeTab === 'hot'" class="mt-3 space-y-2">
+          <p class="text-xs text-slate-500">{{ activeTab === 'hot' ? '综合热榜与主题不一定相关' : '原始作品未按评分或关键词匹配度剔除，综合热榜单独展示' }}；共 {{ visibleDiscoveries.length }} 条（最多展示最近 1000 条）。</p>
+          <article v-for="item in displayedDiscoveries" :key="item.id" class="rounded-md border border-slate-200 bg-white px-4 py-3">
+            <div class="flex flex-wrap items-center gap-2 text-xs text-slate-500"><b>{{ platformName(item.source_platform) }}</b><span>{{ item.source_type }}</span><span v-if="item.search_keyword">搜索词：{{ item.search_keyword }}</span><span>{{ item.rule_name }}</span><span>{{ item.published_at || '发布时间未知' }}</span></div>
+            <h2 class="mt-2 text-sm font-bold text-slate-950">{{ item.title || '无标题' }}</h2><p v-if="item.summary" class="mt-1 text-sm text-slate-600">{{ item.summary }}</p>
+            <div class="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-500"><span>{{ item.author_name || '作者未知' }}</span><span v-for="(value, key) in item.metrics || {}" :key="key">{{ key }}: {{ value }}</span><a v-if="item.source_url" :href="item.source_url" target="_blank" rel="noopener noreferrer" class="font-bold text-cyan-700">查看原文 ↗</a></div>
+          </article>
+          <button v-if="displayedDiscoveries.length < visibleDiscoveries.length" class="w-full rounded-md border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-700 hover:bg-slate-50" @click="discoveryLimit += 30">加载更多（已显示 {{ displayedDiscoveries.length }} / {{ visibleDiscoveries.length }}）</button>
+          <p v-if="!visibleDiscoveries.length" class="rounded-md border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">暂无原始作品，请创建主题并开始扫描。</p>
+        </div>
         <div v-else-if="!filteredCandidates.length" class="mt-3 grid min-h-72 place-items-center rounded-md border border-dashed border-slate-300 bg-white px-6 text-center">
           <div><CircleDot :size="30" class="mx-auto text-slate-300" /><p class="mt-3 text-sm font-black text-slate-700">当前筛选下暂无候选</p><p class="mt-1 text-xs text-slate-400">创建主题并扫描，或换一个筛选条件。</p></div>
         </div>

@@ -146,14 +146,13 @@ class AiGatewayController extends AdminBaseController
 
     public function modelPolicies(): JsonResponse
     {
-        return $this->Success(AiGatewayModelPolicy::orderBy('type')->orderBy('model')->get());
+        $models = collect(\App\Services\AiGateway\AiCategoryCatalog::models())->pluck('model');
+        return $this->Success(AiGatewayModelPolicy::whereIn('model', $models)->orderBy('type')->orderBy('model')->get());
     }
 
     public function updateModelPolicy(Request $request, int $id): JsonResponse
     {
         $validated = $request->validate([
-            'enabled' => 'nullable|boolean',
-            'upstream_model' => 'nullable|string|max:120',
             'input_token_price' => 'nullable|numeric|min:0',
             'output_token_price' => 'nullable|numeric|min:0',
             'cached_input_token_price' => 'nullable|numeric|min:0',

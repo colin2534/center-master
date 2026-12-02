@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import axios from 'axios';
+import InternalAssistantDownload from '../../components/InternalAssistantDownload.vue';
 import { Download, FilePenLine, FolderLock, Image, KeyRound, RefreshCw, Search, Wallet } from 'lucide-vue-next';
 import { computed, onMounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
@@ -135,6 +136,7 @@ onMounted(async () => {
 <template>
   <div class="min-h-full bg-[#f3f8f9] text-[#102a31]">
     <div class="mx-auto max-w-[1480px] space-y-6 p-5 lg:p-8">
+      <InternalAssistantDownload product="goofish" />
       <div v-if="notice" role="status" aria-live="polite" class="rounded-md border border-cyan-200 bg-[#d9f0f2] p-4 text-sm">{{ notice }}</div>
       <section class="grid gap-6 border-b border-slate-200 pb-6 lg:grid-cols-[1.1fr_1fr]">
         <div>

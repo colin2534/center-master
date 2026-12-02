@@ -1,5 +1,5 @@
 <template>
-  <div class="min-h-full bg-slate-50/70 px-4 py-5 sm:px-6 lg:px-8">
+  <div class="asset-page min-h-full px-4 py-5 sm:px-6 lg:px-8">
     <div class="mx-auto w-full max-w-[1680px] space-y-5">
       <header class="flex flex-col gap-4 border-b border-slate-200 pb-5 lg:flex-row lg:items-end lg:justify-between">
         <div>
@@ -31,8 +31,8 @@
         </button>
       </div>
 
-      <section v-if="hasSavedData && !isEditing" class="grid gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(360px,0.8fr)]">
-        <article class="rounded-lg border border-slate-200 bg-white">
+      <section v-if="hasSavedData && !isEditing" class="asset-overview grid gap-4">
+        <article class="panorama-card rounded-lg border border-slate-200 bg-white">
           <div class="flex items-center justify-between border-b border-slate-100 px-5 py-4">
             <div class="flex items-center gap-2">
               <Globe2 :size="18" class="text-cyan-700" />
@@ -54,7 +54,7 @@
           </div>
         </article>
 
-        <article class="rounded-lg border border-slate-200 bg-white">
+        <article class="motif-card rounded-lg border border-slate-200 bg-white">
           <div class="flex items-center justify-between border-b border-slate-100 px-5 py-4">
             <div class="flex items-center gap-2">
               <Target :size="18" class="text-amber-600" />
@@ -403,6 +403,19 @@ export default defineComponent({
 </script>
 
 <style scoped>
+.asset-page { background: #f1f1f4; color:#191a24; }
+.asset-page > div { max-width:none; }
+.asset-page header h1 { font-size:25px; font-weight:750; }
+.asset-page header button, .btn-primary { background:#d51455; color:#fff; }
+.asset-page header button:hover, .btn-primary:hover { background:#b90f49; }
+.asset-page .text-cyan-700 { color:#b91850; }
+.asset-page .asset-overview { grid-template-columns:minmax(0,1fr); align-items:start; }
+.asset-page .motif-card { order:-1; border-color:#e9bed0; background:#fff8fb; }
+.asset-page .motif-card h2 { font-size:15px; }
+.asset-page .motif-card p { font-size:14px; font-weight:500; line-height:1.8; }
+.asset-page .panorama-card h2 { font-size:15px; }
+.asset-page .panorama-card p { line-height:1.85; }
+@media(min-width:1280px){ .asset-page .asset-overview { grid-template-columns:minmax(280px,.7fr) minmax(0,1.7fr); } .asset-page .motif-card { position:sticky; top:20px; } }
 .field-textarea {
   width: 100%;
   resize: vertical;
@@ -433,8 +446,8 @@ export default defineComponent({
   font-size: 14px;
   font-weight: 600;
 }
-.btn-primary { background: #0e7490; color: #fff; }
-.btn-primary:hover { background: #155e75; }
+.btn-primary { background: #d51455; color: #fff; }
+.btn-primary:hover { background: #b90f49; }
 .btn-primary:disabled { cursor: not-allowed; opacity: 0.45; }
 .btn-secondary { border: 1px solid #cbd5e1; background: #fff; color: #475569; }
 .btn-secondary:hover { background: #f8fafc; color: #0f172a; }

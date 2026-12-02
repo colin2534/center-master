@@ -16,7 +16,7 @@ type MenuItem = {
 const router = useRouter();
 const route = useRoute();
 const mobileMenuOpen = ref(false);
-const expandedMenus = ref<string[]>(['资产知识库', '素材中心', '文案中心', '全域营销', '私域', '半公域', '公域', 'AI+新媒体', '图片视频生成', '数字人', '声音克隆']);
+const expandedMenus = ref<string[]>([]);
 
 const menuItems: MenuItem[] = [
   { title: '工作台', icon: Home, route: '/' },
@@ -168,7 +168,7 @@ const logOut = async () => {
 </script>
 
 <template>
-  <div class="min-h-screen bg-slate-50 text-slate-900">
+  <div class="workbench-shell min-h-screen bg-slate-50 text-slate-900">
     <header class="sticky top-0 z-40 border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur lg:hidden">
       <div class="flex items-center justify-between gap-3">
         <button class="flex h-10 w-10 items-center justify-center rounded-2xl bg-slate-100 text-slate-700" @click="mobileMenuOpen = true">
@@ -184,21 +184,22 @@ const logOut = async () => {
       </div>
     </header>
 
-    <aside class="fixed inset-y-0 left-0 z-40 hidden w-72 border-r border-slate-200 bg-white lg:flex lg:flex-col">
+    <aside class="workbench-sidebar fixed inset-y-0 left-0 z-40 hidden w-72 border-r border-slate-200 bg-white lg:flex lg:flex-col">
       <div class="border-b border-slate-100 p-5">
         <div class="flex items-center gap-3">
           <div class="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-950 text-white">
             <Sparkles :size="24" />
           </div>
           <div class="min-w-0">
-            <div class="truncate text-base font-black">鲸贝新媒体运营工作台</div>
-            <div class="text-xs font-bold text-slate-400">渠道内容 · IP资产 · 获客转化</div>
+            <div class="brand-name">鲸贝 AI+</div>
+            <div class="brand-subtitle">新媒体运营工作台</div>
           </div>
         </div>
       </div>
 
-      <div class="border-b border-slate-100 p-5">
-        <div class="flex items-center gap-3">
+      <div class="sidebar-account border-b border-slate-100 p-5">
+        <details class="account-menu">
+        <summary class="account-summary flex items-center gap-3">
           <div class="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-500">
             <User :size="24" />
           </div>
@@ -206,7 +207,9 @@ const logOut = async () => {
             <div class="truncate text-sm font-black">{{ Account.info.nick_name || '未命名用户' }}</div>
             <div class="truncate text-xs text-slate-500">{{ Account.info.group_name || '默认用户组' }}</div>
           </div>
-        </div>
+          <ChevronDown :size="16" class="account-chevron" />
+        </summary>
+        <div class="account-details">
         <div class="mt-4 rounded-2xl bg-slate-950 p-4 text-white">
           <div class="flex items-center justify-between gap-3">
             <div>
@@ -216,6 +219,9 @@ const logOut = async () => {
             <button class="rounded-xl bg-cyan-500 px-3 py-2 text-xs font-bold transition hover:bg-cyan-400" @click="router.push('/ai/workflow/recharge')">充值</button>
           </div>
         </div>
+        <button class="account-logout" @click="logOut"><LogOut :size="16" />退出登录</button>
+        </div>
+        </details>
       </div>
 
       <nav class="flex-1 overflow-y-auto px-3 py-4">
@@ -245,7 +251,7 @@ const logOut = async () => {
                   >
                     <span class="flex min-w-0 items-center gap-2">
                       <component v-if="child.icon" :is="child.icon" :size="16" />
-                      <span class="truncate">{{ child.title }}</span>
+                      <span class="menu-title">{{ child.title }}</span>
                     </span>
                     <span v-if="child.badge" class="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-700">{{ child.badge }}</span>
                   </button>
@@ -261,7 +267,7 @@ const logOut = async () => {
                     <ul v-show="isExpanded(child.title)" class="mt-1 space-y-1 border-l border-slate-100 pl-4">
                       <li v-for="three in child.children" :key="three.title">
                         <button class="flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs transition" :class="isActiveRoute(three.route) ? 'bg-cyan-50 font-bold text-cyan-700' : 'text-slate-500 hover:bg-slate-50 hover:text-slate-900'" @click="goTo(three.route)">
-                          <span class="truncate">{{ three.title }}</span>
+                          <span class="menu-title">{{ three.title }}</span>
                           <span v-if="three.badge" class="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-black text-amber-700">{{ three.badge }}</span>
                         </button>
                       </li>
@@ -274,12 +280,6 @@ const logOut = async () => {
         </ul>
       </nav>
 
-      <div class="border-t border-slate-100 p-4">
-        <button class="flex w-full items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-bold text-slate-500 transition hover:bg-slate-50 hover:text-slate-950" @click="logOut">
-          <LogOut :size="18" />
-          退出登录
-        </button>
-      </div>
     </aside>
 
     <div v-if="mobileMenuOpen" class="fixed inset-0 z-50 lg:hidden">
@@ -339,7 +339,7 @@ const logOut = async () => {
       </aside>
     </div>
 
-    <main class="pb-24 lg:ml-72 lg:pb-0">
+    <main class="workbench-main pb-24 lg:ml-72 lg:pb-0">
       <router-view :key="$route.fullPath" />
     </main>
 
@@ -353,3 +353,42 @@ const logOut = async () => {
     </nav>
   </div>
 </template>
+
+<style scoped>
+.workbench-shell { background: #f1f1f4; color: #191a24; }
+@media (min-width: 1024px) {
+  .workbench-sidebar { width: 240px; border-color: #eceaf0; }
+  .workbench-main { margin-left: 240px; }
+  .workbench-sidebar > div:first-child { padding: 20px 15px; }
+  .workbench-sidebar .sidebar-account { order: 2; padding: 10px 15px; border-top: 1px solid #eceaf0; border-bottom: 0; }
+  .workbench-sidebar .account-summary > div:first-child { width: 36px; height: 36px; flex-shrink: 0; }
+  .workbench-sidebar .account-summary svg { width: 17px; height: 17px; }
+  .workbench-sidebar .account-summary { cursor: pointer; list-style: none; border-radius: 7px; padding: 6px; }
+  .workbench-sidebar .account-summary::-webkit-details-marker { display: none; }
+  .workbench-sidebar .account-summary:hover { background: #f8f4f8; }
+  .workbench-sidebar .account-chevron { margin-left: auto; flex-shrink: 0; color: #7d788a; }
+  .workbench-sidebar .account-details > div { background: #f8f3f8; color: #514e65; padding: 8px 10px; margin-top: 8px; }
+  .workbench-sidebar .account-details .text-2xl { font-size: 16px; line-height: 1.3; }
+  .workbench-sidebar .account-details > div button { background: #d43278; }
+  .workbench-sidebar .account-logout { display:flex; align-items:center; gap:8px; width:100%; padding:10px; margin-top:4px; color:#695d70; font-size:13px; border-radius:6px; text-align:left; }
+  .workbench-sidebar .account-logout:hover { background:#f8edf2; color:#b72c67; }
+  .workbench-sidebar nav { padding: 14px 12px; }
+  .workbench-sidebar nav > ul { display: flex; flex-direction: column; gap: 5px; }
+  .workbench-sidebar nav button { border-radius: 7px; font-weight: 600; padding-top: 10px; padding-bottom: 10px; color: #424450; }
+  .workbench-sidebar nav > ul > li > button, .workbench-sidebar nav > ul > li > div > button { font-size: 16px; font-weight: 650; }
+  .workbench-sidebar nav ul ul button { font-size: 13px; font-weight: 500; }
+  .workbench-sidebar nav button.bg-cyan-50 { position: relative; color: #c91252; background: #fce7ef; box-shadow: inset 0 0 0 1px #f2aac1; }
+  .workbench-sidebar nav button.bg-cyan-50::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 3px; background: #d91859; }
+  .workbench-sidebar nav ul ul { margin-top: 3px; margin-bottom: 8px; }
+  .workbench-sidebar nav ul ul button { padding-left: 10px; padding-right: 8px; }
+  .workbench-sidebar nav ul ul ul { padding-left: 10px; }
+  .workbench-sidebar .menu-title { white-space: normal; overflow-wrap: anywhere; line-height: 1.4; }
+  .workbench-sidebar nav svg { flex-shrink: 0; }
+  .workbench-sidebar > div:first-child .bg-slate-950 { background: #d43278; width: 36px; height: 36px; border-radius: 9px; }
+  .workbench-sidebar .brand-name { font-size: 20px; line-height: 1.2; font-weight: 750; color:#171721; letter-spacing:.02em; }
+  .workbench-sidebar .brand-subtitle { font-size: 12px; line-height: 1.4; margin-top: 3px; color:#777183; }
+}
+.workbench-sidebar .bg-cyan-50 { background-color: #fce9f1; }
+.workbench-sidebar .text-cyan-700, .workbench-sidebar .text-cyan-600 { color: #c72c6d; }
+@media (prefers-reduced-motion: reduce) { .workbench-shell * { transition-duration: 0.01ms !important; } }
+</style>

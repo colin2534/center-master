@@ -123,6 +123,7 @@ class VoiceGalleryController extends AdminBaseController
         }
 
         $integration = AiApiIntegration::defaultFor(AiApiIntegration::CATEGORY_AUDIO);
+        if (!$integration) return false;
         $baseUrl = trim((string) ($integration?->base_url ?: config('voice_clone.base_url')));
         $apiKey = trim((string) ($integration?->api_key ?: config('voice_clone.api_key')));
         if ($baseUrl === '' || $apiKey === '') {

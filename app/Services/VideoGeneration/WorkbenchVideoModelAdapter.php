@@ -11,8 +11,15 @@ class WorkbenchVideoModelAdapter
         $config = $config ?? [];
         $provider = $this->clean($config['provider'] ?? 'yunwu') ?: 'yunwu';
         $model = $this->clean($config['model'] ?? $fallbackModel) ?: $fallbackModel;
+        if ($provider === 'fenglang') {
+            $config += ['submit_path' => '/videos', 'query_path' => '/tasks/{task_id}',
+                'image_field' => 'reference_image_urls', 'image_transport' => 'url',
+                'task_id_path' => 'task.id', 'status_path' => 'task.status',
+                'progress_path' => 'task.progress', 'video_url_path' => 'task.videoUrl', 'error_path' => 'task.error'];
+        }
 
         return [
+            'transport' => $this->clean($config['transport'] ?? 'comfy'),
             'name' => $this->clean($config['name'] ?? ''),
             'provider' => $provider,
             'base_url' => rtrim($this->clean($config['base_url'] ?? ''), '/'),
@@ -83,6 +90,15 @@ class WorkbenchVideoModelAdapter
             $payload['videos'] = array_values((array) ($internal['reference_videos'] ?? []));
             $payload['audios'] = array_values((array) ($internal['reference_audios'] ?? []));
             unset($payload['audio']);
+        }
+
+        if ($config['provider'] === 'fenglang') {
+            $payload['seconds'] = $payload['duration'];
+            $payload['generate_audio'] = (bool) ($internal['audio'] ?? false);
+            $payload['reference_audio_urls'] = array_values((array) ($internal['reference_audios'] ?? []));
+            $payload['reference_video_urls'] = array_values((array) ($internal['reference_videos'] ?? []));
+            $payload['mode'] = ($sources !== [] || $payload['reference_audio_urls'] !== [] || $payload['reference_video_urls'] !== []) ? 'reference' : 'text';
+            unset($payload['duration'], $payload['audio']);
         }
 
         if ($config['provider'] === 'apiz') {
@@ -207,6 +223,9 @@ class WorkbenchVideoModelAdapter
             'video_url' => $url,
             'error' => is_string($error) ? trim($error) : '',
             'raw_status' => $rawStatus,
+            'refunded' => (bool) data_get($data, 'task.refunded', false),
+            'cost_cny' => $config['provider'] === 'fenglang' && is_numeric(data_get($data, 'task.cost'))
+                ? round((float) data_get($data, 'task.cost') / 10, 4) : null,
         ];
     }
 
@@ -280,7 +299,7 @@ class WorkbenchVideoModelAdapter
 
     private function imageFieldWantsArray(string $field): bool
     {
-        return str_ends_with($field, '[]') || in_array($field, ['image_urls', 'images', 'input_image_urls'], true);
+        return str_ends_with($field, '[]') || in_array($field, ['image_urls', 'images', 'input_image_urls', 'reference_image_urls'], true);
     }
 
     private function setPayloadValue(array &$payload, string $path, mixed $value): void

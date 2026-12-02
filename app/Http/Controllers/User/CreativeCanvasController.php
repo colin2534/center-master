@@ -102,7 +102,7 @@ class CreativeCanvasController extends Controller
     {
         $validated = $request->validate(['voice_id' => 'required|string|max:160']);
         $voiceId = trim((string) $validated['voice_id']);
-        $integration = AiApiIntegration::defaultFor(AiApiIntegration::CATEGORY_AUDIO);
+        $integration = AiApiIntegration::requireDefault(AiApiIntegration::CATEGORY_AUDIO);
         $baseUrl = rtrim((string) ($integration?->base_url ?: config('voice_clone.base_url')), '/');
         $apiKey = trim((string) ($integration?->api_key ?: config('voice_clone.api_key')));
         abort_if($baseUrl === '' || $apiKey === '', 422, 'Fish Audio 尚未配置。');
@@ -129,15 +129,13 @@ class CreativeCanvasController extends Controller
 
     public function models()
     {
-        $items = AiGatewayModelPolicy::where('enabled', true)->whereIn('type', ['image', 'video'])->get(['model', 'type'])->toArray();
-        // The existing video workbench routes through its configured catalog, not image gateway policies.
-        foreach ((array) config('ai_gateway.model_catalog', []) as $entry) {
-            if (($entry['type'] ?? '') === 'video') {
-                $items[] = ['model' => $entry['model'], 'type' => 'video'];
-            }
-        }
-        return $this->Success(['items' => collect($items)->unique('model')->values(),
-            'default_image' => config('ai_gateway.default_image_model'), 'default_video' => config('ai_gateway.default_video_model')]);
+        $items = AiApiIntegration::query()->where('enabled', true)->where('is_default', true)
+            ->whereIn('category', ['image', 'video_local', 'video_cloud'])->get()
+            ->map(fn ($item) => ['model' => $item->model, 'label' => $item->model_label ?: $item->name,
+                'type' => $item->category === 'image' ? 'image' : 'video', 'category' => $item->category]);
+        return $this->Success(['items' => $items,
+            'default_image' => AiApiIntegration::defaultFor('image')?->model,
+            'default_video' => AiApiIntegration::defaultFor('video_cloud')?->model]);
     }
 
     private function owned(Request $request, int $id): CreativeCanvas

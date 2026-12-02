@@ -2,6 +2,7 @@
 export const nodeLabels = { directorConsole: '导演台', storyScript: '脚本分析', text: '文本 / 提示词', image: '参考图片', video: '视频素材', audio: '音频素材', imageGen: '首帧 / 图片生成', videoGen: '首帧转视频', upscaleGen: '本地视频超分' };
 
 export function videoResolutionOptions(model) {
+  if (model === 'seedance-2.5') return ['480p', '720p', '1080p'];
   if (model === 'seedance2.0特惠版') return ['720p'];
   if (['hailuo-h3-cankaosheng-fast', 'hailuo-h3-cankaosheng-night'].includes(model)) return ['768P', '1080P', '2K', '4K'];
   return [];
@@ -24,7 +25,7 @@ export function generationInput(node, nodes, edges) {
   if (audios.length > 3) throw new Error('参考音频最多3段。');
   if (inputs.some(n => n.data.kind === 'image' && !n.data.url)) throw new Error('已连接的图片尚未上传。');
   if (inputs.some(n => n.data.kind === 'audio' && !n.data.url)) throw new Error('已连接的音频尚未上传或解析 Fish Audio 示例。');
-  if (node.data.kind === 'videoGen' && ['minimax-h3-comfy', 'seedance2.0特惠版', 'hailuo-h3-cankaosheng-fast', 'hailuo-h3-cankaosheng-night'].includes(node.data.model)) {
+  if (node.data.kind === 'videoGen' && ['minimax-h3-comfy', 'seedance-2.5', 'seedance2.0特惠版', 'hailuo-h3-cankaosheng-fast', 'hailuo-h3-cankaosheng-night'].includes(node.data.model)) {
     if(pictures.length<1 || pictures.length>9) throw new Error('H3 R2V请连接1至9张参考图片，连线顺序对应Picture编号。');
   } else if (node.data.kind === 'videoGen' && pictures.length !== 1) throw new Error('首帧转视频请连接且仅连接一张已确认首帧。角色和场景先连接到生图节点。');
   return {

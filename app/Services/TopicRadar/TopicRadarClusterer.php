@@ -401,7 +401,7 @@ class TopicRadarClusterer
     private function analyze(TopicRadarRule $rule, Collection $scored): ?array
     {
         try {
-            $integration = AiApiIntegration::defaultFor(AiApiIntegration::CATEGORY_CHAT);
+            $integration = AiApiIntegration::requireDefault(AiApiIntegration::CATEGORY_CHAT);
             $apiKey = trim((string) ($integration?->api_key ?: config('ai_gateway.yunwu_api_key')));
             if ($integration === null || $apiKey === '') {
                 return null;

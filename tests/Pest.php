@@ -45,3 +45,20 @@ function something()
 {
     // ..
 }
+
+// Explicit fixtures replace the retired request-time provider auto-seeding.
+function configureAiCategoryForTest(string $category): void
+{
+    $prefix = $category === 'audio' ? 'voice_clone' : ($category === 'video_local' ? 'services.h3_comfy' : 'ai_gateway');
+    $base = config($prefix.($category === 'chat' ? '.yunwu_base_url' : '.base_url'));
+    $key = config($prefix.($category === 'chat' ? '.yunwu_api_key' : ($category === 'video_local' ? '.token' : '.api_key')));
+    $pipeline = $category === 'video_local' && filled(config('services.h3_pipeline.base_url'));
+    \App\Models\AiApiIntegration::updateOrCreate(['category' => $category, 'is_default' => true], [
+        'name' => 'Explicit test provider', 'provider' => $category === 'audio' ? 'fish_audio' : ($category === 'video_local' ? 'h3_comfy' : 'openai_compatible'),
+        'base_url' => $pipeline ? config('services.h3_pipeline.base_url') : ($base ?: 'https://test.example/v1'),
+        'api_key' => $pipeline ? config('services.h3_pipeline.token', '') : ($key ?: 'test-key'),
+        'model' => $category === 'audio' ? 's2-pro' : ($category === 'video_local' ? 'minimax-h3-comfy' : config('ai_gateway.default_chat_model', 'test-model')),
+        'endpoint_path' => $pipeline ? '/v1/video/reference-generations' : ($category === 'video_local' ? '/prompt' : '/chat/completions'),
+        'enabled' => true,
+    ]);
+}

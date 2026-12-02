@@ -77,7 +77,7 @@ class AiWorkflowController extends Controller
         }
 
         $messages = $this->buildStreamingWorkflowMessages($type, $normalizedInput, $revisionInstruction, $conversation);
-        $model = (string) ($workflowConfig['model'] ?? config('center.workflow.yunwu.chat_model', 'gpt-5.5'));
+        $model = AiApiIntegration::requireDefault('chat')->model;
         $recordInputData = is_array($inputData) ? $inputData : [];
         $clientRequestId = (string) ($validated['client_request_id'] ?? '');
         if ($clientRequestId !== '') {
@@ -402,7 +402,7 @@ class AiWorkflowController extends Controller
         $normalizedInput['panorama'] = $assets['panorama'];
         $normalizedInput['motif'] = $assets['motif'];
 
-        $imageModel = (string) ($workflowConfig['image_model'] ?? config('center.workflow.yunwu.image_model', 'gpt-image-2'));
+        $imageModel = AiApiIntegration::requireDefault('image')->model;
         $imageWorkflowConfig = [
             'name' => '朋友圈确认文案补图',
             'provider' => 'yunwu_image',
@@ -578,7 +578,7 @@ class AiWorkflowController extends Controller
         }
 
         $endpoint = $this->workflowApiUrl(AiApiIntegration::CATEGORY_CHAT, '/chat/completions', (string) config('center.workflow.yunwu.base_url'));
-        $model = (string) ($workflowConfig['model'] ?? config('center.workflow.yunwu.chat_model', 'gpt-5.5'));
+        $model = AiApiIntegration::requireDefault('chat')->model;
         $rawInput = $this->extractProductAssetRawInput($normalizedInput);
 
         $response = $this->workflowChatRequest($apiKey)
@@ -621,8 +621,8 @@ class AiWorkflowController extends Controller
 
     private function callYunwuMomentsGenerator(array $normalizedInput, array $workflowConfig): array
     {
-        $model = (string) ($workflowConfig['model'] ?? config('center.workflow.yunwu.chat_model', 'gpt-5.5'));
-        $imageModel = (string) ($workflowConfig['image_model'] ?? config('center.workflow.yunwu.image_model', 'gpt-image-2'));
+        $model = AiApiIntegration::requireDefault('chat')->model;
+        $imageModel = AiApiIntegration::requireDefault('image')->model;
 
         $chat = $this->callYunwuChatJson(
             MomentsContentPrompt::messages($normalizedInput),
@@ -696,7 +696,7 @@ PROMPT;
 
     private function callYunwuXianyuRewrite(array $normalizedInput, array $workflowConfig): array
     {
-        $model = (string) ($workflowConfig['model'] ?? config('center.workflow.yunwu.chat_model', 'gpt-5.5'));
+        $model = AiApiIntegration::requireDefault('chat')->model;
 
         $chat = $this->callYunwuChatJson(
             XianyuRewritePrompt::messages($normalizedInput),
@@ -727,7 +727,7 @@ PROMPT;
 
     private function callYunwuWechatArticleGenerator(array $normalizedInput, array $workflowConfig): array
     {
-        $model = (string) ($workflowConfig['model'] ?? config('center.workflow.yunwu.chat_model', 'gpt-5.5'));
+        $model = AiApiIntegration::requireDefault('chat')->model;
 
         $chat = $this->callYunwuChatJson(
             WechatArticlePrompt::messages($normalizedInput),
@@ -798,8 +798,8 @@ PROMPT;
 
     private function callYunwuXiaohongshuGenerator(array $normalizedInput, array $workflowConfig): array
     {
-        $model = (string) ($workflowConfig['model'] ?? config('center.workflow.yunwu.chat_model', 'gpt-5.5'));
-        $imageModel = (string) ($workflowConfig['image_model'] ?? config('center.workflow.yunwu.image_model', 'gpt-image-2'));
+        $model = AiApiIntegration::requireDefault('chat')->model;
+        $imageModel = AiApiIntegration::requireDefault('image')->model;
 
         $chat = $this->callYunwuChatJson(
             XiaohongshuContentPrompt::messages($normalizedInput),
@@ -844,7 +844,7 @@ PROMPT;
 
     private function callYunwuImageWorkflow(array $normalizedInput, array $workflowConfig): array
     {
-        $imageModel = (string) ($workflowConfig['image_model'] ?? config('center.workflow.yunwu.image_model', 'gpt-image-2'));
+        $imageModel = AiApiIntegration::requireDefault('image')->model;
         $prompt = trim((string) ($normalizedInput['prompt'] ?? ''));
         if ($prompt === '') {
             throw new \RuntimeException('请输入图片生成需求');
@@ -869,6 +869,7 @@ PROMPT;
 
     private function callYunwuChatJson(array $messages, string $model, float $temperature = 0.3): array
     {
+        $model = AiApiIntegration::requireDefault(AiApiIntegration::CATEGORY_CHAT)->model;
         $apiKey = $this->workflowApiKey(AiApiIntegration::CATEGORY_CHAT, (string) config('center.workflow.yunwu.api_key'));
         if ($apiKey === '') {
             throw new \RuntimeException('AI 服务暂未配置');
@@ -927,6 +928,7 @@ PROMPT;
 
     private function callYunwuImage(string $prompt, string $model): ?array
     {
+        $model = AiApiIntegration::requireDefault(AiApiIntegration::CATEGORY_IMAGE)->model;
         $apiKey = $this->workflowApiKey(AiApiIntegration::CATEGORY_IMAGE, (string) config('center.workflow.yunwu.api_key'));
         if ($apiKey === '') {
             throw new \RuntimeException('AI 服务暂未配置');
@@ -1308,11 +1310,7 @@ PROMPT;
 
     private function defaultApiIntegration(string $category): ?AiApiIntegration
     {
-        try {
-            return AiApiIntegration::defaultFor($category);
-        } catch (Throwable) {
-            return null;
-        }
+        return AiApiIntegration::requireDefault($category);
     }
 
     private function isTruthy(mixed $value): bool
@@ -1469,6 +1467,7 @@ PROMPT;
 
     private function streamYunwuChatText(array $messages, string $model, callable $onDelta, array &$usage = []): void
     {
+        $model = AiApiIntegration::requireDefault('chat')->model;
         $apiKey = $this->workflowApiKey(AiApiIntegration::CATEGORY_CHAT, (string) config('center.workflow.yunwu.api_key'));
         if ($apiKey === '') {
             throw new \RuntimeException('AI 服务暂未配置');

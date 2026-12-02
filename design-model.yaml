@@ -2,21 +2,23 @@ product: jingbei-new-media-workbench
 register: product
 personality: [clear, capable, warm, quietly-modern]
 palette:
-  canvas: "#f3f8f9"
-  surface: "#fbfdfd"
-  surface_muted: "#eaf2f3"
-  ink: "#102a31"
-  ink_muted: "#60767b"
+  canvas: "#f7f7fa"
+  surface: "#ffffff"
+  surface_muted: "#f8f3f8"
+  ink: "#29273e"
+  ink_muted: "#777387"
   border: "rgba(16, 71, 82, 0.12)"
-  accent: "#087f8c"
-  accent_hover: "#066c77"
-  accent_soft: "#d9f0f2"
+  accent: "#d43278"
+  accent_hover: "#b72c67"
+  accent_soft: "#fce9f1"
+  secondary: "#6556bb"
   success: "#16805f"
   warning: "#a65f16"
   danger: "#b93838"
 typography:
   family: "Inter, PingFang SC, Microsoft YaHei, sans-serif"
-  page_title_px: 28
+  brand_title_px: 20
+  page_title_px: 23
   panel_title_px: 18
   body_px: 14
   letter_spacing: 0

@@ -71,6 +71,7 @@ it('charges 5 yuan after a voice clone is created successfully', function () {
         'voice_clone.api_key' => 'fish-test-key',
         'voice_clone.base_url' => 'https://api.fish.audio',
     ]);
+    configureAiCategoryForTest('audio');
 
     Storage::fake('local');
     $user = makeBillingUser(10);
@@ -105,6 +106,7 @@ it('charges fish audio tts by utf8 bytes at a 5x markup', function () {
         'voice_clone.usd_cny_rate' => 7.2,
         'voice_clone.tts_billing_multiplier' => 5,
     ]);
+    configureAiCategoryForTest('audio');
 
     Storage::fake('audio');
     $user = makeBillingUser(10);

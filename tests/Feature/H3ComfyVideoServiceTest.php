@@ -11,6 +11,7 @@ it('submits an image to video job through ComfyUI', function () {
         'services.h3_pipeline.base_url' => '',
         'services.h3_pipeline.token' => '',
     ]);
+    configureAiCategoryForTest('video_local');
     Http::fake([
         'h3.example.test/upload/image' => Http::response(['name' => 'first.png', 'subfolder' => '', 'type' => 'input'], 200),
         'h3.example.test/prompt' => Http::response(['prompt_id' => 'prompt-123', 'node_errors' => []], 200),
@@ -58,6 +59,7 @@ it('normalizes a completed ComfyUI video history response', function () {
         'services.h3_pipeline.base_url' => '',
         'services.h3_pipeline.token' => '',
     ]);
+    configureAiCategoryForTest('video_local');
     Http::fake([
         'h3.example.test/history/prompt-123' => Http::response([
             'prompt-123' => [
@@ -88,6 +90,7 @@ it('submits first frame and shot audio directly to local ComfyUI reference workf
         'services.h3_pipeline.base_url' => '',
         'services.h3_pipeline.token' => '',
     ]);
+    configureAiCategoryForTest('video_local');
     Http::fake([
         '127.0.0.1:8188/upload/image' => Http::response(['name' => 'reference.bin'], 200),
         '127.0.0.1:8188/prompt' => Http::response(['prompt_id' => 'local-reference-123', 'node_errors' => []], 200),
@@ -128,6 +131,7 @@ it('submits H3 work to the final 2K pipeline when configured', function () {
         'services.h3_pipeline.base_url' => 'https://pipeline.example.test',
         'services.h3_pipeline.token' => 'pipeline-secret',
     ]);
+    configureAiCategoryForTest('video_local');
     Http::fake([
         'pipeline.example.test/v1/video/generations' => Http::response([
             'task_id' => 'pipeline-123',
@@ -162,6 +166,7 @@ it('does not report H3 completion until the final 2K pipeline output is ready', 
         'services.h3_pipeline.base_url' => 'https://pipeline.example.test',
         'services.h3_pipeline.token' => 'pipeline-secret',
     ]);
+    configureAiCategoryForTest('video_local');
     Http::fake([
         'pipeline.example.test/v1/video/generations/pipeline-123' => Http::response([
             'task_id' => 'pipeline-123',
