@@ -1,0 +1,9 @@
+.git
+.env*
+node_modules
+vendor
+storage/logs
+storage/framework
+public/hot
+tests
+docs

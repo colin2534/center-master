@@ -14,6 +14,8 @@ return [
     */
 
     'name' => env('APP_NAME', 'Laravel'),
+    'sms_login_enabled' => (bool) env('SMS_LOGIN_ENABLED', true),
+    'internal_brand' => (bool) env('INTERNAL_BRAND', false),
 
     /*
     |--------------------------------------------------------------------------

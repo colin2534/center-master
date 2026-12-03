@@ -14,6 +14,7 @@ import {
 import { computed, onMounted, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { Account } from '@/user/account';
+const internalBrand = window.__INTERNAL_BRAND__ === true;
 
 type WorkflowRecord = {
   id: number;
@@ -101,17 +102,17 @@ onMounted(fetchRecords);
 
 <template>
   <div class="dashboard">
-    <header class="page-heading"><div><span class="eyebrow">YOUR CREATIVE SPACE</span><h1>工作台</h1><p>鲸贝新媒体运营工作台</p></div></header>
+    <header class="page-heading"><div><span class="eyebrow">YOUR CREATIVE SPACE</span><h1>工作台</h1><p>{{ internalBrand ? '诺盾AI工作台' : '鲸贝新媒体运营工作台' }}</p></div></header>
     <section class="welcome"><div><span class="eyebrow">WELCOME BACK</span><h2>欢迎回来，开始今天的创作</h2><p>在这里管理素材、内容与创作任务。</p></div><button class="primary" @click="router.push('/ai/workflow')">开始创作 <ArrowRight :size="16" /></button></section>
     <section class="metrics" aria-label="账户概况">
-      <div><span>账户余额</span><strong>¥ {{ balance.toLocaleString() }}</strong><button @click="router.push('/ai/workflow/recharge')">账户管理 →</button></div>
+      <div><span>账户余额</span><strong>¥ {{ balance.toLocaleString() }}</strong><button v-if="!internalBrand" @click="router.push('/ai/workflow/recharge')">账户管理 →</button></div>
       <div><span>今日消耗</span><strong>¥ {{ todayCost.toLocaleString() }}</strong><small>最近记录估算</small></div>
       <div><span>本月消耗</span><strong>¥ {{ monthCost.toLocaleString() }}</strong><small>最近记录估算</small></div>
-      <div><span>邀请奖励</span><strong>¥ {{ referralReward.toFixed(2) }}</strong><small>累计推荐奖励</small></div>
+      <div v-if="!internalBrand"><span>邀请奖励</span><strong>¥ {{ referralReward.toFixed(2) }}</strong><small>累计推荐奖励</small></div>
     </section>
     <section class="section"><div class="section-heading"><h2>常用入口</h2></div><div class="actions"><button v-for="action in quickActions" :key="action.title" class="action" @click="router.push(action.route)"><Sparkles :size="17"/><b>{{ action.title }}</b><span>{{ action.desc }}</span></button></div></section>
     <div class="columns"><section class="section"><div class="section-heading"><h2>最近生成</h2><button @click="router.push('/ai/records')">查看记录 →</button></div><div class="panel records"><p v-if="loading" class="empty">加载中…</p><p v-else-if="records.length === 0" class="empty">暂无生成记录</p><button v-for="record in records.slice(0, 5)" v-else :key="record.id" class="record" @click="router.push('/ai/records')"><span class="record-name">{{ record.model_name }}</span><span>{{ statusText(record.status) }}</span><span>{{ formatTime(record.time) }}</span><span>-{{ record.cost || 0 }}</span></button></div></section>
-    <section class="section"><div class="section-heading"><h2>邀请与分享</h2></div><div class="panel invite"><h3>邀请朋友使用，充值成功奖励 2 元余额</h3><p>当前累计推荐奖励：{{ referralReward.toFixed(2) }} 元</p><p class="share-link">{{ shareLink || '暂无分享链接' }}</p><button :disabled="!shareLink" @click="copyShareLink">{{ copied ? '已复制' : '复制邀请链接' }}</button></div></section></div>
+    <section v-if="!internalBrand" class="section"><div class="section-heading"><h2>邀请与分享</h2></div><div class="panel invite"><h3>邀请朋友使用，充值成功奖励 2 元余额</h3><p>当前累计推荐奖励：{{ referralReward.toFixed(2) }} 元</p><p class="share-link">{{ shareLink || '暂无分享链接' }}</p><button :disabled="!shareLink" @click="copyShareLink">{{ copied ? '已复制' : '复制邀请链接' }}</button></div></section></div>
     <section class="next"><span>先完善产品资产，再进入私域、半公域、公域内容生产。</span><button @click="router.push('/assets/product')">完善产品资产 →</button></section>
   </div>
 </template>

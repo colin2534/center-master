@@ -51,6 +51,7 @@ if (app()->environment('local')) {
     });
 }
 Route::post('/user/login', '\App\Http\Controllers\User\Account@login'); // 登录接口（无需登录验证）
+Route::post('/user/email-login', '\App\Http\Controllers\User\Account@emailLogin')->middleware('throttle:5,1');
 Route::post('/user/getCode', '\App\Http\Controllers\User\Account@getCode'); // 获取登录验证码
 Route::post('/v1/chat/completions', '\App\Http\Controllers\Gateway\OpenAiGatewayController@chatCompletions');
 Route::post('/v1/images/generations', '\App\Http\Controllers\Gateway\OpenAiGatewayController@imageGenerations');
@@ -318,6 +319,7 @@ Route::group([
     $router->get('/info', 'AccountController@info'); // 管理员信息
     $router->post('/logout', 'AccountController@logout'); // 登出
     $router->get('/users', 'UserController@index');
+    $router->post('/users', 'UserController@store');
     $router->get('/user-transactions', 'UserController@transactions');
     $router->post('/users/{id}/recharge', 'UserController@recharge')->where('id', '[0-9]+');
     $router->get('/recharge-settings', 'RechargeSettingController@index');

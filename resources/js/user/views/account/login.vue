@@ -1,5 +1,6 @@
 <script lang="ts">
 import { defineComponent } from 'vue';
+import axios from 'axios';
 import {
   ArrowRight,
   BarChart3,
@@ -20,6 +21,8 @@ import {
 declare global {
   interface Window {
     __SERVER_TRANSPORT_CRYPTO_PUBLIC_KEY__?: string;
+    __SMS_LOGIN_ENABLED__?: boolean;
+    __INTERNAL_BRAND__?: boolean;
   }
 }
 
@@ -49,6 +52,11 @@ export default defineComponent({
         timer: 0 as number | ReturnType<typeof setInterval>,
       },
       loading: false,
+      smsEnabled: window.__SMS_LOGIN_ENABLED__ !== false,
+      internalBrand: window.__INTERNAL_BRAND__ === true,
+      emailMode: window.__SMS_LOGIN_ENABLED__ === false,
+      email: '',
+      password: '',
     };
   },
   async mounted() {
@@ -62,6 +70,17 @@ export default defineComponent({
     }
   },
   methods: {
+    async emailLogin() {
+      this.loading = true;
+      try {
+        const response = await axios.post('/user/email-login', { email: this.email, password: this.password });
+        if (response.data.status !== 'success') { alert(response.data.message || '登录失败'); return; }
+        this.$event_push('Account.Login', '');
+        location.hash = (this.$route.query?.back as string) || '/';
+      } catch (error: any) {
+        alert(error?.response?.data?.message || '登录失败，请稍后重试');
+      } finally { this.loading = false; }
+    },
     validatePhone() {
       if (!/^1[3-9]\d{9}$/.test(this.form.phone)) {
         alert('请输入正确的手机号');
@@ -187,10 +206,10 @@ export default defineComponent({
     <section class="brand-pane" aria-label="鲸贝产品介绍">
       <div class="brand-content">
         <div class="brand-lockup">
-          <span class="brand-mark">
+          <span v-if="!internalBrand" class="brand-mark">
             <img src="../../../../assets/blue-whale.svg" alt="" />
           </span>
-          <span class="brand-name">鲸贝AI+</span>
+          <span class="brand-name">{{ internalBrand ? '诺盾AI工作台' : '鲸贝AI+' }}</span>
         </div>
 
         <div class="brand-message">
@@ -238,19 +257,26 @@ export default defineComponent({
 
     <section class="login-pane">
       <div class="mobile-brand-lockup">
-        <img src="../../../../assets/blue-whale.svg" alt="" />
-        <span>鲸贝AI+</span>
+        <img v-if="!internalBrand" src="../../../../assets/blue-whale.svg" alt="" />
+        <span>{{ internalBrand ? '诺盾AI工作台' : '鲸贝AI+' }}</span>
       </div>
 
       <div class="login-panel">
         <header class="login-header">
           <div class="login-icon"><ShieldCheck :size="24" /></div>
-          <p>欢迎使用鲸贝AI+</p>
-          <h2>登录或注册你的账号</h2>
-          <span>未注册的手机号验证后将自动创建账号</span>
+          <p>欢迎使用{{ internalBrand ? '诺盾AI工作台' : '鲸贝AI+' }}</p>
+          <h2>{{ emailMode ? '邮箱密码登录' : '登录或注册你的账号' }}</h2>
+          <span>{{ emailMode ? '请使用管理员创建的账号登录' : '未注册的手机号验证后将自动创建账号' }}</span>
         </header>
 
-        <form class="login-form" @submit.prevent="login">
+        <form v-if="emailMode" class="login-form" @submit.prevent="emailLogin">
+          <label class="field-label" for="login-email">邮箱</label>
+          <div class="field-control"><input id="login-email" v-model="email" type="email" autocomplete="username" placeholder="请输入邮箱" required /></div>
+          <label class="field-label" for="login-password">密码</label>
+          <div class="field-control"><input id="login-password" v-model="password" type="password" autocomplete="current-password" placeholder="请输入密码" required /></div>
+          <button class="login-button" type="submit" :disabled="loading"><span>{{ loading ? '登录中...' : '登录' }}</span><ArrowRight :size="19" /></button>
+        </form>
+        <form v-else class="login-form" @submit.prevent="login">
           <label class="field-label" for="login-phone">手机号</label>
           <div class="field-control">
             <Phone :size="19" />
@@ -294,6 +320,8 @@ export default defineComponent({
             <ArrowRight :size="19" />
           </button>
         </form>
+
+        <p v-if="smsEnabled" class="agreement"><button type="button" @click="emailMode = !emailMode">{{ emailMode ? '使用短信验证码登录' : '使用邮箱密码登录' }}</button></p>
 
         <p class="agreement">登录即表示你同意平台服务规则与隐私保护说明</p>
       </div>

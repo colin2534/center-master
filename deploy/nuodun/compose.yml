@@ -1,0 +1,76 @@
+name: ndjy-workbench
+services:
+  db:
+    image: mariadb:11.4
+    restart: unless-stopped
+    mem_limit: 384m
+    command: ["--innodb-buffer-pool-size=96M", "--max-connections=30"]
+    environment:
+      MARIADB_DATABASE: ndjy_workbench
+      MARIADB_USER: ndjy
+      MARIADB_PASSWORD: ${NDJY_DB_PASSWORD}
+      MARIADB_ROOT_PASSWORD: ${NDJY_DB_ROOT_PASSWORD}
+    volumes: ["./data/mysql:/var/lib/mysql"]
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+  redis:
+    image: redis:8-alpine
+    restart: unless-stopped
+    mem_limit: 80m
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "48mb", "--maxmemory-policy", "noeviction"]
+    volumes: ["./data/redis:/data"]
+  app:
+    image: ndjy-workbench:local
+    build:
+      context: ./staging
+      dockerfile: deploy/nuodun/Dockerfile
+    restart: unless-stopped
+    mem_limit: 384m
+    volumes:
+      - ./.env.app:/var/www/app/.env:ro
+      - ./data/storage:/var/www/app/storage
+      - ./staging/public/build:/var/www/app/public/build:ro
+      - ./staging/database/migrations:/var/www/app/database/migrations:ro
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_started }
+  worker:
+    image: ndjy-workbench:local
+    restart: unless-stopped
+    mem_limit: 256m
+    volumes:
+      - ./.env.app:/var/www/app/.env:ro
+      - ./data/storage:/var/www/app/storage
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_started }
+    command: ["php", "-d", "memory_limit=192M", "artisan", "queue:work", "redis", "--queue=topic-radar,default", "--sleep=3", "--tries=1", "--timeout=1800", "--memory=160", "--max-jobs=50"]
+  scheduler:
+    image: ndjy-workbench:local
+    restart: unless-stopped
+    mem_limit: 128m
+    volumes:
+      - ./.env.app:/var/www/app/.env:ro
+      - ./data/storage:/var/www/app/storage
+    depends_on:
+      db: { condition: service_healthy }
+      redis: { condition: service_started }
+    command: ["php", "artisan", "schedule:work"]
+  web:
+    image: nginx:alpine
+    restart: unless-stopped
+    mem_limit: 48m
+    ports: ["127.0.0.1:8082:80"]
+    volumes:
+      - ./staging/public:/var/www/app/public:ro
+      - ./data/storage/app/public:/var/www/app/storage/app/public:ro
+      - ./staging/deploy/nuodun/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on: [app]
+    networks: [default, geo_frontend]
+networks:
+  geo_frontend:
+    external: true
+    name: geoflow-company_default

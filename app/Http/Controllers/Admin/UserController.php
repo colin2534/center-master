@@ -12,6 +12,21 @@ use Illuminate\Support\Facades\DB;
 
 class UserController extends AdminBaseController
 {
+    public function store(Request $request): JsonResponse
+    {
+        $request->merge(['email' => mb_strtolower(trim((string) $request->input('email')))]);
+        $data = $request->validate([
+            'email' => ['required', 'email', 'max:255', 'unique:users,email'],
+            'password' => ['required', 'string', 'min:10', 'max:255'],
+        ]);
+        $user = DB::transaction(function () use ($data) {
+            $user = User::create(['email' => $data['email'], 'password' => $data['password'], 'nick_name' => $data['email']]);
+            $user->wallet()->create();
+            return $user;
+        });
+        return $this->Success(['id' => $user->id, 'email' => $user->email], '账号已创建');
+    }
+
     public function index(Request $request): JsonResponse
     {
         $keyword = trim((string) $request->input('keyword', ''));
@@ -22,7 +37,8 @@ class UserController extends AdminBaseController
                 $query->where(function ($builder) use ($keyword) {
                     $builder
                         ->where('phone', 'like', "%{$keyword}%")
-                        ->orWhere('nick_name', 'like', "%{$keyword}%");
+                        ->orWhere('nick_name', 'like', "%{$keyword}%")
+                        ->orWhere('email', 'like', "%{$keyword}%");
 
                     if (is_numeric($keyword)) {
                         $builder->orWhere('id', (int) $keyword);
@@ -36,6 +52,7 @@ class UserController extends AdminBaseController
             return [
                 'id' => $user->id,
                 'phone' => $user->phone,
+                'email' => $user->email,
                 'nick_name' => $user->nick_name,
                 'group_id' => $user->group_id,
                 'referrer_user_id' => $user->referrer_user_id,

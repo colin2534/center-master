@@ -6,6 +6,7 @@ import { RefreshCw, Search, Wallet, X } from 'lucide-vue-next'
 type AdminUser = {
   id: number
   phone?: string
+  email?: string
   nick_name?: string
   group_id?: number
   referrer_user_id?: number | null
@@ -53,6 +54,20 @@ const transactionTotal = ref(0)
 const transactionLastPage = ref(1)
 const transactionTypes = ref<{ value: number; label: string }[]>([])
 const selectedUser = ref<AdminUser | null>(null)
+const showCreate = ref(false)
+const newUser = reactive({ email: '', password: '' })
+const createError = ref('')
+const createUser = async () => {
+  saving.value = true
+  createError.value = ''
+  try {
+    const response = await axios.post('/api/admin/users', newUser)
+    if (response.data?.status !== 'success') { createError.value = response.data?.message || '创建失败'; return }
+    newUser.email = ''; newUser.password = ''; showCreate.value = false
+    await loadUsers()
+  } catch (error: any) { createError.value = error?.response?.data?.message || '创建失败，请检查邮箱和密码' }
+  finally { saving.value = false }
+}
 const rechargeForm = reactive({
   amount: 0,
   note: '',
@@ -212,12 +227,21 @@ onMounted(async () => {
 
     <template v-if="activeTab === 'users'">
       <section class="rounded-xl bg-white p-5 shadow-sm">
+        <button class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white" @click="showCreate = !showCreate">{{ showCreate ? '取消创建' : '创建账号' }}</button>
+        <form v-if="showCreate" class="mt-4 flex flex-wrap items-end gap-3" @submit.prevent="createUser">
+          <label class="text-sm">邮箱 <input v-model="newUser.email" type="email" required autocomplete="off" class="block rounded-lg border border-gray-200 px-3 py-2" /></label>
+          <label class="text-sm">初始密码（至少10位） <input v-model="newUser.password" type="password" minlength="10" required autocomplete="new-password" class="block rounded-lg border border-gray-200 px-3 py-2" /></label>
+          <button :disabled="saving" class="rounded-lg bg-gray-900 px-4 py-2 text-white" type="submit">{{ saving ? '创建中' : '创建' }}</button>
+          <p v-if="createError" role="alert" class="text-sm text-red-700">{{ createError }}</p>
+        </form>
+      </section>
+      <section class="rounded-xl bg-white p-5 shadow-sm">
         <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
           <div class="flex flex-1 gap-2">
             <input
               v-model="keyword"
               class="w-full rounded-lg border border-gray-200 px-3 py-2 text-sm outline-none focus:border-blue-400 md:max-w-sm"
-              placeholder="搜索手机号、昵称或用户 ID"
+              placeholder="搜索邮箱、手机号、昵称或用户 ID"
               @keyup.enter="searchUsers"
             />
             <button class="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white" @click="searchUsers">
@@ -247,7 +271,7 @@ onMounted(async () => {
               <tr v-for="user in users" :key="user.id">
                 <td class="px-5 py-4">
                   <div class="font-semibold text-gray-900">{{ user.nick_name || '未命名用户' }}</div>
-                  <div class="text-xs text-gray-500">{{ user.phone || '-' }} · ID {{ user.id }}</div>
+                  <div class="text-xs text-gray-500">{{ user.email || user.phone || '-' }} · ID {{ user.id }}</div>
                 </td>
                 <td class="px-5 py-4 font-mono font-semibold text-gray-900">{{ money(user.wallet?.balance) }}</td>
                 <td class="px-5 py-4 font-mono text-gray-600">{{ money(user.wallet?.balance_locked) }}</td>

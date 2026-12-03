@@ -19,9 +19,26 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Hash;
 
 class Account extends Controller
 {
+    public function emailLogin(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'email' => ['required', 'email', 'max:255'],
+            'password' => ['required', 'string', 'max:255'],
+        ]);
+        $user = User::where('email', mb_strtolower(trim($data['email'])))->first();
+        if (! $user || ! $user->password || ! Hash::check($data['password'], $user->password)) {
+            return $this->Error('邮箱或密码错误');
+        }
+        Auth::guard('web')->login($user, true);
+        $request->session()->regenerate();
+        app(ApiKeyProvisioner::class)->ensureDefaultForUser($user);
+        return $this->Success(['user_id' => $user->id], '登录成功');
+    }
+
     public function referralRedirect(Request $request, string $code): RedirectResponse
     {
         $referrer = User::query()
@@ -37,6 +54,7 @@ class Account extends Controller
 
     public function getCode(Request $request): JsonResponse
     {
+        abort_unless(config('app.sms_login_enabled'), 404);
         $rules = [
             'phone' => 'required|regex:/^1[3-9]\d{9}$/',
             'key' => 'required',
@@ -94,6 +112,7 @@ class Account extends Controller
 
     public function login(Request $request): JsonResponse
     {
+        abort_unless(config('app.sms_login_enabled'), 404);
         try {
             $validated = $request->validate([
                 'phone' => 'required|regex:/^1[3-9]\d{9}$/',

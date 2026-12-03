@@ -39,6 +39,7 @@ class User extends Model implements AuthenticatableContract
     protected $fillable = [
         'name',
         'phone',
+        'email',
         'password',
         'group_id',
         'nick_name',

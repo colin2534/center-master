@@ -12,6 +12,7 @@ return Application::configure(basePath: dirname(__DIR__))
         apiPrefix: '',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->append(\App\Http\Middleware\InternalDeploymentGuard::class);
         $middleware->web(
             remove: [
                 'Illuminate\Cookie\Middleware\EncryptCookies',

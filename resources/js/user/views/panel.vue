@@ -14,6 +14,7 @@ type MenuItem = {
 };
 
 const router = useRouter();
+const internalBrand = window.__INTERNAL_BRAND__ === true;
 const route = useRoute();
 const mobileMenuOpen = ref(false);
 const expandedMenus = ref<string[]>([]);
@@ -175,10 +176,10 @@ const logOut = async () => {
           <MenuIcon :size="22" />
         </button>
         <div class="min-w-0 text-center">
-          <div class="truncate text-sm font-black">鲸贝新媒体运营工作台</div>
+          <div class="truncate text-sm font-black">{{ internalBrand ? '诺盾AI工作台' : '鲸贝新媒体运营工作台' }}</div>
           <div class="text-xs text-slate-500">余额 {{ balance.toLocaleString() }}</div>
         </div>
-        <button class="flex h-10 w-10 items-center justify-center rounded-2xl bg-cyan-50 text-cyan-600" @click="router.push('/ai/workflow/recharge')">
+        <button v-if="!internalBrand" class="flex h-10 w-10 items-center justify-center rounded-2xl bg-cyan-50 text-cyan-600" @click="router.push('/ai/workflow/recharge')">
           <Wallet :size="21" />
         </button>
       </div>
@@ -191,7 +192,7 @@ const logOut = async () => {
             <Sparkles :size="24" />
           </div>
           <div class="min-w-0">
-            <div class="brand-name">鲸贝 AI+</div>
+            <div class="brand-name">{{ internalBrand ? '诺盾 AI' : '鲸贝 AI+' }}</div>
             <div class="brand-subtitle">新媒体运营工作台</div>
           </div>
         </div>
@@ -216,7 +217,7 @@ const logOut = async () => {
               <div class="text-xs font-bold text-slate-400">当前余额</div>
               <div class="mt-1 text-2xl font-black">{{ balance.toLocaleString() }}</div>
             </div>
-            <button class="rounded-xl bg-cyan-500 px-3 py-2 text-xs font-bold transition hover:bg-cyan-400" @click="router.push('/ai/workflow/recharge')">充值</button>
+            <button v-if="!internalBrand" class="rounded-xl bg-cyan-500 px-3 py-2 text-xs font-bold transition hover:bg-cyan-400" @click="router.push('/ai/workflow/recharge')">充值</button>
           </div>
         </div>
         <button class="account-logout" @click="logOut"><LogOut :size="16" />退出登录</button>
