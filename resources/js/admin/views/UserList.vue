@@ -230,7 +230,7 @@ onMounted(async () => {
         <button class="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white" @click="showCreate = !showCreate">{{ showCreate ? '取消创建' : '创建账号' }}</button>
         <form v-if="showCreate" class="mt-4 flex flex-wrap items-end gap-3" @submit.prevent="createUser">
           <label class="text-sm">邮箱 <input v-model="newUser.email" type="email" required autocomplete="off" class="block rounded-lg border border-gray-200 px-3 py-2" /></label>
-          <label class="text-sm">初始密码（至少10位） <input v-model="newUser.password" type="password" minlength="10" required autocomplete="new-password" class="block rounded-lg border border-gray-200 px-3 py-2" /></label>
+          <label class="text-sm">初始密码 <input v-model="newUser.password" type="password" required autocomplete="new-password" class="block rounded-lg border border-gray-200 px-3 py-2" /></label>
           <button :disabled="saving" class="rounded-lg bg-gray-900 px-4 py-2 text-white" type="submit">{{ saving ? '创建中' : '创建' }}</button>
           <p v-if="createError" role="alert" class="text-sm text-red-700">{{ createError }}</p>
         </form>

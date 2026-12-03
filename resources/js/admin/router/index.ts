@@ -19,6 +19,7 @@ const router = createRouter({
         { path: 'user/list', name: 'AdminUserList', component: () => import('../views/UserList.vue') },
         { path: 'user/stats', name: 'AdminUserStats', component: () => import('../views/ComingSoon.vue') },
         { path: 'setting/basic', name: 'AdminSettingBasic', component: () => import('../views/ComingSoon.vue') },
+        { path: 'setting/password', name: 'AdminPassword', component: () => import('../views/account/Password.vue') },
         { path: 'setting/permission', name: 'AdminSettingPermission', component: () => import('../views/ComingSoon.vue') },
       ]
     }

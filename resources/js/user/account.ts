@@ -7,6 +7,8 @@ export type AccountInfoWallet = {
 export type AccountInfo = {
   user_id: number;
   phone: string;
+  email?: string | null;
+  has_password?: boolean;
   nick_name: string;
   created_at: string;
   group_id: number;

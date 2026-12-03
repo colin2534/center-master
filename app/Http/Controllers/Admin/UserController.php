@@ -17,7 +17,7 @@ class UserController extends AdminBaseController
         $request->merge(['email' => mb_strtolower(trim((string) $request->input('email')))]);
         $data = $request->validate([
             'email' => ['required', 'email', 'max:255', 'unique:users,email'],
-            'password' => ['required', 'string', 'min:10', 'max:255'],
+            'password' => ['required', 'string', 'max:255'],
         ]);
         $user = DB::transaction(function () use ($data) {
             $user = User::create(['email' => $data['email'], 'password' => $data['password'], 'nick_name' => $data['email']]);

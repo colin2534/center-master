@@ -10,6 +10,16 @@ use Illuminate\Support\Facades\Hash;
 
 class AccountController extends AdminBaseController
 {
+    public function changePassword(Request $request): JsonResponse
+    {
+        $data = $request->validate(['current_password' => ['required', 'string', 'max:255'], 'password' => ['required', 'string', 'max:255', 'confirmed']]);
+        $admin = Auth::guard('admin')->user();
+        if (! Hash::check($data['current_password'], $admin->password)) return $this->Error('当前密码不正确');
+        $admin->password = $data['password'];
+        $admin->save();
+        $request->session()->regenerate();
+        return $this->Success(null, '密码已更新');
+    }
     /**
      * Admin login.
      */
@@ -21,7 +31,7 @@ class AccountController extends AdminBaseController
 
         $validated = $request->validate([
             'account' => ['required', 'string', 'min:3', 'max:64', 'regex:/^[A-Za-z0-9_.@-]+$/'],
-            'password' => ['required', 'string', 'min:6'],
+            'password' => ['required', 'string', 'max:255'],
         ], [
             'account.required' => '请输入账号',
             'account.regex' => '账号只能包含字母、数字、下划线、横线、点和 @',

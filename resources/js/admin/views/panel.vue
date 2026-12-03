@@ -88,6 +88,7 @@ export default defineComponent({
           icon: Settings,
           children: [
             { title: '基础设置', icon: Settings, route: '/setting/basic' },
+            { title: '修改密码', icon: Settings, route: '/setting/password' },
             { title: '权限管理', icon: Users, route: '/setting/permission' },
           ],
         },

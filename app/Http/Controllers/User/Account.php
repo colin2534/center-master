@@ -23,6 +23,16 @@ use Illuminate\Support\Facades\Hash;
 
 class Account extends Controller
 {
+    public function changePassword(Request $request): JsonResponse
+    {
+        $data = $request->validate(['current_password' => ['nullable', 'string', 'max:255'], 'password' => ['required', 'string', 'max:255', 'confirmed']]);
+        $user = $request->user('web');
+        if ($user->password && ! Hash::check($data['current_password'] ?? '', $user->password)) return $this->Error('当前密码不正确');
+        $user->password = $data['password'];
+        $user->save();
+        $request->session()->regenerate();
+        return $this->Success(null, '密码已更新');
+    }
     public function emailLogin(Request $request): JsonResponse
     {
         $data = $request->validate([
@@ -199,6 +209,8 @@ class Account extends Controller
         return $this->Success([
             'user_id' => $user->id,
             'phone' => $user->phone,
+            'email' => $user->email,
+            'has_password' => (bool) $user->password,
             'nick_name' => $user->nick_name,
             'created_at' => $user->created_at->format(DATE_W3C),
             'group_id' => $user->group_id,

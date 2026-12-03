@@ -81,10 +81,6 @@ export default defineComponent({
         this.errors.password = '请输入密码';
         return false;
       }
-      if (this.form.password.length < 6) {
-        this.errors.password = '密码长度不能少于 6 位';
-        return false;
-      }
 
       this.form.account = account;
       return true;

@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 
 it('only allows an authenticated administrator to create an email account', function () {
-    $data = ['email' => 'member@example.org', 'password' => 'correct-horse-2026'];
+    $data = ['email' => 'member@example.org', 'password' => 'abc'];
     $this->postJson('/api/admin/users', $data)->assertJsonPath('status', 'need_login');
     $admin = AdminUser::create(['name' => 'Admin', 'phone' => 'admin-test', 'password' => 'password', 'status' => 1]);
     $this->actingAs($admin, 'admin')->postJson('/api/admin/users', $data)->assertOk()->assertJsonPath('status', 'success');

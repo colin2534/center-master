@@ -97,6 +97,7 @@ Route::group([
     ],
 ], function (Router $router) {
     $router->get('/info', 'Account@info');  // 用户信息
+    $router->post('/password', 'Account@changePassword')->middleware('throttle:10,1');
     $router->get('/referrals', 'Account@referrals');  // 推荐列表
     $router->get('/logout', 'Account@logout'); // 登出
     $router->get('/api-keys', 'ApiKeyController@index');
@@ -317,6 +318,7 @@ Route::group([
     ],
 ], function (Router $router) {
     $router->get('/info', 'AccountController@info'); // 管理员信息
+    $router->post('/password', 'AccountController@changePassword')->middleware('throttle:10,1');
     $router->post('/logout', 'AccountController@logout'); // 登出
     $router->get('/users', 'UserController@index');
     $router->post('/users', 'UserController@store');
