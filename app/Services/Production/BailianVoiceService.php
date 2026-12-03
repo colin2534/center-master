@@ -95,7 +95,19 @@ class BailianVoiceService
             $bytes .= $stream->read(65536);
             if (strlen($bytes) > 32 * 1024 * 1024) throw new RuntimeException('音频文件超过大小上限。');
         }
-        if (!str_starts_with($bytes, 'RIFF') || substr($bytes, 8, 4) !== 'WAVE') throw new RuntimeException('服务未返回有效 WAV 音频。');
+        if (strlen($bytes) < 44 || !str_starts_with($bytes, 'RIFF') || substr($bytes, 8, 4) !== 'WAVE') throw new RuntimeException('服务未返回有效 WAV 音频。');
+        // Some Bailian results contain an unfinished streaming length in the WAV header.
+        for ($offset = 12, $total = strlen($bytes); $offset + 8 <= $total;) {
+            $name = substr($bytes, $offset, 4);
+            $length = unpack('V', substr($bytes, $offset + 4, 4))[1];
+            if ($name === 'data' && $length >= 0x7fff0000) {
+                $length = $total - $offset - 8;
+                $bytes = substr_replace($bytes, pack('V', $total - 8), 4, 4);
+                $bytes = substr_replace($bytes, pack('V', $length), $offset + 4, 4);
+            }
+            if ($offset + 8 + $length > $total) throw new RuntimeException('音频数据不完整，请检查服务商记录。');
+            $offset += 8 + $length + ($length % 2);
+        }
         return $bytes;
     }
 }

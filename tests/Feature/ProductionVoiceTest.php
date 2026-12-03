@@ -32,7 +32,7 @@ it('queues speech once per request and keeps tasks private to the owner', functi
 it('synthesizes speech through Bailian and saves the result privately', function () {
     Storage::fake('local');
     Http::preventStrayRequests();
-    $wav = 'RIFF'.pack('V', 40).'WAVEfmt '.pack('VvvVVvv', 16, 1, 1, 24000, 48000, 2, 16).'data'.pack('V', 4)."\0\0\0\0";
+    $wav = 'RIFF'.pack('V', 0x7fffffff).'WAVEfmt '.pack('VvvVVvv', 16, 1, 1, 24000, 48000, 2, 16).'data'.pack('V', 0x7fffffff)."\0\0\0\0";
     Http::fake([
         'example.cn-beijing.maas.aliyuncs.com/*' => Http::response(['output' => ['audio' => ['url' => 'https://result.oss-cn-beijing.aliyuncs.com/a.wav']]], 200),
         'result.oss-cn-beijing.aliyuncs.com/*' => Http::response($wav, 200),
@@ -44,6 +44,7 @@ it('synthesizes speech through Bailian and saves the result privately', function
     (new RunProductionSpeech($task->id))->handle(app(\App\Services\Production\BailianVoiceService::class));
     expect($task->fresh()->status)->toBe('completed');
     Storage::disk('local')->assertExists($task->fresh()->audio_path);
+    expect(unpack('V', substr(Storage::disk('local')->get($task->fresh()->audio_path), 40, 4))[1])->toBe(4);
 });
 
 it('creates a designed voice through the configured Bailian service', function () {
