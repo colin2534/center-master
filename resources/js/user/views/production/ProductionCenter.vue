@@ -2,6 +2,7 @@
 import axios from 'axios';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
+import SpeechComposer from './SpeechComposer.vue';
 
 type Voice = { id: number; name: string; voice_id: string; model: string; kind: string; has_preview: boolean };
 type Task = { id: number; status: string; text: string; error?: string; created_at: string };
@@ -40,6 +41,12 @@ async function archiveVoice(voice: Voice) {
   try { await axios.patch(`/user/production/voices/${voice.id}`, { active: false }); await refresh(); }
   catch (e) { fail(e, '移除失败。'); }
 }
+async function renameVoice(voice: Voice) {
+  const name = prompt('音色名称', voice.name)?.trim();
+  if (!name || name === voice.name) return;
+  try { await axios.patch(`/user/production/voices/${voice.id}`, { name }); await refresh(); }
+  catch (e) { fail(e, '重命名失败。'); }
+}
 async function generate() {
   if (loading.value) return; loading.value = true; error.value = ''; message.value = '';
   try {
@@ -54,36 +61,30 @@ onMounted(refresh); onBeforeUnmount(() => clearTimeout(timer));
 
 <template>
   <main class="production">
-    <header><div><h1>{{ isSpeech ? '声音合成' : '音色管理' }}</h1><p>{{ isSpeech ? '选择音色，将文字转换为语音。' : '创建或导入音色，用于声音合成。' }}</p></div></header>
-    <p v-if="!configured" class="notice">请先在管理后台的 AI 接入配置中设置百炼语音合成服务。</p>
     <p v-if="error" class="notice error" role="alert">{{ error }}</p><p v-if="message" class="notice success" role="status">{{ message }}</p>
-    <div v-if="!isSpeech" class="columns">
-      <section class="surface"><h2>添加音色</h2>
-        <div class="tabs"><button v-for="option in [{id:'designed',name:'描述创建'},{id:'cloned',name:'声音克隆'},{id:'existing',name:'导入音色'}]" :key="option.id" :class="{selected:mode===option.id}" @click="mode=option.id">{{ option.name }}</button></div>
-        <form @submit.prevent="createVoice">
-          <label>音色名称<input v-model.trim="form.name" required maxlength="80" placeholder="例如：温柔女声"></label>
-          <label v-if="mode==='designed'">声音描述<textarea v-model.trim="form.description" required minlength="5" maxlength="500" placeholder="描述声音的性别、年龄、音色和表达方式"></textarea></label>
-          <template v-if="mode==='cloned'"><label>音频链接<input v-model.trim="form.audio_url" type="url" required placeholder="公网可访问的 HTTPS 音频链接"></label><label class="check"><input v-model="form.consent" type="checkbox" required>我已获得声音使用授权</label></template>
-          <template v-if="mode==='existing'"><label>音色 ID<input v-model.trim="form.voice_id" required placeholder="服务商音色 ID"></label><label>绑定模型<select v-model="form.model" required><option v-for="model in models" :key="model">{{ model }}</option></select></label></template>
-          <button class="primary" :disabled="loading || !configured">{{ loading ? '保存中…' : '保存音色' }}</button>
+    <p v-if="!configured" class="notice">请先在管理后台的 AI 接入配置中设置百炼语音合成服务。</p>
+    <template v-if="!isSpeech">
+      <p class="muted">AI+新媒体</p><h1>音色管理</h1>
+      <section class="surface"><h2>添加音色</h2><p class="muted">优先使用声音设计创建原创音色。已有音色可填写 ID 导入；音色与模型、业务空间绑定，不能混用。</p>
+        <form class="voice-form" @submit.prevent="createVoice">
+          <label>音色名称<input v-model.trim="form.name" required maxlength="80"></label>
+          <label>添加方式<select v-model="mode"><option value="designed">声音设计</option><option value="existing">已有音色／预置音色 ID</option><option value="cloned">声音复刻</option></select></label>
+          <label v-if="mode==='designed'">声音描述<textarea v-model.trim="form.description" required minlength="5" maxlength="500" rows="3" placeholder="例如：温暖知性的成年女性，普通话标准，语速适中。"></textarea></label>
+          <template v-if="mode==='existing'"><label>音色 ID<input v-model.trim="form.voice_id" required maxlength="250"></label><label>绑定模型<select v-model="form.model" required><option v-for="model in models" :key="model">{{ model }}</option></select></label><p class="muted">请填写该音色对应的模型，音色与模型需要匹配。</p></template>
+          <template v-if="mode==='cloned'"><label>参考音频 URL<input v-model.trim="form.audio_url" type="url" required></label><p class="muted">请填写公网可访问的 HTTPS 音频链接；建议使用 10～20 秒清晰的单人录音。</p><label class="check"><input v-model="form.consent" type="checkbox" required>我拥有该声音的合法使用及复刻授权。</label></template>
+          <div><button class="primary" :disabled="loading||!configured">{{ loading?'处理中…':'保存音色' }}</button></div>
         </form>
       </section>
-      <section class="surface"><h2>我的音色</h2><p v-if="!voices.length" class="empty">还没有音色，请先添加。</p>
-        <div v-for="voice in voices" :key="voice.id" class="item"><div><strong>{{ voice.name }}</strong><p>{{ voice.model }} · {{ voice.voice_id }}</p><audio v-if="voice.has_preview" controls preload="none" :src="`/user/production/voices/${voice.id}/preview`"></audio></div><button class="quiet" @click="archiveVoice(voice)">移除</button></div>
-      </section>
-    </div>
-    <div v-else class="columns"><section class="surface"><h2>生成语音</h2><form @submit.prevent="generate">
-      <label>选择音色<select v-model="speech.voice_id" required><option value="" disabled>请先添加音色</option><option v-for="voice in voices" :key="voice.id" :value="String(voice.id)">{{ voice.name }}</option></select></label>
-      <label>合成文字<textarea v-model.trim="speech.text" required maxlength="3000" rows="8" placeholder="输入需要合成的文字"></textarea><small>{{ speech.text.length }} / 3000</small></label>
-      <div class="fields"><label>语速（0.5–2）<input v-model.number="speech.rate" type="number" min="0.5" max="2" step="0.1"></label><label>音量（0–100）<input v-model.number="speech.volume" type="number" min="0" max="100"></label></div>
-      <label>语音指令（选填）<input v-model.trim="speech.instruction" maxlength="100" placeholder="例如：语气轻快"></label>
-      <p class="hint">直接使用已配置的服务商，不扣除工作台余额。</p><button class="primary" :disabled="loading || !configured || !voices.length">{{ loading ? '提交中…' : '生成语音' }}</button>
-    </form></section><section class="surface"><h2>生成记录</h2><p v-if="!tasks.length" class="empty">暂无生成记录。</p>
-      <div v-for="task in tasks" :key="task.id" class="task"><div class="task-head"><strong>{{ {queued:'排队中',processing:'生成中',completed:'已完成',failed:'失败'}[task.status] || task.status }}</strong><small>{{ task.created_at?.replace('T',' ').slice(0,19) }}</small></div><p class="task-text">{{ task.text }}</p><p v-if="task.error" class="error-text">{{ task.error }}</p><audio v-if="task.status==='completed'" controls preload="none" :src="`/user/production/tasks/${task.id}/audio`"></audio><a v-if="task.status==='completed'" :href="`/user/production/tasks/${task.id}/audio`" download>下载音频</a></div>
-    </section></div>
+      <section><h2>可用音色</h2><p v-if="!voices.length" class="muted">还没有音色，请先添加。</p><article v-for="voice in voices" :key="voice.id" class="surface"><div class="row"><div><h2>{{ voice.name }}</h2><p class="muted">音色 ID：{{ voice.voice_id }}</p></div><div class="actions"><button @click="renameVoice(voice)">重命名</button><button @click="archiveVoice(voice)">停用</button></div></div><audio v-if="voice.has_preview" controls preload="none" :src="`/user/production/voices/${voice.id}/preview`"></audio><router-link to="/ai/production/speech">前往声音合成试用</router-link></article></section>
+    </template>
+    <template v-else>
+      <SpeechComposer :voices="voices" :form="speech" :busy="loading" :configured="configured" @submit="generate" />
+      <div class="row"><h2>最近生成记录</h2><button @click="refresh">刷新状态</button></div><p v-if="!tasks.length" class="muted">暂无生成记录。</p>
+      <article v-for="task in tasks" :key="task.id" class="task"><div class="row"><strong>任务 #{{ task.id }}</strong><span class="status">{{ {queued:'排队中',processing:'生成中',completed:'完成',failed:'失败'}[task.status] || task.status }}</span></div><small>{{ task.created_at?.replace('T',' ').slice(0,19) }}</small><p>{{ task.text }}</p><p v-if="task.error" class="error-text">{{ task.error }}</p><audio v-if="task.status==='completed'" controls preload="none" :src="`/user/production/tasks/${task.id}/audio`"></audio><a v-if="task.status==='completed'" :href="`/user/production/tasks/${task.id}/audio`" download>下载配音</a></article>
+    </template>
   </main>
 </template>
 
 <style scoped>
-.production{max-width:1400px;margin:auto;padding:28px;color:#252735}h1{font-size:24px;margin:0 0 8px}header p,.hint,.item p,.empty{color:#686d7b;font-size:14px}header{margin-bottom:22px}.columns{display:grid;grid-template-columns:minmax(320px,0.9fr) minmax(360px,1.1fr);gap:18px;align-items:start}.surface{background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:20px;min-width:0}h2{font-size:17px;margin:0 0 18px}.tabs{display:flex;gap:8px;margin-bottom:18px}.tabs button,.quiet{background:#fff;border:1px solid #d9dce3;color:#414553;border-radius:6px;padding:8px 12px;cursor:pointer}.tabs .selected{color:#be286b;border-color:#d43278;background:#fff5f9}form{display:grid;gap:15px}label{display:grid;gap:7px;font-size:14px;font-weight:600}input,select,textarea{width:100%;box-sizing:border-box;border:1px solid #d9dce3;border-radius:6px;padding:10px;font:inherit;font-weight:400;background:white}textarea{resize:vertical;min-height:100px}input:focus,textarea:focus,select:focus,button:focus-visible{outline:2px solid #d43278;outline-offset:1px}.check{display:flex;align-items:center;font-weight:400}.check input{width:auto}.primary{background:#d43278;color:white;border:0;border-radius:6px;padding:10px 18px;font-weight:600;cursor:pointer;justify-self:start}.primary:disabled{opacity:.5;cursor:not-allowed}.fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}.notice{padding:10px 14px;background:#fff8e8;color:#795300;border-radius:6px;font-size:14px}.error{background:#fff1f1;color:#a02424}.success{background:#edf9f1;color:#22683a}.item,.task{border-top:1px solid #eceef1;padding:16px 0}.item{display:flex;justify-content:space-between;gap:12px;align-items:start}.item p{overflow-wrap:anywhere}.item audio,.task audio{max-width:100%;height:36px}.task-head{display:flex;justify-content:space-between;gap:10px}.task-head small,small{color:#777}.task-text{white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}.error-text{color:#aa3030;font-size:14px}.task a{display:inline-block;color:#bb286a;margin-left:10px;font-size:14px}.hint{margin:0}@media(max-width:900px){.columns{grid-template-columns:1fr}}@media(max-width:480px){.production{padding:16px}.surface{padding:16px}.tabs{flex-wrap:wrap}.fields{grid-template-columns:1fr}.task-head{flex-direction:column}}
+.production{max-width:1100px;margin:auto;padding:32px 28px 70px;color:#29273e}h1{font-size:24px;margin:4px 0 18px}h2{font-size:18px;margin:0 0 16px}p{line-height:1.6;overflow-wrap:anywhere}.muted,small{color:#777387;font-size:13px}.surface,.task{padding:22px;border:1px solid #e5e7eb;border-radius:8px;background:#fff;margin:18px 0}.voice-form{display:grid;gap:16px;max-width:750px}.voice-form label{display:grid;gap:7px;font-size:14px;font-weight:600}input:not([type=checkbox]),select,textarea{box-sizing:border-box;width:100%;padding:10px;border:1px solid #d9dce3;border-radius:6px;font:inherit;background:white}textarea{resize:vertical}.check{display:flex!important;align-items:center;font-weight:400!important}.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}.actions{display:flex;gap:8px;flex-wrap:wrap}button{padding:9px 14px;border:1px solid #d9dce3;border-radius:6px;background:#fff;cursor:pointer;color:#343541}button:disabled{opacity:.5;cursor:not-allowed}.primary{background:#d43278;color:white;border:0}.notice{padding:10px 14px;background:#fff8e8;color:#795300;border-radius:6px;font-size:14px}.error{background:#fff1f1;color:#a02424}.success{background:#edf9f1;color:#22683a}.task p{white-space:pre-wrap}.task audio,.surface audio,.task video{display:block;max-width:100%;margin:12px 0}.task video{width:480px;max-height:480px;background:#111}.task a,.surface a{color:#b72c67}.status{padding:4px 9px;background:#f4f4f7;border-radius:4px;font-size:13px}.error-text{color:#a02424}input:focus,textarea:focus,select:focus,button:focus-visible{outline:2px solid #d43278;outline-offset:1px}@media(max-width:650px){.production{padding:24px 16px}.surface,.task{padding:16px}}
 </style>
