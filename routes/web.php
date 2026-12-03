@@ -97,6 +97,14 @@ Route::group([
     ],
 ], function (Router $router) {
     $router->get('/info', 'Account@info');  // 用户信息
+    $router->get('/production/voices', 'ProductionVoiceController@index');
+    $router->post('/production/voices', 'ProductionVoiceController@store')->middleware('throttle:10,1');
+    $router->patch('/production/voices/{id}', 'ProductionVoiceController@update')->where('id', '[0-9]+');
+    $router->get('/production/voices/{id}/preview', 'ProductionVoiceController@preview')->where('id', '[0-9]+');
+    $router->post('/production/speech', 'ProductionSpeechController@store')->middleware('throttle:10,1');
+    $router->get('/production/tasks', 'ProductionSpeechController@index');
+    $router->get('/production/tasks/{id}', 'ProductionSpeechController@show')->where('id', '[0-9]+');
+    $router->get('/production/tasks/{id}/audio', 'ProductionSpeechController@audio')->where('id', '[0-9]+');
     $router->post('/password', 'Account@changePassword')->middleware('throttle:10,1');
     $router->get('/referrals', 'Account@referrals');  // 推荐列表
     $router->get('/logout', 'Account@logout'); // 登出

@@ -17,7 +17,7 @@ const message = ref('')
 const adapters = [
   ['apifan', 'APIFAN / OpenAI 兼容'], ['openai_compatible', '其他 OpenAI 兼容'],
   ['deepseek', 'DeepSeek 官方'], ['minimax', 'MiniMax 官方'], ['toapis', 'ToAPIs'],
-  ['aliyun', '阿里云百炼'], ['fish_audio', 'Fish Audio'], ['h3_comfy', '本机 ComfyUI H3'], ['fenglang', '丰浪'],
+  ['aliyun', '阿里云百炼'], ['fish_audio', 'Fish Audio'], ['h3_comfy', '本机 ComfyUI H3'], ['fenglang', '丰浪'], ['runninghub', 'RunningHub'],
 ]
 function failure(e: any) {
   error.value = Object.values(e.response?.data?.errors || {}).flat().join('；') || e.response?.data?.message || '操作失败，请稍后重试。'
@@ -30,7 +30,7 @@ async function load() {
   } catch (e) { failure(e) } finally { loading.value = false }
 }
 function add(category: string) {
-  const provider = ({ chat: 'apifan', vision: 'apifan', image: 'toapis', asr: 'aliyun', audio: 'fish_audio', video_local: 'h3_comfy', video_cloud: 'fenglang' } as Record<string, string>)[category]
+  const provider = ({ chat: 'apifan', vision: 'apifan', image: 'toapis', asr: 'aliyun', audio: 'aliyun', voice_clone: 'aliyun', avatar: 'runninghub', local_avatar: 'h3_comfy', video_local: 'h3_comfy', video_cloud: 'fenglang' } as Record<string, string>)[category]
   groups.value[category].push({ category, name: '', provider, base_url: '', api_key: '', model: '', model_label: '', enabled: false, is_default: false })
 }
 async function save(item: Provider, makeDefault = false) {

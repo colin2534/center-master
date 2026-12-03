@@ -16,10 +16,11 @@ class AiApiIntegration extends Model
     public const CATEGORY_VIDEO_LOCAL = 'video_local';
     public const CATEGORY_VIDEO_CLOUD = 'video_cloud';
     public const CATEGORY_VIDEO = 'video_cloud';
-    public const CATEGORIES = ['chat', 'vision', 'image', 'asr', 'audio', 'video_local', 'video_cloud'];
+    public const CATEGORIES = ['chat', 'vision', 'image', 'asr', 'audio', 'voice_clone', 'avatar', 'local_avatar', 'video_local', 'video_cloud'];
     public const LABELS = [
         'chat' => '文本 / Chat / 推理', 'vision' => '图片理解与分析',
         'image' => '图片生成与编辑', 'asr' => '语音识别 ASR', 'audio' => '语音合成 TTS',
+        'voice_clone' => '声音克隆', 'avatar' => '数字人视频', 'local_avatar' => '数字人视频（开源自部署）',
         'video_local' => '本地视频生成', 'video_cloud' => '云端视频生成',
     ];
     protected $fillable = ['category', 'name', 'provider', 'base_url', 'api_key', 'model',
@@ -48,7 +49,7 @@ class AiApiIntegration extends Model
     {
         $item = self::defaultFor($category);
         if (!$item || trim($item->base_url) === '' || trim($item->model) === ''
-            || ($category !== self::CATEGORY_VIDEO_LOCAL && trim((string) $item->api_key) === '')) {
+            || (!in_array($category, [self::CATEGORY_VIDEO_LOCAL, 'local_avatar'], true) && trim((string) $item->api_key) === '')) {
             throw new RuntimeException((self::LABELS[$category] ?? $category).'尚未配置有效的默认接入。');
         }
         return $item;
@@ -57,7 +58,7 @@ class AiApiIntegration extends Model
     public function makeDefault(): void
     {
         if (!$this->enabled || trim($this->base_url) === '' || trim($this->model) === ''
-            || ($this->category !== self::CATEGORY_VIDEO_LOCAL && trim((string) $this->api_key) === '')) {
+            || (!in_array($this->category, [self::CATEGORY_VIDEO_LOCAL, 'local_avatar'], true) && trim((string) $this->api_key) === '')) {
             throw new RuntimeException('请先启用并完整填写地址、接口模型 ID 和密钥。');
         }
         DB::transaction(function () {

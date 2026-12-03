@@ -98,24 +98,8 @@ const menuItems: MenuItem[] = [
           { title: '提示词模板', route: '/ai/image/templates' },
         ],
       },
-      {
-        title: '数字人',
-        icon: Mic2,
-        children: [
-          { title: '数字人形象', route: '/tools/digital-human/avatar' },
-          { title: '口播工作台', route: '/tools/digital-human/talking-head' },
-          { title: '数字人合成', route: '/tools/digital-human/synthesis' },
-        ],
-      },
-      {
-        title: '声音克隆',
-        icon: Mic2,
-        children: [
-          { title: '声音克隆', route: '/tools/voice-clone' },
-          { title: '语音合成', route: '/tools/speech-synthesis' },
-          { title: '声音广场', route: '/tools/voice-gallery' },
-        ],
-      },
+      { title: '音色管理', icon: Mic2, route: '/ai/production/voices' },
+      { title: '声音合成', icon: Mic2, route: '/ai/production/speech' },
       { title: 'AI客服', icon: MessageCircle, route: '/tools/wechat-service' },
     ],
   },

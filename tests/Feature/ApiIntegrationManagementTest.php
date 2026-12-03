@@ -9,12 +9,21 @@ function makeApiIntegrationAdmin(): AdminUser
     return AdminUser::create(['name' => 'API Admin', 'phone' => '13900239000', 'password' => 'password', 'status' => 1]);
 }
 
-it('lists seven categories without seeding providers or making network requests', function () {
+it('lists website-compatible categories without seeding providers or making network requests', function () {
     Http::preventStrayRequests(); Http::fake();
     $this->actingAs(makeApiIntegrationAdmin(), 'admin')->getJson('/api/admin/api-integrations')
-        ->assertOk()->assertJsonCount(7, 'data.groups')->assertJsonCount(0, 'data.groups.chat');
+        ->assertOk()->assertJsonCount(10, 'data.groups')->assertJsonCount(0, 'data.groups.chat')
+        ->assertJsonCount(0, 'data.groups.voice_clone')->assertJsonCount(0, 'data.groups.avatar')->assertJsonCount(0, 'data.groups.local_avatar');
     expect(AiApiIntegration::count())->toBe(0);
     Http::assertNothingSent();
+});
+
+it('accepts a RunningHub digital human integration without exposing its key', function () {
+    $this->actingAs(makeApiIntegrationAdmin(), 'admin')->postJson('/api/admin/api-integrations', [
+        'category' => 'avatar', 'name' => 'RunningHub', 'provider' => 'runninghub',
+        'base_url' => 'https://www.runninghub.cn', 'api_key' => 'secret-test-key',
+        'model' => '2113074839685779458', 'enabled' => true, 'is_default' => true,
+    ])->assertCreated()->assertJsonPath('data.integration.has_api_key', true)->assertDontSee('secret-test-key');
 });
 
 it('creates providers visibly and switches defaults across different model IDs', function () {
