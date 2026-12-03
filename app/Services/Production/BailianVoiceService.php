@@ -41,10 +41,21 @@ class BailianVoiceService
             if ($mode === 'designed') {
                 $input += ['voice_prompt' => trim($data['description']), 'preview_text' => '欢迎使用新媒体工作台。', 'language_hints' => ['zh']];
             } else {
+                if (!empty($data['audio_file'])) {
+                    $file = $data['audio_file'];
+                    $mime = match ($file->getMimeType()) {
+                        'audio/wav', 'audio/x-wav', 'audio/wave', 'audio/vnd.wave' => 'audio/wav',
+                        'audio/mpeg', 'audio/mp3', 'audio/x-mp3' => 'audio/mpeg',
+                        'audio/mp4', 'audio/x-m4a', 'video/mp4' => 'audio/mp4',
+                        default => throw new RuntimeException('请上传 WAV、MP3 或 M4A 音频文件。'),
+                    };
+                    $input['audio'] = 'data:'.$mime.';base64,'.base64_encode(file_get_contents($file->getRealPath()));
+                } else {
                 $url = parse_url($data['audio_url']);
                 $audioHost = strtolower((string) ($url['host'] ?? ''));
                 if (($url['scheme'] ?? '') !== 'https' || isset($url['user']) || isset($url['port']) || filter_var($audioHost, FILTER_VALIDATE_IP) || !str_contains($audioHost, '.') || preg_match('/(^|\.)(localhost|local|internal)$/', $audioHost)) throw new RuntimeException('请填写公网可访问的 HTTPS 音频地址。');
                 $input['url'] = $data['audio_url'];
+                }
             }
             $response = Http::acceptJson()->withToken($provider->api_key)->timeout(120)->withoutRedirecting()
                 ->post('https://'.$host.'/api/v1/services/audio/tts/customization', [

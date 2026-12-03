@@ -29,7 +29,8 @@ class ProductionVoiceController extends Controller
             'voice_id' => ['required_if:mode,existing', 'nullable', 'string', 'max:250'],
             'model' => ['nullable', Rule::in(BailianVoiceService::MODELS)],
             'description' => ['required_if:mode,designed', 'nullable', 'string', 'min:5', 'max:500'],
-            'audio_url' => ['required_if:mode,cloned', 'nullable', 'url:https', 'max:2000'],
+            'audio_url' => [Rule::requiredIf(fn () => $request->input('mode') === 'cloned' && !$request->hasFile('audio_file')), 'nullable', 'url:https', 'max:2000'],
+            'audio_file' => [Rule::requiredIf(fn () => $request->input('mode') === 'cloned' && !$request->filled('audio_url')), 'nullable', 'file', 'mimes:wav,mp3,m4a', 'max:10240'],
             'consent' => ['accepted_if:mode,cloned'],
         ]);
         try { return $this->Success($service->create((int) $request->user()->id, $data), '音色已保存'); }

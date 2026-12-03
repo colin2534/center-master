@@ -8,6 +8,7 @@ use App\Jobs\RunProductionSpeech;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Http\UploadedFile;
 
 beforeEach(function () {
     $this->user = User::create(['email' => 'voice@example.invalid', 'password' => 'test']);
@@ -62,4 +63,15 @@ it('requires authorization for cloning and isolates voice records', function () 
         'name' => '复刻', 'mode' => 'cloned', 'audio_url' => 'https://example.org/audio.wav', 'consent' => false,
     ])->assertStatus(422);
     Http::assertNothingSent();
+});
+
+it('accepts an uploaded reference audio and sends it directly to Bailian', function () {
+    Http::preventStrayRequests();
+    Http::fake(['example.cn-beijing.maas.aliyuncs.com/*' => Http::response(['output' => ['voice_id' => 'clone-123']], 200)]);
+    $wav = 'RIFF'.pack('V', 40).'WAVEfmt '.pack('VvvVVvv', 16, 1, 1, 24000, 48000, 2, 16).'data'.pack('V', 4)."\0\0\0\0";
+    $file = UploadedFile::fake()->createWithContent('sample.wav', $wav);
+    $this->actingAs($this->user, 'web')->post('/user/production/voices', [
+        'name' => '我的声音', 'mode' => 'cloned', 'audio_file' => $file, 'consent' => '1',
+    ])->assertOk()->assertJsonPath('data.voice_id', 'clone-123');
+    Http::assertSent(fn ($request) => $request['input']['audio'] === 'data:audio/wav;base64,'.base64_encode($wav));
 });

@@ -11,6 +11,9 @@ const isSpeech = computed(() => route.name === 'ProductionSpeech');
 const voices = ref<Voice[]>([]), tasks = ref<Task[]>([]), models = ref<string[]>([]);
 const configured = ref(false), loading = ref(false), message = ref(''), error = ref('');
 const mode = ref('designed');
+const audioSource = ref<'file' | 'url'>('file');
+const audioFile = ref<File | null>(null);
+const fileInputKey = ref(0);
 const form = ref({ name: '', description: '', voice_id: '', model: '', audio_url: '', consent: false });
 const speech = ref({ voice_id: '', text: '', rate: 1, volume: 50, instruction: '' });
 let timer: ReturnType<typeof setTimeout> | undefined;
@@ -30,9 +33,18 @@ async function refresh() {
 async function createVoice() {
   if (loading.value) return; loading.value = true; error.value = ''; message.value = '';
   try {
-    const r = await axios.post('/user/production/voices', { ...form.value, mode: mode.value });
+    let payload: FormData | Record<string, unknown> = { ...form.value, mode: mode.value };
+    if (mode.value === 'cloned' && audioSource.value === 'file') {
+      if (!audioFile.value) throw new Error('请选择参考音频文件。');
+      if (audioFile.value.size > 10 * 1024 * 1024) throw new Error('参考音频不能超过 10 MB。');
+      const data = new FormData();
+      data.append('name', form.value.name); data.append('mode', 'cloned');
+      data.append('audio_file', audioFile.value); data.append('consent', form.value.consent ? '1' : '0');
+      payload = data;
+    }
+    const r = await axios.post('/user/production/voices', payload);
     if (r.data.status !== 'success') throw new Error(r.data.message);
-    message.value = '音色已保存。'; form.value.name = ''; form.value.description = ''; form.value.voice_id = ''; form.value.audio_url = ''; form.value.consent = false;
+    message.value = '音色已保存。'; form.value.name = ''; form.value.description = ''; form.value.voice_id = ''; form.value.audio_url = ''; form.value.consent = false; audioFile.value = null; fileInputKey.value++;
     await refresh();
   } catch (e) { fail(e, '保存失败，请检查服务商记录后再试。'); } finally { loading.value = false; }
 }
@@ -71,7 +83,7 @@ onMounted(refresh); onBeforeUnmount(() => clearTimeout(timer));
           <label>添加方式<select v-model="mode"><option value="designed">声音设计</option><option value="existing">已有音色／预置音色 ID</option><option value="cloned">声音复刻</option></select></label>
           <label v-if="mode==='designed'">声音描述<textarea v-model.trim="form.description" required minlength="5" maxlength="500" rows="3" placeholder="例如：温暖知性的成年女性，普通话标准，语速适中。"></textarea></label>
           <template v-if="mode==='existing'"><label>音色 ID<input v-model.trim="form.voice_id" required maxlength="250"></label><label>绑定模型<select v-model="form.model" required><option v-for="model in models" :key="model">{{ model }}</option></select></label><p class="muted">请填写该音色对应的模型，音色与模型需要匹配。</p></template>
-          <template v-if="mode==='cloned'"><label>参考音频 URL<input v-model.trim="form.audio_url" type="url" required></label><p class="muted">请填写公网可访问的 HTTPS 音频链接；建议使用 10～20 秒清晰的单人录音。</p><label class="check"><input v-model="form.consent" type="checkbox" required>我拥有该声音的合法使用及复刻授权。</label></template>
+          <template v-if="mode==='cloned'"><label>参考音频方式<select v-model="audioSource"><option value="file">上传音频文件</option><option value="url">使用音频链接</option></select></label><label v-if="audioSource==='file'">参考音频文件<input :key="fileInputKey" type="file" accept=".wav,.mp3,.m4a,audio/wav,audio/mpeg,audio/mp4" required @change="audioFile=($event.target as HTMLInputElement).files?.[0] || null"></label><label v-else>参考音频 URL<input v-model.trim="form.audio_url" type="url" required></label><p class="muted">支持 WAV、MP3、M4A，最大 10 MB；建议使用 10～20 秒清晰的单人录音。链接需为公网可访问的 HTTPS 地址。</p><label class="check"><input v-model="form.consent" type="checkbox" required>我拥有该声音的合法使用及复刻授权。</label></template>
           <div><button class="primary" :disabled="loading||!configured">{{ loading?'处理中…':'保存音色' }}</button></div>
         </form>
       </section>
