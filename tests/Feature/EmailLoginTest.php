@@ -29,6 +29,8 @@ it('authenticates with a correct password and refuses an incorrect password', fu
 it('blocks external payment and cross-site changes in internal mode', function () {
     config(['app.internal_brand' => true, 'app.url' => 'https://ai.ndjykj.com']);
     $this->postJson('/order/pay', [])->assertNotFound();
+    $this->postJson('/user/animated-storybook-video/shot-upscale', [])->assertStatus(503)
+        ->assertJsonPath('msg', '视频超分服务尚未配置，请联系管理员。');
     $this->withHeader('Origin', 'https://example.org')
         ->postJson('/user/email-login', ['email' => 'test@example.org', 'password' => 'test-password'])
         ->assertForbidden();

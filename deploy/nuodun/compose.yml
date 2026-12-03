@@ -34,6 +34,7 @@ services:
       - ./data/storage:/var/www/app/storage
       - ./staging/public/build:/var/www/app/public/build:ro
       - ./staging/database/migrations:/var/www/app/database/migrations:ro
+      - ./staging/app/Http/Middleware/InternalDeploymentGuard.php:/var/www/app/app/Http/Middleware/InternalDeploymentGuard.php:ro
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_started }

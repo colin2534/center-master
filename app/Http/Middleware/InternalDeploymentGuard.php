@@ -13,6 +13,9 @@ class InternalDeploymentGuard
         if (! config('app.internal_brand')) return $next($request);
 
         $path = '/'.ltrim($request->path(), '/');
+        if ($request->isMethod('post') && $path === '/user/animated-storybook-video/shot-upscale') {
+            return response()->json(['code' => 503, 'msg' => '视频超分服务尚未配置，请联系管理员。'], 503);
+        }
         if ($request->isMethod('post') && (
             preg_match('~^/order/(pay|pay_check|notify)(/|$)~', $path)
             || preg_match('~^/payment/~', $path)
