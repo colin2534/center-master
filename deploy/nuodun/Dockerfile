@@ -1,5 +1,8 @@
 FROM geoflow-company:25e42f0
-RUN docker-php-ext-install -j2 bcmath pdo_mysql
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libjpeg62-turbo-dev libpng-dev libwebp-dev \
+ && docker-php-ext-configure gd --with-jpeg --with-webp \
+ && docker-php-ext-install -j2 bcmath pdo_mysql gd \
+ && rm -rf /var/lib/apt/lists/*
 COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
 WORKDIR /var/www/app
 COPY composer.json composer.lock ./

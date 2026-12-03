@@ -5,6 +5,7 @@ namespace App\Http\Controllers\User;
 use App\Http\Controllers\Controller;
 use App\Models\ProductionVoice;
 use App\Services\Production\BailianVoiceService;
+use App\Services\Production\RunningHubService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
@@ -16,7 +17,9 @@ class ProductionVoiceController extends Controller
     {
         $configured = true;
         try { $service->integration(); } catch (RuntimeException) { $configured = false; }
-        return $this->Success(['items' => ProductionVoice::where('user_id', $request->user()->id)->where('active', true)->latest()->get(), 'configured' => $configured, 'models' => BailianVoiceService::MODELS]);
+        $avatarConfigured = true;
+        try { app(RunningHubService::class)->integration(); } catch (RuntimeException) { $avatarConfigured = false; }
+        return $this->Success(['items' => ProductionVoice::where('user_id', $request->user()->id)->where('active', true)->latest()->get(), 'configured' => $configured, 'avatar_configured' => $avatarConfigured, 'models' => BailianVoiceService::MODELS]);
     }
 
     public function store(Request $request, BailianVoiceService $service)

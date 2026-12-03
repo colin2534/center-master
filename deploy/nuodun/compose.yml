@@ -23,7 +23,7 @@ services:
     command: ["redis-server", "--appendonly", "yes", "--maxmemory", "48mb", "--maxmemory-policy", "noeviction"]
     volumes: ["./data/redis:/data"]
   app:
-    image: ndjy-workbench:local
+    image: ndjy-workbench:media
     build:
       context: ./staging
       dockerfile: deploy/nuodun/Dockerfile
@@ -42,16 +42,19 @@ services:
       - ./staging/app/Models/AiApiIntegration.php:/var/www/app/app/Models/AiApiIntegration.php:ro
       - ./staging/app/Models/ProductionTask.php:/var/www/app/app/Models/ProductionTask.php:ro
       - ./staging/app/Models/ProductionVoice.php:/var/www/app/app/Models/ProductionVoice.php:ro
+      - ./staging/app/Models/ProductionAvatarTask.php:/var/www/app/app/Models/ProductionAvatarTask.php:ro
       - ./staging/app/Services/Production:/var/www/app/app/Services/Production:ro
       - ./staging/app/Jobs/RunProductionSpeech.php:/var/www/app/app/Jobs/RunProductionSpeech.php:ro
+      - ./staging/app/Jobs/RunProductionAvatar.php:/var/www/app/app/Jobs/RunProductionAvatar.php:ro
       - ./staging/app/Http/Controllers/Admin/ApiIntegrationController.php:/var/www/app/app/Http/Controllers/Admin/ApiIntegrationController.php:ro
       - ./staging/app/Http/Controllers/User/ProductionSpeechController.php:/var/www/app/app/Http/Controllers/User/ProductionSpeechController.php:ro
       - ./staging/app/Http/Controllers/User/ProductionVoiceController.php:/var/www/app/app/Http/Controllers/User/ProductionVoiceController.php:ro
+      - ./staging/app/Http/Controllers/User/ProductionAvatarController.php:/var/www/app/app/Http/Controllers/User/ProductionAvatarController.php:ro
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_started }
   worker:
-    image: ndjy-workbench:local
+    image: ndjy-workbench:media
     restart: unless-stopped
     mem_limit: 256m
     volumes:
@@ -60,8 +63,10 @@ services:
       - ./staging/app/Models/AiApiIntegration.php:/var/www/app/app/Models/AiApiIntegration.php:ro
       - ./staging/app/Models/ProductionTask.php:/var/www/app/app/Models/ProductionTask.php:ro
       - ./staging/app/Models/ProductionVoice.php:/var/www/app/app/Models/ProductionVoice.php:ro
+      - ./staging/app/Models/ProductionAvatarTask.php:/var/www/app/app/Models/ProductionAvatarTask.php:ro
       - ./staging/app/Services/Production:/var/www/app/app/Services/Production:ro
       - ./staging/app/Jobs/RunProductionSpeech.php:/var/www/app/app/Jobs/RunProductionSpeech.php:ro
+      - ./staging/app/Jobs/RunProductionAvatar.php:/var/www/app/app/Jobs/RunProductionAvatar.php:ro
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_started }

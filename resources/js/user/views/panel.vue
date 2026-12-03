@@ -100,6 +100,7 @@ const menuItems: MenuItem[] = [
       },
       { title: '音色管理', icon: Mic2, route: '/ai/production/voices' },
       { title: '声音合成', icon: Mic2, route: '/ai/production/speech' },
+      { title: '数字人', icon: Video, route: '/ai/production/avatar' },
       { title: 'AI客服', icon: MessageCircle, route: '/tools/wechat-service' },
     ],
   },
