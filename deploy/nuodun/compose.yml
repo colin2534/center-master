@@ -39,6 +39,14 @@ services:
       - ./staging/app/Http/Controllers/Admin/AccountController.php:/var/www/app/app/Http/Controllers/Admin/AccountController.php:ro
       - ./staging/app/Http/Controllers/Admin/UserController.php:/var/www/app/app/Http/Controllers/Admin/UserController.php:ro
       - ./staging/routes/web.php:/var/www/app/routes/web.php:ro
+      - ./staging/app/Models/AiApiIntegration.php:/var/www/app/app/Models/AiApiIntegration.php:ro
+      - ./staging/app/Models/ProductionTask.php:/var/www/app/app/Models/ProductionTask.php:ro
+      - ./staging/app/Models/ProductionVoice.php:/var/www/app/app/Models/ProductionVoice.php:ro
+      - ./staging/app/Services/Production:/var/www/app/app/Services/Production:ro
+      - ./staging/app/Jobs/RunProductionSpeech.php:/var/www/app/app/Jobs/RunProductionSpeech.php:ro
+      - ./staging/app/Http/Controllers/Admin/ApiIntegrationController.php:/var/www/app/app/Http/Controllers/Admin/ApiIntegrationController.php:ro
+      - ./staging/app/Http/Controllers/User/ProductionSpeechController.php:/var/www/app/app/Http/Controllers/User/ProductionSpeechController.php:ro
+      - ./staging/app/Http/Controllers/User/ProductionVoiceController.php:/var/www/app/app/Http/Controllers/User/ProductionVoiceController.php:ro
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_started }
@@ -49,6 +57,11 @@ services:
     volumes:
       - ./.env.app:/var/www/app/.env:ro
       - ./data/storage:/var/www/app/storage
+      - ./staging/app/Models/AiApiIntegration.php:/var/www/app/app/Models/AiApiIntegration.php:ro
+      - ./staging/app/Models/ProductionTask.php:/var/www/app/app/Models/ProductionTask.php:ro
+      - ./staging/app/Models/ProductionVoice.php:/var/www/app/app/Models/ProductionVoice.php:ro
+      - ./staging/app/Services/Production:/var/www/app/app/Services/Production:ro
+      - ./staging/app/Jobs/RunProductionSpeech.php:/var/www/app/app/Jobs/RunProductionSpeech.php:ro
     depends_on:
       db: { condition: service_healthy }
       redis: { condition: service_started }
