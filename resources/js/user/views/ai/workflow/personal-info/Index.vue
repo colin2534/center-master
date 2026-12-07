@@ -54,7 +54,7 @@
           </div>
         </article>
 
-        <article class="motif-card rounded-lg border border-slate-200 bg-white">
+        <article v-if="savedMotif" class="motif-card rounded-lg border border-slate-200 bg-white">
           <div class="flex items-center justify-between border-b border-slate-100 px-5 py-4">
             <div class="flex items-center gap-2">
               <Target :size="18" class="text-amber-600" />
@@ -91,42 +91,17 @@
           </button>
         </div>
 
-        <div v-if="currentStep === 'input'" class="grid gap-4 xl:grid-cols-[320px_minmax(0,1fr)]">
-          <aside class="rounded-lg border border-slate-200 bg-white p-4">
-            <div class="mb-4 flex items-center gap-2">
-              <ClipboardList :size="18" class="text-cyan-700" />
-              <h2 class="text-sm font-bold text-slate-900">建议录入维度</h2>
-            </div>
-            <div class="space-y-4 text-sm">
-              <div v-for="guide in guides" :key="guide.title" class="border-t border-slate-100 pt-3 first:border-0 first:pt-0">
-                <h3 class="font-semibold text-slate-800">{{ guide.title }}</h3>
-                <p class="mt-1 leading-6 text-slate-500">{{ guide.content }}</p>
-              </div>
-            </div>
-          </aside>
-
-          <main class="rounded-lg border border-slate-200 bg-white">
-            <div class="flex items-center justify-between border-b border-slate-100 px-5 py-4">
-              <div>
-                <h2 class="text-sm font-bold text-slate-900">产品与业务原始资料</h2>
-                <p class="mt-1 text-xs text-slate-500">只填写真实信息；缺失项可以留空，AI 会标记待补充内容。</p>
-              </div>
-              <span class="text-xs tabular-nums text-slate-400">{{ rawInput.length }} / 5000</span>
-            </div>
-            <div class="p-5">
-              <textarea
-                v-model="rawInput"
-                maxlength="5000"
-                class="field-textarea min-h-[480px]"
-                placeholder="例如：所属行业、核心产品、服务方式、目标用户、主要痛点、价格套餐、交付流程、售后规则、真实案例、内容方向，以及不能承诺的边界。"
-              ></textarea>
-              <div class="mt-4 flex justify-end">
-                <button class="btn-primary h-11 px-5" :disabled="!rawInput.trim()" @click="submitForCleaning">
-                  <Sparkles :size="17" /> 开始 AI 清洗
-                </button>
-              </div>
-            </div>
-          </main>
+        <div v-if="currentStep === 'input'" class="space-y-4">
+          <article class="rounded-lg border border-slate-200 bg-white">
+            <div class="border-b border-slate-100 px-5 py-4"><h2 class="text-sm font-bold text-slate-900">产品资产模板</h2></div>
+            <div class="whitespace-pre-wrap px-5 py-4 text-sm leading-7 text-slate-700">{{ assetTemplate.template }}</div>
+          </article>
+          <p class="text-sm leading-7 text-slate-700">{{ assetTemplate.instruction }}</p>
+          <div class="rounded-lg border border-slate-200 bg-white p-5">
+            <label for="new-case" class="mb-2 block text-sm font-bold text-slate-900">新案例内容</label>
+            <textarea id="new-case" v-model="rawInput" maxlength="5000" class="field-textarea min-h-[240px]" placeholder="输入产品、服务、目标用户和业务信息"></textarea>
+            <div class="mt-4 flex items-center justify-between gap-3"><span class="text-xs tabular-nums text-slate-500">{{ rawInput.length }} / 5000</span><button class="btn-primary h-11 px-5" :disabled="!rawInput.trim()" @click="submitForCleaning"><Sparkles :size="17" /> AI 清洗</button></div>
+          </div>
         </div>
 
         <div v-else-if="currentStep === 'processing'" class="flex min-h-[360px] items-center justify-center rounded-lg border border-slate-200 bg-white px-6 py-12 text-center">
@@ -135,7 +110,7 @@
               <RefreshCw :size="25" class="animate-spin" />
             </div>
             <h2 class="text-lg font-bold text-slate-900">正在清洗产品资产</h2>
-            <p class="mt-2 text-sm text-slate-500">正在整理全景信息、核心母题、缺失字段和风险边界。</p>
+            <p class="mt-2 text-sm text-slate-500">正在按照模板整理新案例并生成核心母题。</p>
           </div>
         </div>
 
@@ -181,6 +156,7 @@
 <script lang="ts">
 import { AlertCircle, ArrowLeft, CheckCircle2, ClipboardList, Database, Edit3, Globe2, RefreshCw, Save, Sparkles, Target, X } from 'lucide-vue-next';
 import { defineComponent } from 'vue';
+import assetTemplate from '../../../../../../data/product-asset-template.json';
 
 type Step = 'input' | 'processing' | 'review';
 
@@ -188,6 +164,7 @@ export default defineComponent({
   components: { AlertCircle, ArrowLeft, CheckCircle2, ClipboardList, Database, Edit3, Globe2, RefreshCw, Save, Sparkles, Target, X },
   data() {
     return {
+      assetTemplate,
       steps: ['录入资料', 'AI 清洗', '审核入库'],
       guides: [
         { title: '产品事实', content: '行业、产品或服务、交付方式、价格套餐、使用场景。' },
@@ -198,7 +175,7 @@ export default defineComponent({
       ],
       currentStep: 'input' as Step,
       hasSavedData: false,
-      isEditing: false,
+      isEditing: true,
       isSaving: false,
       recordId: null as number | null,
       pollingTimer: null as ReturnType<typeof setInterval> | null,
@@ -252,7 +229,7 @@ export default defineComponent({
         if (res.status !== 'success') return;
         this.savedPanorama = res.data.find((item: any) => item.type === '全景信息') || null;
         this.savedMotif = res.data.find((item: any) => item.type === '核心母题') || null;
-        this.hasSavedData = Boolean(this.savedPanorama && this.savedMotif);
+        this.hasSavedData = Boolean(this.savedPanorama);
       });
     },
     startEditSaved(target: 'panorama' | 'motif') {

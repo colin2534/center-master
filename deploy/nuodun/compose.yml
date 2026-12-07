@@ -44,6 +44,8 @@ services:
       - ./staging/app/Models/ProductionVoice.php:/var/www/app/app/Models/ProductionVoice.php:ro
       - ./staging/app/Models/ProductionAvatarTask.php:/var/www/app/app/Models/ProductionAvatarTask.php:ro
       - ./staging/app/Services/Production:/var/www/app/app/Services/Production:ro
+      - ./staging/app/Services/Workflow/ProductAssetCleanerPrompt.php:/var/www/app/app/Services/Workflow/ProductAssetCleanerPrompt.php:ro
+      - ./staging/resources/data/product-asset-template.json:/var/www/app/resources/data/product-asset-template.json:ro
       - ./staging/app/Jobs/RunProductionSpeech.php:/var/www/app/app/Jobs/RunProductionSpeech.php:ro
       - ./staging/app/Jobs/RunProductionAvatar.php:/var/www/app/app/Jobs/RunProductionAvatar.php:ro
       - ./staging/app/Http/Controllers/Admin/ApiIntegrationController.php:/var/www/app/app/Http/Controllers/Admin/ApiIntegrationController.php:ro
