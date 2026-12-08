@@ -3,7 +3,7 @@
     <div class="mx-auto w-full max-w-[1680px] space-y-5">
       <header class="flex flex-col gap-4 border-b border-slate-200 pb-5 lg:flex-row lg:items-end lg:justify-between">
         <div>
-          <div class="mb-2 flex items-center gap-2 text-xs font-semibold text-indigo-700">
+          <div class="mb-2 flex items-center gap-2 text-xs font-semibold text-[#007078]">
             <Database :size="15" />
             <span>资产知识库</span>
             <span class="text-slate-300">/</span>
@@ -35,10 +35,10 @@
         <article class="panorama-card rounded-lg border border-slate-200 bg-white">
           <div class="flex items-center justify-between border-b border-slate-100 px-5 py-4">
             <div class="flex items-center gap-2">
-              <Globe2 :size="18" class="text-indigo-700" />
+              <Globe2 :size="18" class="text-[#007078]" />
               <h2 class="text-sm font-bold text-slate-900">产品全景信息</h2>
             </div>
-            <button v-if="!isEditingSavedPanorama" class="inline-flex items-center gap-1.5 text-sm font-semibold text-indigo-700 hover:text-indigo-900" @click="startEditSaved('panorama')">
+            <button v-if="!isEditingSavedPanorama" class="inline-flex items-center gap-1.5 text-sm font-semibold text-[#007078] hover:text-cyan-900" @click="startEditSaved('panorama')">
               <Edit3 :size="15" /> 编辑
             </button>
           </div>
@@ -57,10 +57,10 @@
         <article v-if="savedMotif" class="motif-card rounded-lg border border-slate-200 bg-white">
           <div class="flex items-center justify-between border-b border-slate-100 px-5 py-4">
             <div class="flex items-center gap-2">
-              <Target :size="18" class="text-indigo-700" />
+              <Target :size="18" class="text-[#007078]" />
               <h2 class="text-sm font-bold text-slate-900">核心母题</h2>
             </div>
-            <button v-if="!isEditingSavedMotif" class="inline-flex items-center gap-1.5 text-sm font-semibold text-indigo-700 hover:text-indigo-900" @click="startEditSaved('motif')">
+            <button v-if="!isEditingSavedMotif" class="inline-flex items-center gap-1.5 text-sm font-semibold text-[#007078] hover:text-cyan-900" @click="startEditSaved('motif')">
               <Edit3 :size="15" /> 编辑
             </button>
           </div>
@@ -81,7 +81,7 @@
         <div class="flex flex-col gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <div class="grid flex-1 grid-cols-3">
             <div v-for="(step, index) in steps" :key="step" class="relative flex items-center gap-2 pr-2">
-              <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold" :class="index <= stepIndex ? 'bg-[#6556bb] text-white' : 'bg-slate-100 text-slate-400'">0{{ index + 1 }}</span>
+              <span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-bold" :class="index <= stepIndex ? 'bg-[#25f4ee] text-[#103c3a]' : 'bg-slate-100 text-slate-400'">0{{ index + 1 }}</span>
               <span class="block text-[11px] font-semibold sm:text-xs" :class="index <= stepIndex ? 'text-slate-800' : 'text-slate-400'">{{ step }}</span>
               <span v-if="index < 2" class="ml-auto h-px min-w-3 flex-1 bg-slate-200"></span>
             </div>
@@ -106,7 +106,7 @@
 
         <div v-else-if="currentStep === 'processing'" class="flex min-h-[360px] items-center justify-center rounded-lg border border-slate-200 bg-white px-6 py-12 text-center">
           <div>
-            <div class="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-full bg-indigo-50 text-indigo-700">
+            <div class="mx-auto mb-5 flex h-14 w-14 items-center justify-center rounded-full bg-cyan-50 text-[#007078]">
               <RefreshCw :size="25" class="animate-spin" />
             </div>
             <h2 class="text-lg font-bold text-slate-900">正在清洗产品资产</h2>
@@ -128,10 +128,10 @@
               v-for="(option, index) in aiResult.motifs"
               :key="index"
               class="rounded-lg border bg-white p-5 text-left transition-colors"
-              :class="selectedMotifIndex === index ? 'border-[#6556bb] ring-2 ring-indigo-100' : 'border-slate-200 hover:border-slate-400'"
+              :class="selectedMotifIndex === index ? 'border-[#00b8b2] ring-2 ring-cyan-100' : 'border-slate-200 hover:border-slate-400'"
               @click="selectMotif(index)"
             >
-              <span class="text-xs font-semibold text-indigo-700">0{{ index + 1 }} · {{ motifLabels[index] }}</span>
+              <span class="text-xs font-semibold text-[#007078]">0{{ index + 1 }} · {{ motifLabels[index] }}</span>
               <p class="mt-3 whitespace-pre-wrap text-sm font-medium leading-6 text-slate-700">{{ option }}</p>
             </button>
           </div>
@@ -397,7 +397,7 @@ export default defineComponent({
 .asset-page header h1 { font-size:25px; font-weight:750; }
 .asset-page header button, .btn-primary { background:#d43278; color:#fff; }
 .asset-page header button:hover, .btn-primary:hover { background:#b72c67; }
-.asset-page .text-indigo-700 { color:#6556bb; }
+
 .asset-page .asset-overview { grid-template-columns:minmax(0,1fr); align-items:start; }
 .asset-page .motif-card { order:-1; border-color:#e9bed0; background:#fff8fb; }
 .asset-page .motif-card h2 { font-size:15px; }
@@ -419,9 +419,9 @@ export default defineComponent({
   transition: border-color 150ms ease, box-shadow 150ms ease, background 150ms ease;
 }
 .field-textarea:focus {
-  border-color: #6556bb;
+  border-color: #00a9a5;
   background: #fff;
-  box-shadow: 0 0 0 3px rgba(101, 86, 187, 0.14);
+  box-shadow: 0 0 0 3px rgba(0, 184, 178, 0.16);
 }
 .btn-primary,
 .btn-secondary {
