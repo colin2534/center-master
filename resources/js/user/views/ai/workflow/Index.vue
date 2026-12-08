@@ -148,14 +148,14 @@
                       </div>
                       <div class="mt-2 flex flex-wrap justify-end gap-3 text-xs text-slate-400">
                         <button
-                          v-if="selectedType === 'private_domain_moments' && message.role === 'assistant' && message.content && !message.streaming"
+                          v-if="selectedType === 'private_domain_moments' && message.role === 'assistant' && message.content && !message.streaming && !message.failed && message.content !== 'Failed to fetch'"
                           class="hover:text-cyan-600 disabled:cursor-not-allowed disabled:text-slate-300"
                           :disabled="message.imageLoading"
                           @click="generateImageForMessage(message)"
                         >
                           {{ message.imageUrl ? '重新补图' : '确认文案并补图' }}
                         </button>
-                        <button v-if="message.role === 'assistant' && message.content" class="hover:text-cyan-600" @click="copyMessage(message.content)">复制</button>
+                        <button v-if="message.role === 'assistant' && message.content && !message.failed && message.content !== 'Failed to fetch'" class="hover:text-cyan-600" @click="copyMessage(message.content)">复制</button>
                         <button v-if="message.role === 'user'" class="hover:text-cyan-600" @click="editMessage(message.content)">编辑</button>
                       </div>
                     </div>
@@ -654,11 +654,17 @@ export default {
           throw new Error(message);
         }
 
+        if (!response.headers.get('content-type')?.includes('text/event-stream')) {
+          const data = await response.json().catch(() => ({}));
+          throw new Error(data.msg || data.message || '生成服务返回异常，请稍后重试');
+        }
         await this.readSseStream(response, assistantMessage);
       } catch (e) {
         if (e.name !== 'AbortError') {
-          assistantMessage.content = assistantMessage.content || (e.message || 'AI 服务暂时繁忙，请稍后重试');
-          this.error = e.message || 'AI 服务暂时繁忙，请稍后重试';
+          assistantMessage.failed = true;
+          const message = e instanceof TypeError ? '与服务器的连接中断，请检查网络后重试。' : (e.message || 'AI 服务暂时繁忙，请稍后重试');
+          assistantMessage.content = assistantMessage.content || message;
+          this.error = message;
         }
       } finally {
         assistantMessage.streaming = false;
@@ -995,6 +1001,7 @@ export default {
 .moments-page{padding:24px 28px;color:#29273e}.moments-page .workflow-back{margin-bottom:16px;font-size:13px;font-weight:500;color:#777387}.moments-page .workflow-back:hover{color:#374151}.moments-page .workflow-card{padding:24px;border:1px solid #e5e4ea;border-radius:8px;box-shadow:none;overflow:visible}.moments-page .workflow-header{margin-bottom:22px;padding-bottom:18px;border-color:#ecebf0}.moments-page .workflow-header h2{font-size:23px;font-weight:700;color:#29273e}.moments-description{margin-top:6px;color:#777387;font-size:13px}.moments-page .workflow-grid{grid-template-columns:minmax(180px,220px) minmax(0,1fr);gap:24px}.moments-page .workflow-sidebar{border:1px solid #eeedf2;border-radius:8px;background:#faf9fb;padding:14px}.moments-page .new-conversation{border-radius:6px;background:#fff;border:1px solid #d8d5e4;color:#374151;font-weight:600;padding:10px}.moments-page .new-conversation:hover{background:#e2faf8}.moments-page .conversation-item{border-radius:6px;padding:10px}.moments-page .conversation-item.bg-white{color:#374151;box-shadow:none;border-left:3px solid #a6afbd}.moments-page .workflow-content{min-width:0}.moments-page .workflow-content>div>div.min-h-\[200px\]{min-height:0}.moments-page .generate-button{display:block;width:auto;min-width:148px;margin:24px 0 0 auto;padding:11px 20px;border-radius:6px;background:#d43278;font-size:14px;box-shadow:none}.moments-page .generate-button:hover{background:#b72c67}.moments-page .generate-button:disabled{background:#dedce2;cursor:not-allowed}.moments-page .chat-panel{border:0;border-radius:0;background:#fff;background-image:none;padding:0}.moments-page .message-bubble{border-radius:8px;border:1px solid #e9e7ed;background:#faf9fb;padding:14px 16px;font-size:14px;line-height:1.8;box-shadow:none;overflow-wrap:anywhere}.moments-page .revision-panel{border:1px solid #e2e0e8;border-radius:8px;box-shadow:none}.moments-page .revision-panel textarea{border-radius:6px;background:#f8f7fa}.moments-page .revision-panel textarea:focus{outline:2px solid #c9266d;outline-offset:1px}.moments-page .revision-panel button{border-radius:6px}.moments-page .revision-send{background:#d43278;padding:10px 18px}.moments-page .revision-send:hover{background:#b72c67}.moments-page .revision-send:disabled{background:#dedce2}.moments-page .custom-scrollbar::-webkit-scrollbar-thumb{background:#b9eae7}.moments-intercept>div{border-radius:8px;padding:24px}.moments-intercept>div>div:first-child{border-radius:8px}.moments-intercept button:first-child{border-radius:6px;background:#d43278;padding:12px;box-shadow:none}.moments-intercept button:last-child{padding:10px}.moments-intercept h2{font-size:20px}
 .moments-page .image-panel{border-radius:8px;background:#f8f7fa}.moments-page .image-panel img{border-radius:6px}.moments-page .image-download{border-radius:6px;background:#007078}.moments-page .image-download:hover{background:#007078}.moments-page .message-bubble button:hover{color:#374151}.moments-page .message-bubble .image-download:hover{color:white}
 .moments-page{padding:16px 22px}.moments-page .workflow-back{margin-bottom:8px}.moments-page .workflow-card{padding:18px}.moments-page .workflow-header{margin-bottom:14px;padding-bottom:12px}.moments-description{margin-top:3px}.moments-page .workflow-grid{grid-template-columns:minmax(170px,200px) minmax(0,1fr);gap:16px}.moments-page .workflow-sidebar{padding:10px}.moments-page .new-conversation{margin-bottom:10px;padding:8px}.moments-page .workflow-content>div>div[class~="min-h-[200px]"]{min-height:0}.moments-page .generate-button{margin-top:14px}.moments-page .chat-scroll>div+div{margin-top:10px}.moments-page .revision-panel{margin-top:12px;padding:8px}.moments-page .revision-panel textarea{padding:10px;line-height:1.5}.moments-page .revision-panel>div{margin-top:8px}.moments-page .image-download{background:#25F4EE;color:#103c3a}.moments-page .image-download:hover{background:#25F4EE;color:#103c3a}.moments-page .message-bubble .image-download:hover{color:#103c3a}
+.moments-page>div,.moments-page>div>section{max-width:none}
 @media(max-width:900px){.moments-page{padding:18px}.moments-page .workflow-grid{grid-template-columns:1fr;gap:18px}.moments-page .workflow-sidebar .custom-scrollbar{max-height:150px}.moments-page .workflow-card{padding:20px}}
 @media(max-width:480px){.moments-page{padding:12px}.moments-page .workflow-card{padding:16px}.moments-page .workflow-header h2{font-size:21px}.moments-page .generate-button{width:100%}.moments-page .workflow-sidebar .custom-scrollbar{max-height:110px}.moments-page .message-bubble{max-width:96%}}
 @media(prefers-reduced-motion:reduce){.moments-page *{animation-duration:0.01ms!important;transition-duration:0.01ms!important}}
