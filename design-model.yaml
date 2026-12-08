@@ -11,7 +11,7 @@ palette:
   accent: "#d43278"
   accent_hover: "#b72c67"
   accent_soft: "#fce9f1"
-  secondary: "#6556bb"
+  secondary: "#2d5cfe"
   success: "#16805f"
   warning: "#a65f16"
   danger: "#b93838"
