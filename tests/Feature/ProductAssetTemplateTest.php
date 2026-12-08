@@ -5,6 +5,7 @@ use App\Models\User;
 use App\Models\UserWallet;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
+use App\Services\Workflow\ProductAssetCleanerPrompt;
 
 it('sends the displayed template with the new case and preserves the three motif results', function () {
     $user=User::create(['email'=>'asset-template@example.invalid','password'=>'test']);
@@ -19,6 +20,14 @@ it('sends the displayed template with the new case and preserves the three motif
     Http::assertSent(fn ($request)=>str_contains($request['messages'][1]['content'],$template['template'])
         && str_contains($request['messages'][1]['content'],$template['instruction'])
         && str_contains($request['messages'][1]['content'],'新案例：鲜花零售'));
+});
+
+it('applies the same product-line rules to an unrelated business', function () {
+    $messages=ProductAssetCleanerPrompt::messages('鲜花零售面向个人买家；企业花艺布置面向公司采购，可分别购买。');
+    expect($messages[0]['content'])->toContain('并列的主要产品线')
+        ->and($messages[0]['content'])->toContain('不套用示例行业')
+        ->and($messages[0]['content'])->not->toContain('如资料涉及高中升学')
+        ->and($messages[1]['content'])->toContain('鲜花零售面向个人买家');
 });
 
 it('loads the private company knowledge only for the internal deployment', function () {
