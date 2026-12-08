@@ -252,7 +252,7 @@ export default defineComponent({
   }
 
   .package-card:hover {
-    border-color: #1d93e7;
+    border-color:#25F4EE;
     box-shadow: 0 8px 24px rgba(29, 147, 235, 0.2);
     transform: translateY(-4px);
   }
@@ -310,7 +310,7 @@ export default defineComponent({
   }
 
   .goods-num {
-    color: #1d93e7;
+    color:#25F4EE;
     font-weight: 500;
     white-space: nowrap;
   }
@@ -321,7 +321,7 @@ export default defineComponent({
   }
 
   .goods-more-text {
-    color: #1d93e7;
+    color:#25F4EE;
     font-size: 12px;
     font-weight: 500;
   }

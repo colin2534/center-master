@@ -382,7 +382,7 @@ onMounted(loadVoices);
 
 .eyebrow {
   margin: 0;
-  color: #087f8c;
+  color:#25F4EE;
   font-size: 12px;
   font-weight: 800;
 }
@@ -526,7 +526,7 @@ onMounted(loadVoices);
 .voice-option.active {
   border-color: #19a6b8;
   background: #f0fbfc;
-  color: #087f8c;
+  color:#25F4EE;
 }
 
 .voice-option span {
@@ -599,7 +599,7 @@ onMounted(loadVoices);
 .toolbar-button.active,
 .secondary-button:hover {
   border-color: #17a2b4;
-  color: #087f8c;
+  color:#25F4EE;
   background: #f0fbfc;
 }
 
@@ -686,7 +686,7 @@ button:disabled {
 .tag-list button:hover {
   border-color: #18a2b5;
   background: #edfafa;
-  color: #087f8c;
+  color:#25F4EE;
 }
 
 .script-editor {

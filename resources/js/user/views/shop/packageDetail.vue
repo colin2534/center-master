@@ -225,8 +225,8 @@ export default defineComponent({
 
   .btn-back:hover {
     background: #f8f9fa;
-    border-color: #1d93e7;
-    color: #1d93e7;
+    border-color:#25F4EE;
+    color:#25F4EE;
   }
 
   .btn-back .icon {
@@ -373,7 +373,7 @@ export default defineComponent({
   .goods-num {
     font-size: 16px;
     font-weight: 600;
-    color: #1d93e7;
+    color:#25F4EE;
   }
 
   .action-section {

@@ -419,7 +419,7 @@ export default defineComponent({
   transition: border-color 150ms ease, box-shadow 150ms ease, background 150ms ease;
 }
 .field-textarea:focus {
-  border-color: #00a9a5;
+  border-color:#25F4EE;
   background: #fff;
   box-shadow: 0 0 0 3px rgba(0, 184, 178, 0.16);
 }
