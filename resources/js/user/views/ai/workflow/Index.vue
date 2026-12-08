@@ -1,5 +1,5 @@
 <template>
-  <div class="font-sans text-slate-900 md:p-10">
+  <div class="font-sans text-slate-900 md:p-10" :class="{ 'moments-page': selectedType === 'private_domain_moments' }">
     <div class="mx-auto max-w-7xl">
 
       <section v-if="currentStep === 'list'" class="animate-in fade-in duration-500">
@@ -44,7 +44,7 @@
       </section>
 
       <section v-else-if="currentStep === 'execution'" :class="['mx-auto animate-in fade-in duration-500', isStreamWorkflow ? 'max-w-6xl' : 'max-w-4xl']">
-        <button @click="resetToMainList" class="mb-8 flex items-center gap-2 text-sm font-bold text-slate-400 transition-all hover:text-blue-600">
+        <button @click="resetToMainList" class="workflow-back mb-8 flex items-center gap-2 text-sm font-bold text-slate-400 transition-all hover:text-blue-600">
           <span>←</span> 返回工作流中心
         </button>
 
@@ -55,7 +55,7 @@
           @use-material="applyLocalMaterial"
         />
 
-        <div v-if="currentConfig" class="rounded-[3rem] border border-gray-50 bg-white p-8 md:p-12 shadow-[0_30px_80px_rgba(0,0,0,0.04)] relative overflow-hidden">
+        <div v-if="currentConfig" class="workflow-card rounded-[3rem] border border-gray-50 bg-white p-8 md:p-12 shadow-[0_30px_80px_rgba(0,0,0,0.04)] relative overflow-hidden">
 
           <transition name="fade">
             <div v-if="submitting && !isStreamWorkflow" class="absolute inset-0 bg-white/95 backdrop-blur-md z-50 flex flex-col items-center justify-center">
@@ -67,16 +67,17 @@
             </div>
           </transition>
 
-          <div class="mb-10 flex items-center gap-6 border-b border-gray-100 pb-8">
-            <img :src="currentConfig.cover" class="h-20 w-20 rounded-3xl object-cover bg-slate-50" />
+          <div class="workflow-header mb-10 flex items-center gap-6 border-b border-gray-100 pb-8">
+            <img v-if="selectedType !== 'private_domain_moments'" :src="currentConfig.cover" class="h-20 w-20 rounded-3xl object-cover bg-slate-50" />
             <div>
-              <h2 class="text-2xl font-black text-slate-900">{{ currentConfig.name }}</h2>
+              <h2 class="text-2xl font-black text-slate-900">{{ selectedType === 'private_domain_moments' ? '朋友圈' : currentConfig.name }}</h2>
+              <p v-if="selectedType === 'private_domain_moments'" class="moments-description">输入主题或经历，生成朋友圈文案并继续调整。</p>
             </div>
           </div>
 
-          <div v-if="isStreamWorkflow" class="grid gap-5 lg:grid-cols-[260px_1fr]">
-            <aside class="rounded-[2rem] border border-slate-100 bg-slate-50 p-4">
-              <button class="mb-4 w-full rounded-2xl bg-slate-950 px-4 py-3 text-sm font-black text-white transition hover:bg-slate-800" @click="startNewConversation">
+          <div v-if="isStreamWorkflow" class="workflow-grid grid gap-5 lg:grid-cols-[260px_1fr]">
+            <aside class="workflow-sidebar rounded-[2rem] border border-slate-100 bg-slate-50 p-4">
+              <button class="new-conversation mb-4 w-full rounded-2xl bg-slate-950 px-4 py-3 text-sm font-black text-white transition hover:bg-slate-800" @click="startNewConversation">
                 新建对话
               </button>
               <div class="mb-3 text-xs font-black text-slate-400">历史对话</div>
@@ -84,7 +85,7 @@
                 <button
                   v-for="session in conversationSessions"
                   :key="session.id"
-                  class="w-full rounded-2xl p-3 text-left transition"
+                  class="conversation-item w-full rounded-2xl p-3 text-left transition"
                   :class="session.id === activeConversationId ? 'bg-white text-cyan-700 shadow-sm' : 'text-slate-600 hover:bg-white/70'"
                   @click="selectConversation(session.id)"
                 >
@@ -97,7 +98,7 @@
               </div>
             </aside>
 
-            <div class="min-w-0 space-y-8">
+            <div class="workflow-content min-w-0 space-y-8">
               <div v-if="chatMessages.length === 0">
                 <div class="min-h-[200px]">
                   <component
@@ -108,13 +109,13 @@
                   />
                 </div>
                 <button @click="runStreamingWorkflow()" :disabled="!canSubmit || streamLoading"
-                        :class="['mt-10 w-full rounded-2xl py-5 text-lg font-bold text-white shadow-xl transition-all active:scale-95',
+                        :class="['generate-button mt-10 w-full rounded-2xl py-5 text-lg font-bold text-white shadow-xl transition-all active:scale-95',
                   canSubmit && !streamLoading ? 'bg-[#2D5CFE] hover:bg-blue-600 shadow-blue-100' : 'bg-slate-200 cursor-not-allowed']">
-                  {{ streamLoading ? '鲸贝 AI 正在生成...' : (canSubmit ? '开始流式生成' : '请完善表单信息') }}
+                  {{ streamLoading ? (selectedType === 'private_domain_moments' ? '正在生成...' : '鲸贝 AI 正在生成...') : (canSubmit ? '开始流式生成' : '请完善表单信息') }}
                 </button>
               </div>
 
-              <div v-else class="rounded-[2rem] border border-blue-100 bg-gradient-to-br from-blue-50 to-slate-50 p-4 md:p-6">
+              <div v-else class="chat-panel rounded-[2rem] border border-blue-100 bg-gradient-to-br from-blue-50 to-slate-50 p-4 md:p-6">
                 <div ref="chatScroll" class="max-h-[640px] space-y-5 overflow-y-auto pr-1 custom-scrollbar">
                   <div
                     v-for="message in chatMessages"
@@ -124,14 +125,14 @@
                   >
                     <div
                       :class="[
-                        'max-w-[92%] rounded-2xl px-5 py-4 text-[0.98rem] leading-8 shadow-sm md:max-w-[78%]',
+                        'message-bubble max-w-[92%] rounded-2xl px-5 py-4 text-[0.98rem] leading-8 shadow-sm md:max-w-[78%]',
                         message.role === 'user'
                           ? 'bg-white/90 text-slate-900'
                           : 'bg-white text-slate-900 border border-slate-100'
                       ]"
                     >
                       <div class="whitespace-pre-wrap">{{ message.content }}<span v-if="message.streaming" class="ml-1 inline-block h-4 w-2 animate-pulse rounded bg-cyan-500 align-middle"></span></div>
-                      <div v-if="message.imageLoading || message.imageUrl || message.imageError" class="mt-4 rounded-2xl border border-slate-100 bg-slate-50 p-3">
+                      <div v-if="message.imageLoading || message.imageUrl || message.imageError" class="image-panel mt-4 rounded-2xl border border-slate-100 bg-slate-50 p-3">
                         <div v-if="message.imageLoading" class="flex items-center gap-2 text-xs font-bold text-cyan-600">
                           <span class="inline-block h-3 w-3 animate-spin rounded-full border-2 border-cyan-200 border-t-cyan-600"></span>
                           配图生成中...
@@ -139,7 +140,7 @@
                         <div v-else-if="message.imageUrl" class="space-y-3">
                           <img :src="message.imageUrl" alt="朋友圈配图" class="aspect-square w-full max-w-[320px] rounded-2xl object-cover shadow-sm" />
                           <div class="flex flex-wrap gap-2">
-                            <button class="rounded-xl bg-cyan-600 px-3 py-2 text-xs font-bold text-white hover:bg-cyan-700" @click="downloadMessageImage(message.imageUrl)">下载配图</button>
+                            <button class="image-download rounded-xl bg-cyan-600 px-3 py-2 text-xs font-bold text-white hover:bg-cyan-700" @click="downloadMessageImage(message.imageUrl)">下载配图</button>
                             <button class="rounded-xl bg-white px-3 py-2 text-xs font-bold text-slate-500 hover:bg-slate-100" @click="generateImageForMessage(message)">重新补图</button>
                           </div>
                         </div>
@@ -161,7 +162,7 @@
                   </div>
                 </div>
 
-                <div class="mt-5 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
+                <div class="revision-panel mt-5 rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
                   <textarea
                     v-model="chatInput"
                     rows="3"
@@ -172,7 +173,7 @@
                   <div class="mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                     <button class="rounded-xl px-4 py-2 text-sm font-bold text-slate-500 transition hover:bg-slate-100" @click="startNewConversation">新建对话</button>
                     <button
-                      class="rounded-xl bg-slate-950 px-6 py-3 text-sm font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300"
+                      class="revision-send rounded-xl bg-slate-950 px-6 py-3 text-sm font-bold text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:bg-slate-300"
                       :disabled="streamLoading || !chatInput.trim()"
                       @click="sendRevision"
                     >
@@ -225,7 +226,7 @@
     </div>
   </div>
 
-  <div v-if="showInterceptModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-md flex items-center justify-center z-[999] p-4">
+  <div v-if="showInterceptModal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-md flex items-center justify-center z-[999] p-4" :class="{ 'moments-intercept': selectedType === 'private_domain_moments' }">
     <div class="bg-white rounded-[2.5rem] w-full max-w-md p-10 shadow-2xl text-center animate-in zoom-in">
       <div class="w-20 h-20 bg-amber-50 text-amber-500 rounded-3xl flex items-center justify-center mx-auto mb-6">
         <Database :size="40" />
@@ -991,6 +992,11 @@ export default {
 </script>
 
 <style scoped>
+.moments-page{padding:24px 28px;color:#29273e}.moments-page .workflow-back{margin-bottom:16px;font-size:13px;font-weight:500;color:#777387}.moments-page .workflow-back:hover{color:#6556bb}.moments-page .workflow-card{padding:24px;border:1px solid #e5e4ea;border-radius:8px;box-shadow:none;overflow:visible}.moments-page .workflow-header{margin-bottom:22px;padding-bottom:18px;border-color:#ecebf0}.moments-page .workflow-header h2{font-size:23px;font-weight:700;color:#29273e}.moments-description{margin-top:6px;color:#777387;font-size:13px}.moments-page .workflow-grid{grid-template-columns:minmax(180px,220px) minmax(0,1fr);gap:24px}.moments-page .workflow-sidebar{border:1px solid #eeedf2;border-radius:8px;background:#faf9fb;padding:14px}.moments-page .new-conversation{border-radius:6px;background:#fff;border:1px solid #d8d5e4;color:#51419f;font-weight:600;padding:10px}.moments-page .new-conversation:hover{background:#f0eefb}.moments-page .conversation-item{border-radius:6px;padding:10px}.moments-page .conversation-item.bg-white{color:#6556bb;box-shadow:none;border-left:3px solid #6556bb}.moments-page .workflow-content{min-width:0}.moments-page .workflow-content>div>div.min-h-\[200px\]{min-height:0}.moments-page .generate-button{display:block;width:auto;min-width:148px;margin:24px 0 0 auto;padding:11px 20px;border-radius:6px;background:#d43278;font-size:14px;box-shadow:none}.moments-page .generate-button:hover{background:#b72c67}.moments-page .generate-button:disabled{background:#dedce2;cursor:not-allowed}.moments-page .chat-panel{border:0;border-radius:0;background:#fff;background-image:none;padding:0}.moments-page .message-bubble{border-radius:8px;border:1px solid #e9e7ed;background:#faf9fb;padding:14px 16px;font-size:14px;line-height:1.8;box-shadow:none;overflow-wrap:anywhere}.moments-page .revision-panel{border:1px solid #e2e0e8;border-radius:8px;box-shadow:none}.moments-page .revision-panel textarea{border-radius:6px;background:#f8f7fa}.moments-page .revision-panel textarea:focus{outline:2px solid #6556bb;outline-offset:1px}.moments-page .revision-panel button{border-radius:6px}.moments-page .revision-send{background:#d43278;padding:10px 18px}.moments-page .revision-send:hover{background:#b72c67}.moments-page .revision-send:disabled{background:#dedce2}.moments-page .custom-scrollbar::-webkit-scrollbar-thumb{background:#d5d0e9}.moments-intercept>div{border-radius:8px;padding:24px}.moments-intercept>div>div:first-child{border-radius:8px}.moments-intercept button:first-child{border-radius:6px;background:#d43278;padding:12px;box-shadow:none}.moments-intercept button:last-child{padding:10px}.moments-intercept h2{font-size:20px}
+.moments-page .image-panel{border-radius:8px;background:#f8f7fa}.moments-page .image-panel img{border-radius:6px}.moments-page .image-download{border-radius:6px;background:#6556bb}.moments-page .image-download:hover{background:#51419f}.moments-page .message-bubble button:hover{color:#6556bb}.moments-page .message-bubble .image-download:hover{color:white}
+@media(max-width:900px){.moments-page{padding:18px}.moments-page .workflow-grid{grid-template-columns:1fr;gap:18px}.moments-page .workflow-sidebar .custom-scrollbar{max-height:150px}.moments-page .workflow-card{padding:20px}}
+@media(max-width:480px){.moments-page{padding:12px}.moments-page .workflow-card{padding:16px}.moments-page .workflow-header h2{font-size:21px}.moments-page .generate-button{width:100%}.moments-page .workflow-sidebar .custom-scrollbar{max-height:110px}.moments-page .message-bubble{max-width:96%}}
+@media(prefers-reduced-motion:reduce){.moments-page *{animation-duration:0.01ms!important;transition-duration:0.01ms!important}}
 .fade-enter-active, .fade-leave-active { transition: opacity 0.5s ease; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
 .custom-scrollbar::-webkit-scrollbar { width: 6px; }

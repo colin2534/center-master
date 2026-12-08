@@ -1,72 +1,14 @@
 <template>
-  <div class="moments-input-container">
-    <div class="golden-input-layout">
-
-      <div class="editor-main">
-        <div class="relative group h-full flex flex-col">
-
-          <div class="absolute -top-3 left-6 px-4 py-1 bg-white text-emerald-600 rounded-md text-xs font-bold flex items-center gap-2 z-10 shadow-sm border border-emerald-100">
-            <Sparkles :size="12" class="text-emerald-400" />
-            <span>{{ currentLabel }}</span>
-          </div>
-
-          <textarea
-            :value="modelValue.prompt || ''"
-            @input="updateField('prompt', $event.target.value)"
-            class="w-full bg-slate-50 border-2 border-slate-100 rounded-t-[2rem] p-8 pt-12 text-slate-700 text-base leading-relaxed focus:bg-white focus:border-emerald-300/50 focus:ring-4 focus:ring-emerald-500/10 transition-all outline-none resize-none flex-grow shadow-inner placeholder-slate-400"
-            :placeholder="currentPlaceholder"
-          ></textarea>
-
-          <div class="absolute top-4 right-8 text-[11px] font-bold z-10" :class="(modelValue.prompt || '').length > 0 ? 'text-emerald-500' : 'text-slate-300'">
-            {{ (modelValue.prompt || '').length }} / 2000
-          </div>
-
-          <div class="bg-white border-x-2 border-b-2 border-slate-100 rounded-b-[2rem] p-4 flex flex-wrap items-center justify-between gap-4 shadow-sm">
-
-            <div class="flex items-center gap-3">
-              <span class="text-xs font-bold text-slate-500 flex items-center gap-1">
-                <Target size="14" class="text-emerald-500" /> 创作模式
-              </span>
-              <div class="flex flex-wrap gap-2">
-                <button
-                  v-for="goal in availableGoals"
-                  :key="goal"
-                  @click="updateField('conversion_goal', goal)"
-                  class="px-3 py-1.5 rounded-xl text-xs font-bold transition-all border"
-                  :class="modelValue.conversion_goal === goal ? 'bg-emerald-50 border-emerald-200 text-emerald-600 shadow-sm' : 'bg-white border-slate-200 text-slate-500 hover:bg-slate-50'"
-                >
-                  {{ goal }}
-                </button>
-              </div>
-            </div>
-
-          </div>
-        </div>
-      </div>
-
-      <div class="editor-side">
-        <div class="kb-hint-card transition-all hover:shadow-md hover:shadow-emerald-500/5">
-          <div class="flex items-center gap-2 font-black text-emerald-800 mb-4">
-            <div class="dot-pinger"><span class="ping"></span><span class="dot"></span></div>
-            <span>朋友圈人设库已就绪</span>
-          </div>
-          <div class="flex flex-wrap gap-2 mb-5">
-            <span class="bg-white px-2.5 py-1 rounded-lg text-[11px] font-extrabold text-emerald-600 shadow-sm border border-emerald-100 flex items-center gap-1">
-               <Database :size="12"/> 个人全景信息
-            </span>
-            <span class="bg-white px-2.5 py-1 rounded-lg text-[11px] font-extrabold text-emerald-600 shadow-sm border border-emerald-100 flex items-center gap-1">
-               <Fingerprint :size="12"/> 核心母题
-            </span>
-          </div>
-          <p class="text-xs text-emerald-700/80 leading-relaxed font-medium">
-            系统将自动从您的专属知识库中提取身份背景与价值观，生成带“呼吸感”和私域温度的人设文案。
-          </p>
-        </div>
-      </div>
+  <div class="moments-input">
+    <div class="editor">
+      <label for="moments-prompt">{{ currentLabel }}</label>
+      <textarea id="moments-prompt" :value="modelValue.prompt || ''" :placeholder="currentPlaceholder" @input="updateField('prompt', $event.target.value)"></textarea>
+      <div class="editor-foot"><span>描述主题、经历或观点</span><span>{{ (modelValue.prompt || '').length }} / 2000</span></div>
+      <div class="goals"><span class="goals-label"><Target :size="15" /> 创作模式</span><div class="goal-options"><button v-for="goal in availableGoals" :key="goal" type="button" :aria-pressed="modelValue.conversion_goal === goal" :class="{ selected: modelValue.conversion_goal === goal }" @click="updateField('conversion_goal', goal)">{{ goal }}</button></div></div>
     </div>
+    <aside class="asset-hint"><h3><Database :size="16" /> 产品资产</h3><p>生成时会使用产品全景信息和核心母题。</p><router-link to="/assets/product">查看产品资产 →</router-link></aside>
   </div>
 </template>
-
 <script>
 import { Sparkles, Target, Database, Fingerprint } from 'lucide-vue-next';
 
@@ -116,39 +58,6 @@ export default {
   }
 };
 </script>
-
 <style scoped>
-.moments-input-container { width: 100%; height: 420px; }
-
-/* 黄金比例布局控制 */
-.golden-input-layout { display: flex; gap: 24px; width: 100%; height: 100%; }
-.editor-main { flex: 0 0 65%; min-width: 0; }
-.editor-side { flex: 1; min-width: 0; }
-
-/* 知识库卡片样式 (翠绿色系) */
-.kb-hint-card {
-  background: #ecfdf5; /* emerald-50 */
-  border: 1px solid #d1fae5; /* emerald-100 */
-  border-radius: 2rem;
-  padding: 24px;
-  height: 100%;
-}
-
-/* 呼吸灯效果 */
-.dot-pinger { position: relative; width: 10px; height: 10px; }
-.dot-pinger .ping {
-  position: absolute; width: 100%; height: 100%;
-  background: #10b981; /* emerald-500 */
-  border-radius: 50%; opacity: 0.6;
-  animation: ping-animate 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;
-}
-.dot-pinger .dot {
-  position: relative; display: block; width: 10px; height: 10px;
-  background: #10b981;
-  border-radius: 50%;
-}
-
-@keyframes ping-animate {
-  75%, 100% { transform: scale(2.5); opacity: 0; }
-}
+.moments-input{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:20px;align-items:start}.editor{min-width:0}.editor>label{display:block;font-size:14px;font-weight:600;color:#29273e;margin-bottom:9px}.editor textarea{display:block;box-sizing:border-box;width:100%;min-height:230px;padding:14px;border:1px solid #d9d8e0;border-radius:6px;background:#fff;color:#29273e;line-height:1.7;font-size:14px;resize:vertical}.editor textarea:focus{outline:2px solid #6556bb;outline-offset:1px}.editor-foot{display:flex;justify-content:space-between;gap:10px;margin-top:7px;color:#777387;font-size:12px}.goals{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:22px}.goals-label{display:inline-flex;align-items:center;gap:6px;font-size:13px;font-weight:600;color:#555262}.goals-label svg{color:#6556bb}.goal-options{display:flex;gap:8px;flex-wrap:wrap}.goal-options button{padding:8px 12px;border:1px solid #dedde4;border-radius:6px;background:#fff;font-size:13px;color:#565361}.goal-options button.selected{background:#f0eefb;border-color:#6556bb;color:#51419f}.asset-hint{padding:16px;border:1px solid #e5e3ef;border-radius:8px;background:#f8f7fc}.asset-hint h3{display:flex;align-items:center;gap:8px;margin:0;font-size:14px;font-weight:600;color:#51419f}.asset-hint p{margin:10px 0;font-size:13px;line-height:1.6;color:#686477}.asset-hint a{font-size:13px;color:#6556bb}.goal-options button:focus-visible,.asset-hint a:focus-visible{outline:2px solid #6556bb;outline-offset:2px}@media(max-width:900px){.moments-input{grid-template-columns:1fr}.asset-hint{padding:12px 14px}.editor textarea{min-height:180px}}@media(max-width:480px){.editor-foot{font-size:11px}.goals{align-items:flex-start;flex-direction:column;gap:8px}}
 </style>
