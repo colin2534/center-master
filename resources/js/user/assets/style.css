@@ -106,7 +106,7 @@
 .workbench-main [class~="text-[#6556bb]"],
 .workbench-main [class~="text-[#2D5CFE]"],
 .workbench-main [class~="text-[#2d5cfe]"],
-.workbench-main [class~="text-[#1d93e7]"] { color: #25F4EE !important; }
+.workbench-main [class~="text-[#1d93e7]"] { color:#374151 !important; }
 .workbench-main [class~="border-cyan-50"],
 .workbench-main [class~="border-cyan-100"],
 .workbench-main [class~="border-cyan-200"],
@@ -155,7 +155,7 @@
 .workbench-main [class~="border-[#087f8c]"],
 .workbench-main [class~="border-[#6556bb]"],
 .workbench-main [class~="border-[#00b8b2]"],
-.workbench-main [class~="border-[#2d5cfe]"] { border-color: #25F4EE !important; }
+.workbench-main [class~="border-[#2d5cfe]"] { border-color: #a6afbd !important; }
 .workbench-main [class~="bg-cyan-50"],
 .workbench-main [class~="bg-cyan-100"],
 .workbench-main [class~="bg-cyan-200"],
