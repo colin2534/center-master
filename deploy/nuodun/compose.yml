@@ -36,6 +36,7 @@ services:
       - ./staging/database/migrations:/var/www/app/database/migrations:ro
       - ./staging/app/Http/Middleware/InternalDeploymentGuard.php:/var/www/app/app/Http/Middleware/InternalDeploymentGuard.php:ro
       - ./staging/app/Http/Controllers/User/Account.php:/var/www/app/app/Http/Controllers/User/Account.php:ro
+      - ./staging/app/Http/Controllers/User/UserPersonalInfoController.php:/var/www/app/app/Http/Controllers/User/UserPersonalInfoController.php:ro
       - ./staging/app/Http/Controllers/Admin/AccountController.php:/var/www/app/app/Http/Controllers/Admin/AccountController.php:ro
       - ./staging/app/Http/Controllers/Admin/UserController.php:/var/www/app/app/Http/Controllers/Admin/UserController.php:ro
       - ./staging/routes/web.php:/var/www/app/routes/web.php:ro

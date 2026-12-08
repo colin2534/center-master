@@ -98,9 +98,9 @@
           </article>
           <p class="text-sm leading-7 text-slate-700">{{ assetTemplate.instruction }}</p>
           <div class="rounded-lg border border-slate-200 bg-white p-5">
-            <label for="new-case" class="mb-2 block text-sm font-bold text-slate-900">新案例内容</label>
-            <textarea id="new-case" v-model="rawInput" maxlength="5000" class="field-textarea min-h-[240px]" placeholder="输入产品、服务、目标用户和业务信息"></textarea>
-            <div class="mt-4 flex items-center justify-between gap-3"><span class="text-xs tabular-nums text-slate-500">{{ rawInput.length }} / 5000</span><button class="btn-primary h-11 px-5" :disabled="!rawInput.trim()" @click="submitForCleaning"><Sparkles :size="17" /> AI 清洗</button></div>
+            <div class="mb-2 flex flex-wrap items-center justify-between gap-2"><label for="new-case" class="text-sm font-bold text-slate-900">新案例内容</label><button v-if="internalBrand" class="btn-secondary" :disabled="isLoadingKnowledge" @click="loadProductKnowledge">{{ isLoadingKnowledge ? '正在载入' : '载入诺盾产品知识库' }}</button></div>
+            <textarea id="new-case" v-model="rawInput" maxlength="30000" class="field-textarea min-h-[240px]" placeholder="输入产品、服务、目标用户和业务信息"></textarea>
+            <div class="mt-4 flex items-center justify-between gap-3"><span class="text-xs tabular-nums text-slate-500">{{ rawInput.length }} / 30000</span><button class="btn-primary h-11 px-5" :disabled="!rawInput.trim() || isLoadingKnowledge" @click="submitForCleaning"><Sparkles :size="17" /> AI 清洗</button></div>
           </div>
         </div>
 
@@ -165,6 +165,8 @@ export default defineComponent({
   data() {
     return {
       assetTemplate,
+      internalBrand: Boolean((window as any).__INTERNAL_BRAND__),
+      isLoadingKnowledge: false,
       steps: ['录入资料', 'AI 清洗', '审核入库'],
       guides: [
         { title: '产品事实', content: '行业、产品或服务、交付方式、价格套餐、使用场景。' },
@@ -209,6 +211,16 @@ export default defineComponent({
     this.fetchSavedData();
   },
   methods: {
+    loadProductKnowledge() {
+      if (this.rawInput.trim() && !window.confirm('载入知识库会替换输入框里的现有内容，继续吗？')) return;
+      this.isLoadingKnowledge = true;
+      this.$api.Request({ url: '/user/personal-info/product-knowledge', method: 'GET' }, (res: any) => {
+        this.isLoadingKnowledge = false;
+        if (res.status !== 'success' || typeof res.data?.content !== 'string') { this.showStatus('知识库载入失败，请稍后重试。'); return; }
+        this.rawInput = res.data.content;
+        this.showStatus('已载入诺盾产品知识库。', 'success');
+      }, () => { this.isLoadingKnowledge = false; this.showStatus('知识库载入失败，请稍后重试。'); });
+    },
     showStatus(message: string, type: 'error' | 'success' = 'error') {
       this.statusMessage = message;
       this.statusType = type;

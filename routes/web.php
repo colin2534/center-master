@@ -271,6 +271,7 @@ Route::group([
 
     // AI 获客 - 个性化信息知识库CRUD
     $router->get('personal-info/list', 'UserPersonalInfoController@index');
+    $router->get('personal-info/product-knowledge', 'UserPersonalInfoController@productKnowledge');
     $router->post('personal-info/save', 'UserPersonalInfoController@save');
     $router->post('personal-info/delete', 'UserPersonalInfoController@delete');// 删除个性化信息
 

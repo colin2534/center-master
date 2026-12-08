@@ -4,6 +4,7 @@ use App\Models\AiApiIntegration;
 use App\Models\User;
 use App\Models\UserWallet;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Storage;
 
 it('sends the displayed template with the new case and preserves the three motif results', function () {
     $user=User::create(['email'=>'asset-template@example.invalid','password'=>'test']);
@@ -18,4 +19,15 @@ it('sends the displayed template with the new case and preserves the three motif
     Http::assertSent(fn ($request)=>str_contains($request['messages'][1]['content'],$template['template'])
         && str_contains($request['messages'][1]['content'],$template['instruction'])
         && str_contains($request['messages'][1]['content'],'新案例：鲜花零售'));
+});
+
+it('loads the private company knowledge only for the internal deployment', function () {
+    Storage::fake('local');
+    Storage::disk('local')->put('knowledge/nuodun-product-2.1.md', '高中升本科；本科升硕；在读教学托管');
+    $user=User::create(['email'=>'knowledge@example.invalid','password'=>'test']);
+    config(['app.internal_brand'=>true]);
+    $this->actingAs($user,'web')->getJson('/user/personal-info/product-knowledge')
+        ->assertOk()->assertJsonPath('data.content','高中升本科；本科升硕；在读教学托管');
+    config(['app.internal_brand'=>false]);
+    $this->getJson('/user/personal-info/product-knowledge')->assertNotFound();
 });

@@ -6,9 +6,16 @@ use App\Http\Controllers\Controller;
 use App\Models\UserPersonalInfo;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Storage;
 
 class UserPersonalInfoController extends Controller
 {
+    public function productKnowledge()
+    {
+        $path = 'knowledge/nuodun-product-2.1.md';
+        abort_unless(config('app.internal_brand') && Storage::disk('local')->exists($path), 404);
+        return $this->Success(['content' => Storage::disk('local')->get($path)]);
+    }
     /**
      * 1. 获取用户的个性化知识库列表
      */
