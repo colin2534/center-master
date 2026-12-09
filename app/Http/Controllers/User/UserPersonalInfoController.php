@@ -21,6 +21,7 @@ class UserPersonalInfoController extends Controller
      */
     public function index(Request $request)
     {
+        app(\App\Services\Workflow\DefaultProductAssets::class)->ensureFor((int) Auth::id());
         // 查出当前登录用户的所有信息，按最新时间排序
         $list = UserPersonalInfo::where('user_id', Auth::id())
             ->orderBy('id', 'desc')

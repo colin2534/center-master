@@ -20,6 +20,7 @@ class User extends Model implements AuthenticatableContract
                 $user->referral_code = self::generateReferralCode();
             }
         });
+        static::created(fn (User $user) => app(\App\Services\Workflow\DefaultProductAssets::class)->ensureFor((int) $user->id));
     }
 
     public static function generateReferralCode(): string

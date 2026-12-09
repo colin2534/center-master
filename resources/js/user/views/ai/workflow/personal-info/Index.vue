@@ -31,7 +31,8 @@
         </button>
       </div>
 
-      <section v-if="hasSavedData && !isEditing" class="asset-overview grid gap-4">
+      <div v-if="isLoadingSaved" class="rounded-lg border border-slate-200 bg-white p-5 text-sm text-slate-500">正在读取产品资产…</div>
+      <section v-else-if="hasSavedData && !isEditing" class="asset-overview grid gap-4">
         <article class="panorama-card rounded-lg border border-slate-200 bg-white">
           <div class="flex items-center justify-between border-b border-slate-100 px-5 py-4">
             <div class="flex items-center gap-2">
@@ -77,7 +78,7 @@
         </article>
       </section>
 
-      <section v-else class="space-y-4">
+      <section v-else-if="!internalBrand || isEditing" class="space-y-4">
         <div class="flex flex-col gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <div class="grid flex-1 grid-cols-3">
             <div v-for="(step, index) in steps" :key="step" class="relative flex items-center gap-2 pr-2">
@@ -98,9 +99,9 @@
           </article>
           <p class="text-sm leading-7 text-slate-700">{{ assetTemplate.instruction }}</p>
           <div class="rounded-lg border border-slate-200 bg-white p-5">
-            <div class="mb-2 flex flex-wrap items-center justify-between gap-2"><label for="new-case" class="text-sm font-bold text-slate-900">新案例内容</label><button v-if="internalBrand" class="btn-secondary" :disabled="isLoadingKnowledge" @click="loadProductKnowledge">{{ isLoadingKnowledge ? '正在载入' : '载入诺盾产品知识库' }}</button></div>
+            <div class="mb-2 flex flex-wrap items-center justify-between gap-2"><label for="new-case" class="text-sm font-bold text-slate-900">新案例内容</label></div>
             <textarea id="new-case" v-model="rawInput" maxlength="30000" class="field-textarea min-h-[240px]" placeholder="输入产品、服务、目标用户和业务信息"></textarea>
-            <div class="mt-4 flex items-center justify-between gap-3"><span class="text-xs tabular-nums text-slate-500">{{ rawInput.length }} / 30000</span><button class="btn-primary h-11 px-5" :disabled="!rawInput.trim() || isLoadingKnowledge" @click="submitForCleaning"><Sparkles :size="17" /> AI 清洗</button></div>
+            <div class="mt-4 flex items-center justify-between gap-3"><span class="text-xs tabular-nums text-slate-500">{{ rawInput.length }} / 30000</span><button class="btn-primary h-11 px-5" :disabled="!rawInput.trim()" @click="submitForCleaning"><Sparkles :size="17" /> AI 清洗</button></div>
           </div>
         </div>
 
@@ -149,6 +150,7 @@
           </div>
         </div>
       </section>
+      <div v-else class="rounded-lg border border-slate-200 bg-white p-5 text-sm text-slate-600">默认产品资产暂不可用，请联系管理员。</div>
     </div>
   </div>
 </template>
@@ -166,7 +168,7 @@ export default defineComponent({
     return {
       assetTemplate,
       internalBrand: Boolean((window as any).__INTERNAL_BRAND__),
-      isLoadingKnowledge: false,
+      isLoadingSaved: true,
       steps: ['录入资料', 'AI 清洗', '审核入库'],
       guides: [
         { title: '产品事实', content: '行业、产品或服务、交付方式、价格套餐、使用场景。' },
@@ -177,7 +179,7 @@ export default defineComponent({
       ],
       currentStep: 'input' as Step,
       hasSavedData: false,
-      isEditing: true,
+      isEditing: false,
       isSaving: false,
       recordId: null as number | null,
       pollingTimer: null as ReturnType<typeof setInterval> | null,
@@ -208,19 +210,9 @@ export default defineComponent({
     },
   },
   mounted() {
-    this.fetchSavedData();
+    this.fetchSavedData().catch(() => this.showStatus('产品资产读取失败，请刷新页面重试。'));
   },
   methods: {
-    loadProductKnowledge() {
-      if (this.rawInput.trim() && !window.confirm('载入知识库会替换输入框里的现有内容，继续吗？')) return;
-      this.isLoadingKnowledge = true;
-      this.$api.Request({ url: '/user/personal-info/product-knowledge', method: 'GET' }, (res: any) => {
-        this.isLoadingKnowledge = false;
-        if (res.status !== 'success' || typeof res.data?.content !== 'string') { this.showStatus('知识库载入失败，请稍后重试。'); return; }
-        this.rawInput = res.data.content;
-        this.showStatus('已载入诺盾产品知识库。', 'success');
-      }, () => { this.isLoadingKnowledge = false; this.showStatus('知识库载入失败，请稍后重试。'); });
-    },
     showStatus(message: string, type: 'error' | 'success' = 'error') {
       this.statusMessage = message;
       this.statusType = type;
@@ -237,11 +229,15 @@ export default defineComponent({
       this.statusMessage = '';
     },
     fetchSavedData() {
-      this.$api.Request({ url: '/user/personal-info/list', method: 'GET' }, (res: any) => {
-        if (res.status !== 'success') return;
-        this.savedPanorama = res.data.find((item: any) => item.type === '全景信息') || null;
-        this.savedMotif = res.data.find((item: any) => item.type === '核心母题') || null;
-        this.hasSavedData = Boolean(this.savedPanorama);
+      return new Promise<void>((resolve, reject) => {
+        this.$api.Request({ url: '/user/personal-info/list', method: 'GET' }, (res: any) => {
+          this.isLoadingSaved = false;
+          if (res.status !== 'success' || !Array.isArray(res.data)) { reject(new Error('读取失败')); return; }
+          this.savedPanorama = res.data.find((item: any) => item.type === '全景信息') || null;
+          this.savedMotif = res.data.find((item: any) => item.type === '核心母题') || null;
+          this.hasSavedData = Boolean(this.savedPanorama);
+          resolve();
+        }, (error: any) => { this.isLoadingSaved = false; reject(error); });
       });
     },
     startEditSaved(target: 'panorama' | 'motif') {

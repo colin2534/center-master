@@ -165,6 +165,7 @@ class CopywritingController extends Controller
     public function options(Request $request): JsonResponse
     {
         $userId = (int) $request->user('web')->id;
+        app(\App\Services\Workflow\DefaultProductAssets::class)->ensureFor($userId);
         return $this->Success([
             'materials' => ContentMaterial::query()->where('user_id', $userId)->where('status', 'library')->latest('id')->limit(200)->get()->map(fn ($item) => [
                 'id' => $item->id, 'title' => $item->title, 'platform' => $item->source_platform,

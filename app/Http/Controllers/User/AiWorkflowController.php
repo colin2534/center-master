@@ -1568,6 +1568,7 @@ PROMPT;
             ];
         }
 
+        app(\App\Services\Workflow\DefaultProductAssets::class)->ensureFor((int) $user->id);
         $personalInfos = \App\Models\UserPersonalInfo::where('user_id', $user->id)->get();
         $panorama = $personalInfos->where('type', '全景信息')->first();
         $motif = $personalInfos->where('type', '核心母题')->first();
