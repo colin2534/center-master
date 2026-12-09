@@ -87,6 +87,18 @@ class TikHubTopicRadarDiscoveryProvider implements TopicRadarDiscoveryProvider
         foreach ($paths as $path) {
             $items = data_get($data, $path);
             if (is_array($items) && array_is_list($items)) {
+                if ($platform === 'xiaohongshu') {
+                    return array_values(array_filter(array_map(function ($item) {
+                        if (!is_array($item)) return null;
+                        $note = is_array($item['note'] ?? null) ? $item['note'] : $item;
+                        $id = $note['id'] ?? $note['note_id'] ?? null;
+                        if (is_string($id) && $id !== '' && empty($note['share_url']) && empty($note['note_url'])) {
+                            $note['note_url'] = 'https://www.xiaohongshu.com/explore/'.rawurlencode($id);
+                            if (!empty($note['xsec_token'])) $note['note_url'] .= '?xsec_token='.rawurlencode((string) $note['xsec_token']).'&xsec_source=pc_search';
+                        }
+                        return $note;
+                    }, $items), 'is_array'));
+                }
                 return array_values(array_filter($items, 'is_array'));
             }
         }

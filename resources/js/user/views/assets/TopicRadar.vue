@@ -205,8 +205,8 @@ async function pollRuns() {
     const selected = activeRuns.value.reduce((sum, run) => sum + Number(run.selected || 0), 0);
     const partial = activeRuns.value.some(run => ['partial', 'partial_success', 'failed'].includes(run.status));
     scanSummary.value = partial
-      ? `扫描已完成，共发现 ${scanned} 条证据、整理 ${selected} 个候选；部分来源失败，可单独重试。`
-      : `扫描已完成，共发现 ${scanned} 条证据、整理 ${selected} 个候选选题。`;
+      ? (scanned ? `发现 ${scanned} 条作品、整理 ${selected} 个选题；部分来源失败，可重试。` : '本次扫描未获得结果，部分来源失败，可重试失败来源。')
+      : `扫描已完成，共发现 ${scanned} 条作品、整理 ${selected} 个候选选题。`;
     await loadDashboard();
   } catch (error: any) {
     scanning.value = false;
@@ -317,6 +317,22 @@ function platformName(platform: string) {
   return ({ douyin: '抖音', xiaohongshu: '小红书', wechat: '公众号', weibo: '微博', zhihu: '知乎' } as Record<string, string>)[platform] || platform || '多平台';
 }
 
+function runStatus(status: string) {
+  return ({ queued: '排队中', running: '扫描中', completed: '已完成', partial: '部分完成', partial_success: '部分完成', failed: '失败', skipped: '已跳过', pending: '等待中' } as Record<string, string>)[status] || status;
+}
+
+function stepName(step: string) {
+  return ({ source_douyin: '抖音', source_xiaohongshu: '小红书', source_wechat: '公众号', source_hot_lists: '热榜', source_tracked_accounts: '对标账号', normalize: '整理', score: '评分', cluster: '聚合' } as Record<string, string>)[step] || step;
+}
+
+function sourceName(source: string) {
+  return ({ keyword: '关键词搜索', hot_list: '热榜', tracked_account: '对标账号' } as Record<string, string>)[source] || '素材';
+}
+
+function metricName(metric: string) {
+  return ({ likes: '点赞', comments: '评论', shares: '分享', collects: '收藏', plays: '播放', reads: '阅读' } as Record<string, string>)[metric] || metric;
+}
+
 function formatTime(value: string | null) {
   if (!value) return '尚未扫描';
   const date = new Date(value.replace(' ', 'T'));
@@ -328,13 +344,12 @@ onBeforeUnmount(stopPolling);
 </script>
 
 <template>
-  <main class="min-h-full w-full bg-slate-50/70 px-3 py-4 sm:px-4 lg:px-5">
+  <main class="radar-page min-h-full w-full px-3 py-4 sm:px-4 lg:px-5">
     <header class="border-b border-slate-200 pb-4">
       <div class="flex flex-col gap-4 xl:flex-row xl:items-end xl:justify-between">
         <div>
           <p class="flex items-center gap-2 text-xs font-black text-cyan-700"><Crosshair :size="15" /> 素材中心</p>
           <h1 class="mt-1 text-2xl font-black text-slate-950">选题雷达</h1>
-          <p class="mt-1.5 max-w-3xl text-sm leading-6 text-slate-500">主动搜索抖音、小红书和公众号，并结合热榜、对标账号与素材库证据，持续发现值得创作的新选题。</p>
         </div>
         <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
           <button class="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-slate-200 bg-white px-4 text-sm font-bold text-slate-700" @click="openCreateRule">
@@ -344,15 +359,10 @@ onBeforeUnmount(stopPolling);
             <option :value="null" disabled>选择扫描主题</option>
             <option v-for="rule in rules" :key="rule.id" :value="rule.id">{{ rule.name }}</option>
           </select>
-          <button class="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-slate-950 px-4 text-sm font-bold text-white disabled:bg-slate-300" :disabled="scanning || !scanRuleId" @click="scanSelectedRule">
+          <button class="radar-primary inline-flex h-10 items-center justify-center gap-2 rounded-md px-4 text-sm font-bold text-white disabled:bg-slate-300" :disabled="scanning || !scanRuleId" @click="scanSelectedRule">
             <RefreshCw :size="16" :class="scanning ? 'animate-spin' : ''" /> {{ scanning ? '正在扫描' : '扫描当前主题' }}
           </button>
         </div>
-      </div>
-      <div class="mt-4 grid gap-2 sm:grid-cols-3">
-        <div class="flex items-center gap-3 rounded-md border border-cyan-200 bg-white px-3 py-2.5"><span class="grid size-7 place-items-center rounded bg-cyan-600 text-xs font-black text-white">01</span><div><div class="text-xs font-black text-slate-900">多平台主动发现</div><div class="text-[11px] text-slate-500">抖音 · 小红书 · 公众号 · 热榜</div></div></div>
-        <div class="flex items-center gap-3 rounded-md border border-cyan-200 bg-cyan-50/60 px-3 py-2.5"><span class="grid size-7 place-items-center rounded bg-cyan-600 text-xs font-black text-white">02</span><div><div class="text-xs font-black text-cyan-900">动态关键词与聚类</div><div class="text-[11px] text-cyan-700">{{ rules.length }} 个主题持续学习</div></div></div>
-        <div class="flex items-center gap-3 rounded-md border border-slate-200 bg-white px-3 py-2.5"><span class="grid size-7 place-items-center rounded bg-slate-100 text-xs font-black text-slate-700">03</span><div><div class="text-xs font-black text-slate-800">人工复盘与采用</div><div class="text-[11px] text-slate-400">查看证据，跟进或进入创作</div></div></div>
       </div>
       <div class="mt-4 grid grid-cols-2 gap-2 md:grid-cols-4">
         <div v-for="item in statCards" :key="item.label" class="flex items-center gap-3 rounded-md border border-slate-200 bg-white px-3 py-2.5">
@@ -375,7 +385,7 @@ onBeforeUnmount(stopPolling);
         <div class="flex items-center justify-between gap-3">
           <div class="min-w-0">
             <div class="text-xs font-black text-slate-900">扫描任务 #{{ run.id }}</div>
-            <div class="mt-1 text-[11px] text-slate-500">{{ run.status }} · {{ run.progress || 0 }}%</div>
+            <div class="mt-1 text-[11px] text-slate-500">{{ runStatus(run.status) }} · {{ run.progress || 0 }}%</div>
           </div>
           <button
             v-if="(run.steps || []).some(step => step.status === 'failed')"
@@ -392,7 +402,7 @@ onBeforeUnmount(stopPolling);
             :key="step.step_key"
             class="border px-2 py-1 text-[11px]"
             :class="step.status === 'failed' ? 'border-rose-200 bg-rose-50 text-rose-700' : step.status === 'completed' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 text-slate-500'"
-          >{{ step.step_key }}</span>
+          :title="step.error || ''">{{ stepName(step.step_key) }} · {{ runStatus(step.status) }}<template v-if="step.status === 'completed'"> {{ step.output_count }}</template></span>
         </div>
       </div>
     </section>
@@ -428,7 +438,7 @@ onBeforeUnmount(stopPolling);
       <div class="min-w-0">
         <div class="flex flex-col gap-3 border-b border-slate-200 pb-3 lg:flex-row lg:items-center lg:justify-between">
           <div class="flex gap-1 overflow-x-auto">
-            <button v-for="tab in [{ key: 'all', label: '全部原始作品' }, { key: 'hot', label: '综合热榜' }, { key: 'recommended', label: '今日推荐' }, { key: 'abnormal', label: '异常作品' }, { key: 'adopted', label: '已采用' }]" :key="tab.key" class="h-9 shrink-0 rounded-md px-3 text-sm font-bold" :class="activeTab === tab.key ? 'bg-slate-950 text-white' : 'text-slate-600 hover:bg-white'" @click="activeTab = tab.key as any">{{ tab.label }}</button>
+            <button v-for="tab in [{ key: 'all', label: '全部原始作品' }, { key: 'hot', label: '综合热榜' }, { key: 'recommended', label: '今日推荐' }, { key: 'abnormal', label: '异常作品' }, { key: 'adopted', label: '已采用' }]" :key="tab.key" class="h-9 shrink-0 rounded-md px-3 text-sm font-bold" :class="activeTab === tab.key ? 'bg-[#d43278] text-white' : 'text-slate-600 hover:bg-white'" @click="activeTab = tab.key as any">{{ tab.label }}</button>
           </div>
           <label class="relative block w-full lg:w-72">
             <Search :size="15" class="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
@@ -440,9 +450,9 @@ onBeforeUnmount(stopPolling);
         <div v-else-if="activeTab === 'all' || activeTab === 'hot'" class="mt-3 space-y-2">
           <p class="text-xs text-slate-500">{{ activeTab === 'hot' ? '综合热榜与主题不一定相关' : '原始作品未按评分或关键词匹配度剔除，综合热榜单独展示' }}；共 {{ visibleDiscoveries.length }} 条（最多展示最近 1000 条）。</p>
           <article v-for="item in displayedDiscoveries" :key="item.id" class="rounded-md border border-slate-200 bg-white px-4 py-3">
-            <div class="flex flex-wrap items-center gap-2 text-xs text-slate-500"><b>{{ platformName(item.source_platform) }}</b><span>{{ item.source_type }}</span><span v-if="item.search_keyword">搜索词：{{ item.search_keyword }}</span><span>{{ item.rule_name }}</span><span>{{ item.published_at || '发布时间未知' }}</span></div>
+            <div class="flex flex-wrap items-center gap-2 text-xs text-slate-500"><b>{{ platformName(item.source_platform) }}</b><span>{{ sourceName(item.source_type) }}</span><span v-if="item.search_keyword">搜索词：{{ item.search_keyword }}</span><span>{{ item.rule_name }}</span><span>{{ item.published_at || '发布时间未知' }}</span></div>
             <h2 class="mt-2 text-sm font-bold text-slate-950">{{ item.title || '无标题' }}</h2><p v-if="item.summary" class="mt-1 text-sm text-slate-600">{{ item.summary }}</p>
-            <div class="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-500"><span>{{ item.author_name || '作者未知' }}</span><span v-for="(value, key) in item.metrics || {}" :key="key">{{ key }}: {{ value }}</span><a v-if="item.source_url" :href="item.source_url" target="_blank" rel="noopener noreferrer" class="font-bold text-cyan-700">查看原文 ↗</a></div>
+            <div class="mt-2 flex flex-wrap items-center gap-3 text-xs text-slate-500"><span>{{ item.author_name || '作者未知' }}</span><span v-for="(value, key) in item.metrics || {}" :key="key">{{ metricName(String(key)) }}: {{ value }}</span><a v-if="item.source_url" :href="item.source_url" target="_blank" rel="noopener noreferrer" class="font-bold text-cyan-700">查看原文 ↗</a></div>
           </article>
           <button v-if="displayedDiscoveries.length < visibleDiscoveries.length" class="w-full rounded-md border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-slate-700 hover:bg-slate-50" @click="discoveryLimit += 30">加载更多（已显示 {{ displayedDiscoveries.length }} / {{ visibleDiscoveries.length }}）</button>
           <p v-if="!visibleDiscoveries.length" class="rounded-md border border-dashed border-slate-300 bg-white p-8 text-center text-sm text-slate-500">暂无原始作品，请创建主题并开始扫描。</p>
@@ -498,8 +508,12 @@ onBeforeUnmount(stopPolling);
             <label class="block"><span class="text-xs font-black text-slate-700">回看范围</span><select v-model="form.lookback_days" class="mt-1.5 h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm"><option :value="7">最近 7 天</option><option :value="14">最近 14 天</option><option :value="30">最近 30 天</option><option :value="90">最近 90 天</option></select></label>
           </div>
         </div>
-        <footer class="sticky bottom-0 flex items-center justify-end gap-2 border-t border-slate-200 bg-white px-4 py-3"><button class="h-9 rounded-md px-4 text-sm font-bold text-slate-600" @click="ruleDialogOpen = false">取消</button><button class="h-9 rounded-md bg-slate-950 px-4 text-sm font-bold text-white disabled:bg-slate-300" :disabled="saving" @click="saveRule">{{ saving ? '保存中' : '保存主题' }}</button></footer>
+        <footer class="sticky bottom-0 flex items-center justify-end gap-2 border-t border-slate-200 bg-white px-4 py-3"><button class="h-9 rounded-md px-4 text-sm font-bold text-slate-600" @click="ruleDialogOpen = false">取消</button><button class="radar-primary h-9 rounded-md px-4 text-sm font-bold text-white disabled:bg-slate-300" :disabled="saving" @click="saveRule">{{ saving ? '保存中' : '保存主题' }}</button></footer>
       </section>
     </div>
   </main>
 </template>
+
+<style scoped>
+.radar-page{background:#f7f7fa;color:#29273e;padding:24px 28px}.radar-page h1{font-size:23px;font-weight:700}.radar-primary{background:#d43278}.radar-primary:hover:not(:disabled){background:#b72c67}.radar-primary:disabled{background:#d7d5dd}.radar-page button:focus-visible,.radar-page select:focus-visible,.radar-page input:focus-visible,.radar-page textarea:focus-visible{outline:2px solid #d43278;outline-offset:2px}.radar-page [class~="bg-violet-50"]{background:#e9fffe;color:#374151}.radar-page [class~="bg-cyan-600"]{background:#25f4ee}.radar-page [class~="border-cyan-500"]{border-color:#d43278}.radar-page [class~="border-cyan-200"]{border-color:#dedde4}.radar-page [class~="border-cyan-500"]{border-color:#d43278}.radar-page [class~="bg-cyan-50"]{background:#e9fffe}.radar-page [class~="bg-slate-950"][class~="text-white"]{background:#d43278}.radar-page [class~="shadow-sm"]{box-shadow:none}@media(max-width:760px){.radar-page{padding:16px 12px}}
+</style>

@@ -127,7 +127,7 @@ class TopicRadarDiscoveryNormalizer
     {
         return match ($platform) {
             'douyin' => ['author.sec_uid', 'author.uid'],
-            'xiaohongshu' => ['user.user_id', 'author.user_id'],
+            'xiaohongshu' => ['user.user_id', 'user.userid', 'author.user_id'],
             'wechat' => ['gh_username', 'gh_id', 'fakeid'],
             default => ['author_external_id'],
         };
@@ -137,7 +137,7 @@ class TopicRadarDiscoveryNormalizer
     {
         return match ($platform) {
             'douyin' => ['video.cover.url_list.0', 'video.origin_cover.url_list.0'],
-            'xiaohongshu' => ['cover.url', 'cover', 'image_list.0.url_default', 'image_list.0.url'],
+            'xiaohongshu' => ['cover.url', 'cover', 'image_list.0.url_default', 'image_list.0.url', 'images_list.0.url_size_large', 'images_list.0.url'],
             'wechat' => ['cover', 'cover_url', 'cdn_url', 'pic_url', 'thumb_url', 'image'],
             default => ['cover_url'],
         };
@@ -147,7 +147,7 @@ class TopicRadarDiscoveryNormalizer
     {
         return match ($platform) {
             'douyin' => ['create_time', 'publish_time'],
-            'xiaohongshu' => ['time', 'create_time', 'publish_time'],
+            'xiaohongshu' => ['time', 'create_time', 'publish_time', 'timestamp'],
             'wechat' => ['publish_time', 'create_time', 'datetime'],
             default => ['published_at'],
         };
@@ -165,8 +165,8 @@ class TopicRadarDiscoveryNormalizer
             'xiaohongshu' => [
                 'likes' => ['liked_count', 'interact_info.liked_count'],
                 'collects' => ['collected_count', 'interact_info.collected_count'],
-                'comments' => ['comment_count', 'interact_info.comment_count'],
-                'shares' => ['share_count', 'interact_info.share_count'],
+                'comments' => ['comment_count', 'comments_count', 'interact_info.comment_count'],
+                'shares' => ['share_count', 'shared_count', 'interact_info.share_count'],
             ],
             'wechat' => [
                 'reads' => ['read_num', 'read_count'],
