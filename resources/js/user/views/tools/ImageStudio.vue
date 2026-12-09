@@ -49,7 +49,7 @@ const imageModel = ref('gpt-image-2.5-flare');
 const imageReference = ref<ReferenceItem | null>(null);
 const selectedWork = ref<ResultItem | null>(null);
 const imageRatio = ref('1:1');
-const imageQuality = ref('medium');
+const imageResolution = ref('1k');
 const videoModel = ref('minimax-h3-comfy');
 const h3Mode = ref<H3Mode>('reference');
 const videoRatio = ref('16:9');
@@ -123,7 +123,7 @@ const recentWorks = computed(() => {
   return results.value
     .filter((item) => {
       const time = new Date(item.createdAt).getTime();
-      return Number.isFinite(time) && time >= cutoff;
+      return item.type === mode.value && Number.isFinite(time) && time >= cutoff;
     })
     .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
 });
@@ -264,10 +264,13 @@ function ratioShapeClass(shape: string) {
 }
 
 function upstreamImageSize(ratio: string) {
-  if (['2:3', '9:16', '4:5', '3:4', '9:21', '1:2'].includes(ratio)) return '1024x1536';
-  if (['3:2', '16:9', '5:4', '4:3', '21:9', '2:1'].includes(ratio)) return '1536x1024';
   if (ratio === 'auto') return 'auto';
-  return '1024x1024';
+  const [widthRatio, heightRatio] = ratio.split(':').map(Number);
+  const longEdge = imageResolution.value === '2k' ? 2048 : (widthRatio === heightRatio ? 1024 : 1536);
+  const scale = longEdge / Math.max(widthRatio, heightRatio);
+  const width = Math.round(widthRatio * scale / 16) * 16;
+  const height = Math.round(heightRatio * scale / 16) * 16;
+  return `${width}x${height}`;
 }
 
 function videoModelConfig() {
@@ -554,7 +557,7 @@ async function generateImage() {
       model: imageModel.value,
       size: upstreamImageSize(imageRatio.value),
       aspect_ratio: imageRatio.value === 'auto' ? undefined : imageRatio.value,
-      quality: imageQuality.value,
+      quality: 'auto',
       response_format: 'url',
       client_request_id: requestId,
       ...(imageReference.value ? { reference_urls: [imageReference.value.dataUrl], reference_mode: 'separate' } : {}),
@@ -892,11 +895,11 @@ watch(results, persistResults, { deep: true });
                 <span v-if="mode === 'video' && videoModel === 'minimax-h3-comfy'" class="rounded bg-amber-50 px-3 py-2 text-xs font-bold text-amber-700">
                   MiniMax H3 依赖云端本地模型服务，如不能使用请联系管理员开机。
                 </span>
-                <select aria-label="图片质量" v-if="mode !== 'video'" v-model="imageQuality" class="h-10 rounded border border-[#102a31]/10 bg-[#eaf2f3] px-3 text-sm font-bold outline-none">
-                  <option value="high">高质量</option>
-                  <option value="medium">中等质量</option>
-                  <option value="low">低消耗</option>
+                <select aria-label="图片分辨率" v-if="mode !== 'video'" v-model="imageResolution" class="h-10 rounded border border-[#102a31]/10 bg-[#eaf2f3] px-3 text-sm font-bold outline-none">
+                  <option value="1k">1K</option>
+                  <option value="2k" :disabled="imageRatio === 'auto'">2K</option>
                 </select>
+                <span v-if="mode === 'image' && imageRatio === 'auto'" class="text-xs text-[#60767b]">选择具体画面比例后可使用 2K</span>
               </div>
 
               <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between xl:justify-end">
@@ -928,6 +931,7 @@ watch(results, persistResults, { deep: true });
               :key="ratio.value"
               class="flex h-14 min-w-[70px] flex-col items-center justify-center gap-1 rounded border px-3 text-xs font-bold transition"
               :class="activeRatio === ratio.value ? 'border-[#d43278] bg-[#fce9f1] text-[#29273e]' : 'border-[#102a31]/10 bg-white text-[#60767b] hover:border-[#087f8c]/45'"
+              :disabled="mode === 'image' && ratio.value === 'auto' && imageResolution === '2k'"
               @click="activeRatio = ratio.value"
             >
               <span class="block border border-current" :class="ratioShapeClass(ratio.shape)"></span>

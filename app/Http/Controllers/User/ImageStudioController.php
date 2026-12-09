@@ -25,7 +25,15 @@ class ImageStudioController extends Controller
         $validated = $request->validate([
             'prompt' => 'required|string|min:5|max:5000',
             'model' => 'nullable|string|max:80',
-            'size' => 'nullable|in:1024x1024,1024x1536,1536x1024,auto',
+            'size' => ['nullable', 'string', function ($attribute, $value, $fail) {
+                if ($value === 'auto') return;
+                if (!preg_match('/^(\d{2,4})x(\d{2,4})$/', $value, $matches)) return $fail('不支持的图片尺寸');
+                $width = (int) $matches[1]; $height = (int) $matches[2];
+                if ($width % 16 || $height % 16 || min($width, $height) < 1 || max($width, $height) > 3840
+                    || max($width, $height) / min($width, $height) > 3 || $width * $height < 655360 || $width * $height > 8294400) {
+                    $fail('不支持的图片尺寸');
+                }
+            }],
             'quality' => 'nullable|string|max:50',
             'style' => 'nullable|string|max:50',
             'background' => 'nullable|string|max:50',
@@ -176,7 +184,7 @@ class ImageStudioController extends Controller
                     if (str_starts_with($imageUrl, 'data:image/')) {
                         $imageUrl = $this->storeImageBytes($this->readGeneratedImageBytes($imageUrl));
                     }
-                    if (! empty($validated['aspect_ratio'])) {
+                    if (! $selectedModel && ! empty($validated['aspect_ratio'])) {
                         try {
                             $imageUrl = $this->storeImageBytes(
                                 app(StoryboardImageNormalizer::class)->normalize(
@@ -203,7 +211,7 @@ class ImageStudioController extends Controller
 
                 if (!empty($item['b64_json'])) {
                     $binary = base64_decode((string) $item['b64_json'], true);
-                    if (is_string($binary) && $binary !== '' && ! empty($validated['aspect_ratio'])) {
+                    if (is_string($binary) && $binary !== '' && ! $selectedModel && ! empty($validated['aspect_ratio'])) {
                         $binary = app(StoryboardImageNormalizer::class)->normalize(
                             $binary,
                             (string) $validated['aspect_ratio']
