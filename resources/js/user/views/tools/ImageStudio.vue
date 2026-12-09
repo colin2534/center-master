@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+<script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   Download,
@@ -683,32 +683,34 @@ watch(results, persistResults, { deep: true });
 </script>
 
 <template>
-  <div class="min-h-screen overflow-x-hidden bg-[#f3f8f9] px-4 py-6 text-[#102a31] md:px-8 md:py-8">
-    <div class="mx-auto w-full max-w-[1480px]">
-      <header class="mb-6 text-center">
+  <div class="image-studio min-h-screen overflow-x-hidden px-4 py-6 text-[#29273e] md:px-8 md:py-8">
+    <div class="studio-layout mx-auto w-full max-w-[1480px]">
+      <header class="studio-header mb-6">
         <div class="text-xs font-bold text-[#087f8c]">AI+新媒体</div>
-        <h1 class="mt-2 text-[28px] font-black">图片视频生成</h1>
+        <h1 class="mt-2 text-[23px] font-bold">图片视频生成</h1>
         <p class="mt-2 text-sm text-[#60767b]">适合单张图片或单片段视频快速试做；完整 SOP 仍从视频工作台进入。</p>
       </header>
 
-      <div class="mx-auto mb-4 flex w-fit rounded-md border border-[#102a31]/10 bg-white p-1 shadow-sm">
+      <div class="studio-tabs mb-4 flex w-fit rounded-md border border-[#102a31]/10 bg-white p-1">
         <button
           class="flex min-w-28 items-center justify-center gap-2 rounded px-5 py-2 text-sm font-bold transition"
-          :class="mode === 'video' ? 'bg-[#102a31] text-white' : 'text-[#60767b]'"
+          :class="mode === 'video' ? 'bg-[#d43278] text-white' : 'text-[#60767b]'"
+          :aria-pressed="mode === 'video'"
           @click="switchMode('video')"
         >
           <Film :size="16" />视频生成
         </button>
         <button
           class="flex min-w-28 items-center justify-center gap-2 rounded px-5 py-2 text-sm font-bold transition"
-          :class="mode === 'image' ? 'bg-[#102a31] text-white' : 'text-[#60767b]'"
+          :class="mode === 'image' ? 'bg-[#d43278] text-white' : 'text-[#60767b]'"
+          :aria-pressed="mode === 'image'"
           @click="switchMode('image')"
         >
           <ImageIcon :size="16" />图片生成
         </button>
       </div>
 
-      <section class="border border-[#102a31]/10 bg-white shadow-sm">
+      <section class="studio-editor border border-[#102a31]/10 bg-white">
         <div class="grid min-h-[250px] lg:grid-cols-[300px_1fr]">
           <aside class="border-b border-[#102a31]/10 p-5 lg:border-b-0 lg:border-r">
             <div class="text-xs font-black text-[#60767b]">上传内容</div>
@@ -719,7 +721,7 @@ watch(results, persistResults, { deep: true });
                   v-for="item in h3Modes"
                   :key="item.value"
                   class="rounded border px-2 py-2 text-center text-xs font-black transition"
-                  :class="h3Mode === item.value ? 'border-[#087f8c] bg-[#d9f0f2] text-[#087f8c]' : 'border-[#102a31]/10 bg-white text-[#60767b]'"
+                  :class="h3Mode === item.value ? 'border-[#d43278] bg-[#fce9f1] text-[#29273e]' : 'border-[#102a31]/10 bg-white text-[#60767b]'"
                   @click="h3Mode = item.value"
                 >
                   {{ item.label }}
@@ -790,9 +792,10 @@ watch(results, persistResults, { deep: true });
                 <div class="min-h-36" :style="{ transform: `translateY(-${promptScrollTop}px)` }" v-html="highlightedPrompt"></div>
               </div>
               <textarea
+                aria-label="生成提示词"
                 ref="promptTextarea"
                 :value="prompt"
-                class="relative z-10 min-h-36 w-full resize-none border-0 bg-transparent text-base leading-7 text-transparent caret-[#087f8c] outline-none placeholder:text-[#60767b]/55"
+                class="relative z-10 min-h-36 w-full resize-none border-0 bg-transparent text-base leading-7 text-transparent caret-[#d43278] outline-none placeholder:text-[#60767b]/55"
                 :placeholder="promptPlaceholder()"
                 maxlength="8000"
                 spellcheck="false"
@@ -840,18 +843,18 @@ watch(results, persistResults, { deep: true });
 
             <div class="mt-4 flex flex-col gap-3 border-t border-[#102a31]/10 pt-4 xl:flex-row xl:items-center xl:justify-between">
               <div class="flex flex-wrap items-center gap-2">
-                <select v-if="mode === 'video'" v-model="videoModel" class="h-10 rounded border border-[#102a31]/10 bg-[#eaf2f3] px-3 text-sm font-bold outline-none">
+                <select aria-label="视频模型" v-if="mode === 'video'" v-model="videoModel" class="h-10 rounded border border-[#102a31]/10 bg-[#eaf2f3] px-3 text-sm font-bold outline-none">
                   <option v-for="item in videoModels" :key="item.value" :value="item.value" :disabled="item.disabled">
                     {{ item.label }}
                   </option>
                 </select>
-                <select v-else v-model="imageModel" class="h-10 rounded border border-[#102a31]/10 bg-[#eaf2f3] px-3 text-sm font-bold outline-none">
+                <select aria-label="图片模型" v-else v-model="imageModel" class="h-10 rounded border border-[#102a31]/10 bg-[#eaf2f3] px-3 text-sm font-bold outline-none">
                   <option value="gpt-image-2">GPT Image 2（ToAPIs）</option>
                 </select>
-                <select v-if="mode === 'video'" v-model="videoResolution" class="h-10 rounded border border-[#102a31]/10 bg-[#eaf2f3] px-3 text-sm font-bold outline-none">
+                <select aria-label="视频分辨率" v-if="mode === 'video'" v-model="videoResolution" class="h-10 rounded border border-[#102a31]/10 bg-[#eaf2f3] px-3 text-sm font-bold outline-none">
                   <option value="1080p">2K 高清输出</option>
                 </select>
-                <select v-if="mode === 'video'" v-model.number="videoDuration" class="h-10 rounded border border-[#102a31]/10 bg-[#eaf2f3] px-3 text-sm font-bold outline-none">
+                <select aria-label="视频时长" v-if="mode === 'video'" v-model.number="videoDuration" class="h-10 rounded border border-[#102a31]/10 bg-[#eaf2f3] px-3 text-sm font-bold outline-none">
                   <option v-for="duration in selectedVideoModel.durationOptions" :key="duration" :value="duration">
                     {{ duration }} 秒
                   </option>
@@ -859,7 +862,7 @@ watch(results, persistResults, { deep: true });
                 <span v-if="mode === 'video' && videoModel === 'minimax-h3-comfy'" class="rounded bg-amber-50 px-3 py-2 text-xs font-bold text-amber-700">
                   MiniMax H3 依赖云端本地模型服务，如不能使用请联系管理员开机。
                 </span>
-                <select v-if="mode !== 'video'" v-model="imageQuality" class="h-10 rounded border border-[#102a31]/10 bg-[#eaf2f3] px-3 text-sm font-bold outline-none">
+                <select aria-label="图片质量" v-if="mode !== 'video'" v-model="imageQuality" class="h-10 rounded border border-[#102a31]/10 bg-[#eaf2f3] px-3 text-sm font-bold outline-none">
                   <option value="high">高质量</option>
                   <option value="medium">中等质量</option>
                   <option value="low">低消耗</option>
@@ -869,12 +872,12 @@ watch(results, persistResults, { deep: true });
               <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between xl:justify-end">
                 <div class="flex items-center justify-between gap-4 sm:justify-start">
                   <span class="text-xs text-[#60767b]">{{ prompt.length }}/8000</span>
-                  <span v-if="mode === 'video'" class="text-xs font-bold text-[#60767b]">
+                  <span v-if="mode === 'video'" class="whitespace-nowrap text-xs font-bold text-[#60767b]">
                     {{ videoDuration }} 秒 · 预计 {{ videoCost.toFixed(2) }} 元
                   </span>
                 </div>
                 <button
-                  class="inline-flex h-10 w-full items-center justify-center gap-2 rounded bg-[#087f8c] px-5 text-sm font-black text-white transition hover:bg-[#066c77] disabled:cursor-not-allowed disabled:bg-[#60767b]/30 sm:w-auto"
+                  class="inline-flex h-10 w-full items-center justify-center gap-2 rounded bg-[#d43278] px-5 text-sm font-bold text-white transition hover:bg-[#b72c67] disabled:cursor-not-allowed disabled:bg-[#60767b]/30 sm:w-auto"
                   :disabled="!canGenerate"
                   @click="generate"
                 >
@@ -894,7 +897,7 @@ watch(results, persistResults, { deep: true });
               v-for="ratio in activeRatios"
               :key="ratio.value"
               class="flex h-14 min-w-[70px] flex-col items-center justify-center gap-1 rounded border px-3 text-xs font-bold transition"
-              :class="activeRatio === ratio.value ? 'border-[#087f8c] bg-[#d9f0f2] text-[#087f8c]' : 'border-[#102a31]/10 bg-white text-[#60767b] hover:border-[#087f8c]/45'"
+              :class="activeRatio === ratio.value ? 'border-[#d43278] bg-[#fce9f1] text-[#29273e]' : 'border-[#102a31]/10 bg-white text-[#60767b] hover:border-[#087f8c]/45'"
               @click="activeRatio = ratio.value"
             >
               <span class="block border border-current" :class="ratioShapeClass(ratio.shape)"></span>
@@ -931,7 +934,7 @@ watch(results, persistResults, { deep: true });
                 <div class="mt-1 truncate text-xs text-[#60767b]">{{ item.prompt }}</div>
                 <div v-if="item.requestId" class="mt-1 truncate font-mono text-[10px] text-[#60767b]">{{ item.requestId }}</div>
               </div>
-              <button class="flex h-9 w-9 shrink-0 items-center justify-center rounded border border-[#102a31]/10" title="下载" @click="downloadResult(item)">
+              <button class="flex h-9 w-9 shrink-0 items-center justify-center rounded border border-[#102a31]/10" title="下载" aria-label="下载作品" @click="downloadResult(item)">
                 <Download :size="16" />
               </button>
             </div>
@@ -943,3 +946,31 @@ watch(results, persistResults, { deep: true });
 </template>
 
 
+
+<style scoped>
+.image-studio { background:#f7f7fa; padding:24px 28px; }
+.studio-layout { max-width:none; }
+.studio-header { margin-bottom:18px; }
+.studio-header h1 { margin-top:5px; line-height:1.3; }
+.studio-header p { margin-top:5px; color:#777387; }
+.studio-tabs { border-color:#e5e4ea; box-shadow:none; }
+.studio-tabs button { min-width:112px; border-radius:5px; }
+.studio-editor { border-color:#e5e4ea; border-radius:8px; overflow:hidden; }
+.studio-editor aside { border-color:#ecebf0; }
+.studio-editor select { background:#f8f7fa; border-color:#dedde4; color:#29273e; font-weight:500; max-width:100%; }
+.studio-editor button[class*="bg-[#d43278]"] { flex-shrink:0; white-space:nowrap; }
+.studio-editor button:focus-visible,.studio-editor select:focus-visible,.studio-tabs button:focus-visible { outline:2px solid #d43278; outline-offset:2px; }
+.studio-editor label:focus-within { outline:2px solid #d43278; outline-offset:2px; }
+.studio-editor [class*="bg-[#eaf2f3]"] { background-color:#f2fafa; }
+.studio-editor [class*="bg-[#d9f0f2]"] { background-color:#e9fffe; }
+.image-studio [class*="text-[#087f8c]"] { color:#374151; }
+.image-studio article { border-radius:8px; border-color:#e5e4ea; }
+@media (max-width: 760px) {
+  .image-studio { padding:16px 12px; }
+  .studio-tabs { width:100%; }
+  .studio-tabs button { flex:1; min-width:0; }
+  .studio-editor aside,.studio-editor .flex.min-w-0 { padding:16px; }
+  .studio-editor select { flex:1 1 130px; min-width:0; }
+}
+@media (prefers-reduced-motion: reduce) { .image-studio * { transition-duration:0.01ms !important; animation-duration:0.01ms !important; } }
+</style>
