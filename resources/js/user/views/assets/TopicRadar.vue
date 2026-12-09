@@ -404,6 +404,7 @@ onBeforeUnmount(stopPolling);
             :class="step.status === 'failed' ? 'border-rose-200 bg-rose-50 text-rose-700' : step.status === 'completed' ? 'border-emerald-200 bg-emerald-50 text-emerald-700' : 'border-slate-200 text-slate-500'"
           :title="step.error || ''">{{ stepName(step.step_key) }} · {{ runStatus(step.status) }}<template v-if="step.status === 'completed'"> {{ step.output_count }}</template></span>
         </div>
+        <p v-for="step in (run.steps || []).filter(item => item.error)" :key="`${step.step_key}-error`" class="mt-2 text-xs text-rose-700">{{ stepName(step.step_key) }}：{{ step.error }}</p>
       </div>
     </section>
 

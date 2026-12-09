@@ -5,6 +5,7 @@ namespace App\Services\TopicRadar;
 use App\Models\TopicRadarKeyword;
 use App\Models\TopicRadarRule;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 
@@ -122,7 +123,8 @@ class TikHubTopicRadarDiscoveryProvider implements TopicRadarDiscoveryProvider
             $request = Http::acceptJson()
                 ->withToken((string) config('services.tikhub.api_key'))
                 ->timeout((int) config('topic_radar.discovery.request_timeout', 35))
-                ->retry(max(1, (int) config('topic_radar.discovery.request_retries', 1) + 1), (int) config('topic_radar.discovery.retry_sleep_ms', 400), throw: false);
+                ->retry(max(1, (int) config('topic_radar.discovery.request_retries', 1) + 1), (int) config('topic_radar.discovery.retry_sleep_ms', 400),
+                    static fn ($exception) => $exception instanceof ConnectionException || ($exception instanceof RequestException && $exception->response->serverError()), throw: false);
             $response = $method === 'get'
                 ? $request->get($this->url($path), $data)
                 : $request->post($this->url($path), $data);
@@ -131,6 +133,7 @@ class TikHubTopicRadarDiscoveryProvider implements TopicRadarDiscoveryProvider
         }
 
         $body = $response->json() ?: [];
+        if ($response->status() === 402 || (int) data_get($body, 'detail.code', $body['code'] ?? 0) === 402) throw new TopicRadarBalanceException();
         if ($response->successful() && (int) ($body['code'] ?? 200) === 200) {
             return $body;
         }

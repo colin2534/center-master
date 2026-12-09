@@ -446,6 +446,7 @@ class TopicRadarService
         $requestCount = 0;
         $discoveries = [];
         $searchErrors = 0;
+        $balanceExhausted = false;
         $expanded = [];
 
         try {
@@ -463,6 +464,10 @@ class TopicRadarService
                     $requestCount++;
                     try {
                         $result = $this->activeDiscoveryProvider->search($rule, $keyword, $source);
+                    } catch (\App\Services\TopicRadar\TopicRadarBalanceException) {
+                        $searchErrors++;
+                        $balanceExhausted = true;
+                        break;
                     } catch (Throwable) {
                         $searchErrors++;
                         continue;
@@ -490,10 +495,10 @@ class TopicRadarService
 
             $costPerRequest = (float) config("topic_radar.discovery.costs.{$source}", 0);
             $step->forceFill([
-                'status' => $searchErrors === $requestCount && $requestCount > 0 ? 'failed' : 'completed',
+                'status' => $balanceExhausted || ($searchErrors === $requestCount && $requestCount > 0) ? 'failed' : 'completed',
                 'output_count' => count($discoveries),
                 'error_count' => $searchErrors,
-                'error_message' => $searchErrors > 0 ? '部分关键词搜索失败，已保留成功结果。' : null,
+                'error_message' => $balanceExhausted ? \App\Services\TopicRadar\TopicRadarBalanceException::MESSAGE : ($searchErrors > 0 ? '部分关键词搜索失败，已保留成功结果。' : null),
                 'cost' => round($requestCount * $costPerRequest, 6),
                 'metadata' => [
                     'request_count' => $requestCount,
@@ -668,9 +673,11 @@ class TopicRadarService
             return null;
         }
 
+        if ($step->error_message === \App\Services\TopicRadar\TopicRadarBalanceException::MESSAGE) return $step->error_message;
+
         return array_key_exists($step->step_key, self::SOURCE_STEPS)
-            ? 'This source is temporarily unavailable.'
-            : 'This processing step could not be completed.';
+            ? '该来源暂时不可用，请稍后重试。'
+            : '该处理步骤未完成，请稍后重试。';
     }
 
     private function legacyCandidates(TopicRadarRule $rule): array

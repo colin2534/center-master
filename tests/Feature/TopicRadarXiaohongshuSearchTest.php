@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\TopicRadarKeyword;
 use App\Models\TopicRadarRule;
 use App\Services\TopicRadar\TikHubTopicRadarDiscoveryProvider;
+use App\Services\TopicRadar\TopicRadarBalanceException;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -29,5 +30,20 @@ class TopicRadarXiaohongshuSearchTest extends TestCase
         $this->assertSame(12, $items[0]['metrics']['comments']);
         $this->assertSame(3, $items[0]['metrics']['shares']);
         $this->assertStringContainsString('/explore/note123?xsec_token=safe-token', $items[0]['url']);
+    }
+
+    public function test_insufficient_balance_is_reported_without_retrying(): void
+    {
+        config()->set('services.tikhub.api_key', 'test-key');
+        config()->set('services.tikhub.base_url', 'https://tikhub.test');
+        config()->set('topic_radar.discovery.request_retries', 2);
+        Http::fake(['tikhub.test/*' => Http::response(['detail' => ['code' => 402]], 402)]);
+        try {
+            app(TikHubTopicRadarDiscoveryProvider::class)->search(new TopicRadarRule(['lookback_days' => 30]), new TopicRadarKeyword(['keyword' => '升学']), 'xiaohongshu');
+            $this->fail('Expected insufficient balance error.');
+        } catch (TopicRadarBalanceException $error) {
+            $this->assertSame(TopicRadarBalanceException::MESSAGE, $error->getMessage());
+        }
+        Http::assertSentCount(1);
     }
 }
