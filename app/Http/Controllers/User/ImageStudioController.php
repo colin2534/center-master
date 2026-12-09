@@ -170,6 +170,9 @@ class ImageStudioController extends Controller
             foreach (($data['data'] ?? []) as $item) {
                 if (!empty($item['url'])) {
                     $imageUrl = (string) $item['url'];
+                    if (str_starts_with($imageUrl, 'data:image/')) {
+                        $imageUrl = $this->storeImageBytes($this->readGeneratedImageBytes($imageUrl));
+                    }
                     if (! empty($validated['aspect_ratio'])) {
                         try {
                             $imageUrl = $this->storeImageBytes(
@@ -352,17 +355,23 @@ class ImageStudioController extends Controller
         return response()->json([
             'code' => 200,
             'msg' => 'success',
-            'data' => $tasks->map(fn (ImageGenerationTask $task) => [
+            'data' => $tasks->map(function (ImageGenerationTask $task) {
+                $images = $this->normalizeImageItems($task->images ?? []);
+                if ($images !== ($task->images ?? [])) {
+                    $task->update(['images' => $images]);
+                }
+                return [
                 'client_request_id' => $task->public_id,
                 'status' => $task->status,
                 'model' => $task->model,
-                'images' => $this->normalizeImageItems($task->images ?? []),
+                'images' => $images,
                 'request_id' => $task->gateway_request_id,
                 'billed_amount' => (float) $task->billed_amount,
                 'error_message' => $task->error_message,
                 'created_at' => $task->created_at?->toDateTimeString(),
                 'updated_at' => $task->updated_at?->toDateTimeString(),
-            ])->values(),
+                ];
+            })->values(),
         ]);
     }
 
@@ -520,6 +529,11 @@ class ImageStudioController extends Controller
             ->filter(fn ($item) => is_array($item))
             ->map(function (array $item) {
                 $url = (string) ($item['url'] ?? '');
+                $dataOffset = strpos($url, 'data:image/');
+                if ($dataOffset !== false) {
+                    $url = $this->storeImageBytes($this->readGeneratedImageBytes(substr($url, $dataOffset)));
+                    $item['path'] = $this->localImagePath($url);
+                }
                 $path = (string) ($item['path'] ?? $this->localImagePath($url));
                 if ($url !== '') {
                     $item['url'] = $this->absoluteImageUrl($url);

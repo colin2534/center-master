@@ -205,7 +205,12 @@ function pruneRecent(items: ResultItem[]) {
 }
 
 function persistResults() {
-  localStorage.setItem(historyStorageKey, JSON.stringify(pruneRecent(results.value)));
+  const cacheable = pruneRecent(results.value).filter(item => item.url.length < 8192 && !item.url.includes('data:image/'));
+  try {
+    localStorage.setItem(historyStorageKey, JSON.stringify(cacheable));
+  } catch {
+    // 作品仍保留在当前页面；图片历史由服务器提供。
+  }
 }
 
 function loadLocalResults() {
@@ -675,7 +680,8 @@ async function generate() {
     if (mode.value === 'image') await generateImage();
     else await generateVideo();
   } catch (e: any) {
-    error.value = withH3Hint(e?.message || '生成失败，请稍后重试');
+    const message = e?.message || '生成失败，请稍后重试';
+    error.value = mode.value === 'video' ? withH3Hint(message) : message;
   } finally {
     loading.value = false;
   }
@@ -702,9 +708,7 @@ watch(results, persistResults, { deep: true });
   <div class="image-studio min-h-screen overflow-x-hidden px-4 py-6 text-[#29273e] md:px-8 md:py-8">
     <div class="studio-layout mx-auto w-full max-w-[1480px]">
       <header class="studio-header mb-6">
-        <div class="text-xs font-bold text-[#087f8c]">AI+新媒体</div>
         <h1 class="mt-2 text-[23px] font-bold">图片视频生成</h1>
-        <p class="mt-2 text-sm text-[#60767b]">适合单张图片或单片段视频快速试做；完整 SOP 仍从视频工作台进入。</p>
       </header>
 
       <div class="studio-tabs mb-4 flex w-fit rounded-md border border-[#102a31]/10 bg-white p-1">
@@ -973,7 +977,7 @@ watch(results, persistResults, { deep: true });
 .studio-header { margin-bottom:18px; text-align:center; }
 .studio-header h1 { margin-top:5px; line-height:1.3; }
 .studio-header p { margin-top:5px; color:#777387; }
-.studio-tabs { border-color:#e5e4ea; box-shadow:none; }
+.studio-tabs { margin-left:auto; margin-right:auto; border-color:#e5e4ea; box-shadow:none; }
 .studio-tabs button { min-width:112px; border-radius:5px; }
 .studio-editor { border-color:#e5e4ea; border-radius:8px; overflow:hidden; }
 .studio-editor aside { border-color:#ecebf0; }
