@@ -232,6 +232,7 @@ class ImageStudioController extends Controller
                 }
             }
 
+            $images = $this->withoutReferenceImages($images, $task->reference_images ?? []);
             if (count($images) === 0) {
                 $task->update([
                     'status' => 'failed',
@@ -368,10 +369,11 @@ class ImageStudioController extends Controller
             'code' => 200,
             'msg' => 'success',
             'data' => $tasks->map(function (ImageGenerationTask $task) {
-                $images = $this->normalizeImageItems($task->images ?? []);
-                if ($images !== ($task->images ?? [])) {
-                    $task->update(['images' => $images]);
+                $normalizedImages = $this->normalizeImageItems($task->images ?? []);
+                if ($normalizedImages !== ($task->images ?? [])) {
+                    $task->update(['images' => $normalizedImages]);
                 }
+                $images = $this->withoutReferenceImages($normalizedImages, $task->reference_images ?? []);
                 return [
                 'client_request_id' => $task->public_id,
                 'status' => $task->status,
@@ -404,7 +406,7 @@ class ImageStudioController extends Controller
             'data' => [
                 'client_request_id' => $task->public_id,
                 'status' => $task->status,
-                'images' => $this->normalizeImageItems($task->images ?? []),
+                'images' => $this->withoutReferenceImages($this->normalizeImageItems($task->images ?? []), $task->reference_images ?? []),
                 'request_id' => $task->gateway_request_id,
                 'billed_amount' => (float) $task->billed_amount,
                 'updated_at' => $task->updated_at?->toDateTimeString(),
@@ -535,6 +537,66 @@ class ImageStudioController extends Controller
         }
 
         return $response->body();
+    }
+
+    private function withoutReferenceImages(array $images, array $references): array
+    {
+        if ($references === [] || $images === []) return $images;
+
+        $hashes = [];
+        $referenceBytes = [];
+        foreach ($references as $reference) {
+            try {
+                $bytes = $this->readGeneratedImageBytes((string) $reference);
+                $hashes[] = hash('sha256', $bytes);
+                $referenceBytes[] = $bytes;
+            } catch (Throwable) {
+                // Keep results when the reference cannot be verified.
+            }
+        }
+        if ($hashes === []) return $images;
+
+        return array_values(array_filter($images, function ($image) use ($hashes, $referenceBytes) {
+            try {
+                $url = (string) ($image['url'] ?? '');
+                if ($this->localImagePath($url) !== '' || str_starts_with($url, 'data:')) {
+                    $bytes = $this->readGeneratedImageBytes($url);
+                } else {
+                    $response = Http::connectTimeout(2)->timeout(4)->get($url);
+                    if (! $response->successful() || $response->body() === '') return true;
+                    $bytes = $response->body();
+                }
+                if (in_array(hash('sha256', $bytes), $hashes, true)) return false;
+                foreach ($referenceBytes as $reference) {
+                    if ($this->sameReferenceImage($reference, $bytes)) return false;
+                }
+                return true;
+            } catch (Throwable) {
+                return true;
+            }
+        }));
+    }
+
+    private function sameReferenceImage(string $reference, string $candidate): bool
+    {
+        if (! function_exists('imagecreatefromstring')) return false;
+        $a = @imagecreatefromstring($reference);
+        $b = @imagecreatefromstring($candidate);
+        if (! $a || ! $b) return false;
+        $smallA = imagecreatetruecolor(64, 64);
+        $smallB = imagecreatetruecolor(64, 64);
+        imagecopyresampled($smallA, $a, 0, 0, 0, 0, 64, 64, imagesx($a), imagesy($a));
+        imagecopyresampled($smallB, $b, 0, 0, 0, 0, 64, 64, imagesx($b), imagesy($b));
+        $difference = 0;
+        for ($x = 0; $x < 64; $x++) {
+            for ($y = 0; $y < 64; $y++) {
+                $p = imagecolorat($smallA, $x, $y);
+                $q = imagecolorat($smallB, $x, $y);
+                $difference += abs((($p >> 16) & 255) - (($q >> 16) & 255))
+                    + abs((($p >> 8) & 255) - (($q >> 8) & 255)) + abs(($p & 255) - ($q & 255));
+            }
+        }
+        return $difference / (64 * 64 * 3) <= 3;
     }
 
     private function normalizeImageItems(array $images): array

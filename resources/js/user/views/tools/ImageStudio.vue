@@ -245,7 +245,8 @@ async function loadServerImageHistory() {
         });
       }
     }
-    results.value = pruneRecent([...items, ...results.value]);
+    const serverTasks = new Set((data.data || []).map((task: { client_request_id?: string }) => task.client_request_id).filter(Boolean));
+    results.value = pruneRecent([...items, ...results.value.filter(item => item.type !== 'image' || !item.requestId || !serverTasks.has(item.requestId))]);
     persistResults();
   } catch {
     // 历史记录加载失败不影响生成主流程。
