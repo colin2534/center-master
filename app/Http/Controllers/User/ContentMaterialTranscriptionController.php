@@ -29,7 +29,7 @@ class ContentMaterialTranscriptionController extends Controller
 
         try {
             $userId = (int) $request->user('web')->id;
-            app(ContentMaterialBillingService::class)->ensureBalance($userId, ContentMaterialBillingService::TRANSCRIPTION_FEE);
+            if (!config('app.internal_brand') || $material->source_method !== 'link') app(ContentMaterialBillingService::class)->ensureBalance($userId, ContentMaterialBillingService::TRANSCRIPTION_FEE);
             $material->forceFill(['transcription_status' => 'pending', 'transcription_error' => null])->save();
             app(BackgroundArtisan::class)->run('content-materials:prepare-media', [(string) $material->id, (string) $userId, '--transcribe']);
         } catch (RunException|RuntimeException $e) {

@@ -31,8 +31,10 @@ class TranscribeContentMaterial
 
         try {
             $completed = $transcription->submit($material);
-            $billing->ensureBalance($this->userId, ContentMaterialBillingService::TRANSCRIPTION_FEE);
-            $billing->chargeTranscription($this->userId, (int) $completed->id);
+            if (!config('app.internal_brand') || $completed->source_method !== 'link') {
+                $billing->ensureBalance($this->userId, ContentMaterialBillingService::TRANSCRIPTION_FEE);
+                $billing->chargeTranscription($this->userId, (int) $completed->id);
+            }
         } catch (\Throwable $exception) {
             $material->refresh();
             if ($material->transcription_status !== 'failed' || blank($material->transcription_error)) {

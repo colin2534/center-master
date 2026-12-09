@@ -20,7 +20,7 @@ class MaterialTranscriptionService
             @set_time_limit(0);
         }
 
-        \App\Models\AiApiIntegration::requireDefault('asr');
+        $integration = \App\Models\AiApiIntegration::requireDefault('asr');
 
         $workDir = storage_path('app/transcription-tmp');
         if (!is_dir($workDir) && !mkdir($workDir, 0775, true) && !is_dir($workDir)) {
@@ -38,7 +38,7 @@ class MaterialTranscriptionService
 
         try {
             if (!$this->extractRemoteVideoAudio($material, $audio)) {
-                if (!$this->downloadSourceAudio($material, $audio)) {
+                if ($material->source_method === 'link' || !$this->downloadSourceAudio($material, $audio)) {
                     if (!$this->mediaCache->isCached($material)) {
                         $this->mediaCache->cache($material);
                         $material = $material->fresh();
@@ -58,7 +58,9 @@ class MaterialTranscriptionService
                 }
             }
 
-            $data = app(\App\Services\Audio\AliyunAsrService::class)->transcribeFile($audio);
+            $data = $material->source_method === 'link' && $integration->model === 'qwen-audio-3.1-asr-flash'
+                ? app(SegmentedMaterialAsr::class)->transcribe($material, $audio)
+                : app(\App\Services\Audio\AliyunAsrService::class)->transcribeFile($audio);
             $text = trim((string) ($data['text'] ?? ''));
             if ($text === '') {
                 throw new RuntimeException('未识别到可用口播内容，请检查原视频后重试。');
@@ -73,6 +75,7 @@ class MaterialTranscriptionService
             $material->forceFill([
                 'transcription_status' => 'completed',
                 'transcription_error' => null,
+                'transcription_progress' => null,
                 'transcript' => $text,
                 'cleaned_text' => $text,
                 'transcript_segments' => $segments,

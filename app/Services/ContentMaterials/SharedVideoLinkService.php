@@ -33,7 +33,7 @@ class SharedVideoLinkService
         }
 
         $platform = $this->platform($url);
-        $this->billing->ensureBalance(
+        if (!config('app.internal_brand')) $this->billing->ensureBalance(
             $userId,
             ContentMaterialBillingService::MATERIAL_SYNC_FEE + ContentMaterialBillingService::TRANSCRIPTION_FEE,
         );
@@ -43,6 +43,7 @@ class SharedVideoLinkService
         $mediaUrl = $platform === 'douyin'
             ? $this->douyinMediaUrlSelector->select($item)
             : $this->value($item, $this->mediaPaths($platform));
+        if (!$mediaUrl) $mediaUrl = $this->playbackUrl($item['video'] ?? $item);
         $mediaUrl = is_string($mediaUrl) ? trim($mediaUrl) : '';
 
         if ($mediaUrl === '') {
@@ -87,7 +88,7 @@ class SharedVideoLinkService
             return ['material' => $material->fresh(), 'reused' => true];
         }
 
-        $this->billing->chargeLinkExtraction($userId, (int) $material->id);
+        if (!config('app.internal_brand')) $this->billing->chargeLinkExtraction($userId, (int) $material->id);
 
         return ['material' => $material->fresh(), 'reused' => false];
     }
@@ -100,9 +101,13 @@ class SharedVideoLinkService
 
         [$path, $query] = match ($platform) {
             'douyin' => ['/api/v1/hybrid/video_data', ['url' => $url]],
-            'tiktok' => ['/api/v1/tiktok/app/v3/fetch_one_video_by_share_url', ['share_url' => $url]],
+            'tiktok' => ['/api/v1/hybrid/video_data', ['url' => $url]],
             'xiaohongshu' => ['/api/v1/xiaohongshu/app_v2/get_video_note_detail', ['share_text' => $url]],
-            'kuaishou' => ['/api/v1/kuaishou/web/fetch_one_video_by_url', ['url' => $url]],
+            'kuaishou' => ['/api/v1/kuaishou/app/fetch_one_video_by_url', ['share_text' => $url]],
+            'bilibili' => ['/api/v1/bilibili/web/fetch_video_play_info', ['url' => $url]],
+            'youtube' => ['/api/v1/youtube/web_v2/get_video_streams_v2', ['video_url' => $url]],
+            'instagram' => ['/api/v1/instagram/v1/fetch_post_by_url', ['post_url' => $url]],
+            'twitter' => ['/api/v1/twitter/web/fetch_tweet_detail', ['tweet_id' => $this->tweetId($url)]],
             default => throw new RuntimeException('当前链接平台暂不支持自动解析。'),
         };
 
@@ -128,8 +133,9 @@ class SharedVideoLinkService
     private function contentItem(array $payload): array
     {
         $item = $payload;
-        for ($i = 0; $i < 4; $i++) {
-            foreach (['data', 'aweme_detail', 'note', 'item', 'photo'] as $key) {
+        for ($i = 0; $i < 10; $i++) {
+            if (array_is_list($item)) { $item = $item[0] ?? []; continue; }
+            foreach (['data', 'aweme_detail', 'item', 'note_list', 'notes', 'items', 'note', 'visionVideoDetail', 'photo', 'tweet', 'result'] as $key) {
                 if (is_array($item[$key] ?? null) && !array_is_list($item[$key])) {
                     $item = $item[$key];
                     continue 2;
@@ -167,15 +173,45 @@ class SharedVideoLinkService
     private function platform(string $url): string
     {
         $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+        $parts = parse_url($url);
+        if (!$host || !in_array($parts['scheme'] ?? '', ['https', 'http'], true) || isset($parts['user']) || isset($parts['pass']) || isset($parts['port'])) {
+            throw new RuntimeException('请使用有效的视频分享链接。');
+        }
+        $isHost = fn (string $domain) => $host === $domain || str_ends_with($host, '.'.$domain);
 
         return match (true) {
-            str_contains($host, 'douyin.com') => 'douyin',
-            str_contains($host, 'xiaohongshu.com'), str_contains($host, 'xhslink.com') => 'xiaohongshu',
-            str_contains($host, 'kuaishou.com') => 'kuaishou',
-            str_contains($host, 'tiktok.com') => 'tiktok',
+            $isHost('douyin.com') => 'douyin',
+            $isHost('xiaohongshu.com'), $isHost('xhslink.com'), $isHost('xhslink.cn') => 'xiaohongshu',
+            $isHost('kuaishou.com'), $isHost('gifshow.com') => 'kuaishou',
+            $isHost('tiktok.com') => 'tiktok',
+            $isHost('bilibili.com'), $isHost('b23.tv') => 'bilibili',
+            $isHost('youtube.com'), $isHost('youtu.be') => 'youtube',
+            $isHost('instagram.com') => 'instagram',
+            $isHost('x.com'), $isHost('twitter.com') => 'twitter',
             preg_match('/\.(mp4|mov|webm|m3u8)$/i', (string) parse_url($url, PHP_URL_PATH)) === 1 => 'manual',
-            default => throw new RuntimeException('首版支持抖音、小红书、快手、TikTok和直接视频地址。'),
+            default => throw new RuntimeException('支持抖音、TikTok、小红书、快手、B站、YouTube、Instagram和X。'),
         };
+    }
+
+    private function tweetId(string $url): string
+    {
+        if (!preg_match('~/status/(\d+)~', (string) parse_url($url, PHP_URL_PATH), $match)) throw new RuntimeException('请粘贴包含 status 的完整推文链接。');
+        return $match[1];
+    }
+
+    private function playbackUrl(mixed $item, int $depth = 0): string
+    {
+        if ($depth > 10) return '';
+        if (is_string($item)) return preg_match('~^https?://~i', $item) ? $item : '';
+        if (!is_array($item) || str_starts_with((string) ($item['mime_type'] ?? $item['mimeType'] ?? ''), 'audio/')) return '';
+        if (array_is_list($item)) {
+            foreach ($item as $value) if ($url = $this->playbackUrl($value, $depth + 1)) return $url;
+            return '';
+        }
+        foreach (['play_addr','playAddr','download_addr','video_url','videoUrl','play_url','playUrl','photoUrl','master_url','masterUrl','baseUrl','base_url','url_list','video_versions','formats','durl','dash','variants','h264','h265','av1','stream','media','video','video_info','videoInfo','videoResource','video_list','extended_entities','entities','legacy','adaptive_formats','url'] as $key) {
+            if (isset($item[$key]) && ($url = $this->playbackUrl($item[$key], $depth + 1))) return $url;
+        }
+        return '';
     }
 
     private function value(array $data, array $paths): mixed

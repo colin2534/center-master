@@ -46,7 +46,7 @@ class VideoCopyExtractorController extends Controller
             $originalStatus = $material->transcription_status;
 
             if (blank($material->transcript) && !in_array($material->transcription_status, ['processing', 'completed'], true)) {
-                app(ContentMaterialBillingService::class)->ensureBalance($userId, ContentMaterialBillingService::TRANSCRIPTION_FEE);
+                if (!config('app.internal_brand')) app(ContentMaterialBillingService::class)->ensureBalance($userId, ContentMaterialBillingService::TRANSCRIPTION_FEE);
                 $material->forceFill(['transcription_status' => 'pending', 'transcription_error' => null])->save();
             }
 

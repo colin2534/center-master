@@ -10,7 +10,7 @@ class ContentMaterial extends Model
 {
     protected $fillable = [
         'user_id', 'folder_id', 'content_source_id', 'source_platform', 'source_method', 'external_id', 'source_url',
-        'content_type', 'status', 'title', 'original_text', 'transcript', 'transcription_task_id', 'transcription_status', 'transcription_error', 'cleaned_text', 'transcript_segments', 'ai_analysis',
+        'content_type', 'status', 'title', 'original_text', 'transcript', 'transcription_task_id', 'transcription_status', 'transcription_error', 'transcription_progress', 'cleaned_text', 'transcript_segments', 'ai_analysis',
         'author_name', 'author_external_id', 'author_avatar_url', 'author_url', 'cover_url', 'media_url',
         'duration_seconds', 'hashtags', 'tags', 'metrics', 'source_payload', 'published_at',
         'first_collected_at', 'last_synced_at', 'link_extracted_at', 'reviewed_at', 'transcribed_at',
@@ -96,6 +96,7 @@ class ContentMaterial extends Model
             'has_analysis' => !empty($this->ai_analysis),
             'transcription_status' => $this->transcription_status,
             'transcription_error' => $this->transcription_error,
+            'transcription_progress' => $this->transcription_progress,
         ];
 
         if ($detail) {
