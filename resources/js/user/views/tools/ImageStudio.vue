@@ -44,7 +44,8 @@ type ReferenceItem = {
 
 const mode = ref<Mode>('video');
 const prompt = ref('');
-const imageModel = ref('gpt-image-2');
+const imageModel = ref('后台默认图片模型');
+const imageReference = ref<ReferenceItem | null>(null);
 const imageRatio = ref('1:1');
 const imageQuality = ref('medium');
 const videoModel = ref('minimax-h3-comfy');
@@ -386,6 +387,21 @@ async function onReferencesUpload(event: Event) {
   }
 }
 
+async function onImageReferenceUpload(event: Event) {
+  const input = event.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  error.value = '';
+  try {
+    if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new Error('请上传 PNG、JPEG 或 WebP 图片');
+    if (file.size > 4 * 1024 * 1024) throw new Error('参考图片不能超过 4MB');
+    imageReference.value = await readReferenceFile(file);
+  } catch (e: any) {
+    error.value = e?.message || '图片上传失败，请重新选择';
+  }
+}
+
 function removeReference(id: string) {
   references.value = references.value.filter((item) => item.id !== id);
 }
@@ -527,12 +543,12 @@ async function generateImage() {
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({
       prompt: prompt.value.trim(),
-      model: imageModel.value,
       size: upstreamImageSize(imageRatio.value),
       aspect_ratio: imageRatio.value === 'auto' ? undefined : imageRatio.value,
       quality: imageQuality.value,
       response_format: 'url',
       client_request_id: requestId,
+      ...(imageReference.value ? { reference_urls: [imageReference.value.dataUrl], reference_mode: 'separate' } : {}),
     }),
   });
   const data = await response.json().catch(() => ({}));
@@ -774,12 +790,16 @@ watch(results, persistResults, { deep: true });
               </div>
             </template>
 
-            <div v-else class="mt-3 flex h-36 items-center justify-center border border-[#102a31]/10 bg-[#eaf2f3] px-4 text-center">
-              <div>
-                <ImageIcon :size="24" class="mx-auto text-[#087f8c]" />
-                <div class="mt-2 text-sm font-black">提示词生成图片</div>
-                <div class="mt-1 text-xs leading-5 text-[#60767b]">先保留文生图入口，后续再扩展参考图编辑。</div>
-              </div>
+            <div v-else class="mt-3">
+              <label class="flex min-h-36 cursor-pointer flex-col items-center justify-center rounded-md border border-dashed border-[#a6afbd] bg-[#f2fafa] p-3 text-center">
+                <input class="sr-only" type="file" accept="image/png,image/jpeg,image/webp" aria-label="上传参考图片" @change="onImageReferenceUpload" />
+                <img v-if="imageReference" :src="imageReference.dataUrl" :alt="imageReference.name" class="max-h-32 w-full rounded object-contain" />
+                <Upload v-else :size="24" class="text-[#374151]" />
+                <span class="mt-2 text-sm font-bold">{{ imageReference ? '更换图片' : '上传参考图片' }}</span>
+                <span class="mt-1 text-xs leading-5 text-[#60767b]">不上传是文生图，上传是图生图。</span>
+                <span class="mt-1 text-xs text-[#60767b]">支持 PNG、JPEG、WebP，最大 4MB</span>
+              </label>
+              <button v-if="imageReference" type="button" class="mt-2 text-sm text-[#374151] underline" @click="imageReference = null">移除图片</button>
             </div>
           </aside>
 
@@ -849,7 +869,7 @@ watch(results, persistResults, { deep: true });
                   </option>
                 </select>
                 <select aria-label="图片模型" v-else v-model="imageModel" class="h-10 rounded border border-[#102a31]/10 bg-[#eaf2f3] px-3 text-sm font-bold outline-none">
-                  <option value="gpt-image-2">GPT Image 2（ToAPIs）</option>
+                  <option value="后台默认图片模型">后台默认图片模型</option>
                 </select>
                 <select aria-label="视频分辨率" v-if="mode === 'video'" v-model="videoResolution" class="h-10 rounded border border-[#102a31]/10 bg-[#eaf2f3] px-3 text-sm font-bold outline-none">
                   <option value="1080p">2K 高清输出</option>
@@ -950,7 +970,7 @@ watch(results, persistResults, { deep: true });
 <style scoped>
 .image-studio { background:#f7f7fa; padding:24px 28px; }
 .studio-layout { max-width:none; }
-.studio-header { margin-bottom:18px; }
+.studio-header { margin-bottom:18px; text-align:center; }
 .studio-header h1 { margin-top:5px; line-height:1.3; }
 .studio-header p { margin-top:5px; color:#777387; }
 .studio-tabs { border-color:#e5e4ea; box-shadow:none; }

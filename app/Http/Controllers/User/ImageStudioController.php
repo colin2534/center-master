@@ -129,6 +129,7 @@ class ImageStudioController extends Controller
             }
 
             [$limit, $policy] = $gateway->prepareAccess($apiKey, $requestType, $request->input('model'), $request);
+            $task->update(['model' => $policy->model]);
             $response = $requestType === 'image_edit'
                 ? $gateway->forwardImageEdit($request, $policy)
                 : $gateway->forwardImageGeneration($request, $policy);
