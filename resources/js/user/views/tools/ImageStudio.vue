@@ -32,6 +32,7 @@ type ResultItem = {
   createdAt: string;
   requestId?: string;
   status?: string;
+  referenceImages?: string[];
 };
 type ReferenceItem = {
   id: string;
@@ -44,8 +45,9 @@ type ReferenceItem = {
 
 const mode = ref<Mode>('video');
 const prompt = ref('');
-const imageModel = ref('后台默认图片模型');
+const imageModel = ref('gpt-image-2.5-flare');
 const imageReference = ref<ReferenceItem | null>(null);
+const selectedWork = ref<ResultItem | null>(null);
 const imageRatio = ref('1:1');
 const imageQuality = ref('medium');
 const videoModel = ref('minimax-h3-comfy');
@@ -234,11 +236,12 @@ async function loadServerImageHistory() {
         items.push({
           type: 'image',
           url: image.url,
-          prompt: task.status === 'completed' ? '服务器图片任务记录' : task.error_message || '图片任务记录',
+          prompt: task.prompt || results.value.find(item => item.url === image.url)?.prompt || '',
           model: task.model || imageModel.value,
           createdAt: task.created_at || task.updated_at || new Date().toISOString(),
           requestId: task.client_request_id,
           status: task.status,
+          referenceImages: task.reference_images || [],
         });
       }
     }
@@ -548,6 +551,7 @@ async function generateImage() {
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({
       prompt: prompt.value.trim(),
+      model: imageModel.value,
       size: upstreamImageSize(imageRatio.value),
       aspect_ratio: imageRatio.value === 'auto' ? undefined : imageRatio.value,
       quality: imageQuality.value,
@@ -566,6 +570,7 @@ async function generateImage() {
     createdAt: new Date().toISOString(),
     requestId: data.data?.client_request_id || requestId,
     status: data.data?.result_status || 'completed',
+    referenceImages: data.data?.reference_images || [],
   }));
   if (!generated.length) throw new Error('图片生成完成，但没有返回可用结果');
   results.value = [...generated, ...results.value];
@@ -873,7 +878,8 @@ watch(results, persistResults, { deep: true });
                   </option>
                 </select>
                 <select aria-label="图片模型" v-else v-model="imageModel" class="h-10 rounded border border-[#102a31]/10 bg-[#eaf2f3] px-3 text-sm font-bold outline-none">
-                  <option value="后台默认图片模型">后台默认图片模型</option>
+                  <option value="gpt-image-2.5-flare">GPT Image 2.5 Flare（速度型）</option>
+                  <option value="gpt-image-2.5-sunburst">GPT Image 2.5 Sunburst（精度型）</option>
                 </select>
                 <select aria-label="视频分辨率" v-if="mode === 'video'" v-model="videoResolution" class="h-10 rounded border border-[#102a31]/10 bg-[#eaf2f3] px-3 text-sm font-bold outline-none">
                   <option value="1080p">2K 高清输出</option>
@@ -907,7 +913,7 @@ watch(results, persistResults, { deep: true });
                 >
                   <Loader2 v-if="loading" :size="17" class="animate-spin" />
                   <Sparkles v-else :size="17" />
-                  {{ loading ? '正在提交' : mode === 'video' ? '生成视频' : '生成图片' }}
+                  {{ loading ? '生成中' : mode === 'video' ? '生成视频' : '生成图片' }}
                 </button>
               </div>
             </div>
@@ -950,12 +956,14 @@ watch(results, persistResults, { deep: true });
         </div>
         <div class="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <article v-for="item in recentWorks" :key="item.createdAt + item.url" class="overflow-hidden border border-[#102a31]/10 bg-white">
-            <video v-if="item.type === 'video'" :src="item.url" controls playsinline class="aspect-video w-full bg-black object-contain"></video>
-            <img v-else :src="item.url" alt="生成结果" class="aspect-square w-full bg-[#eaf2f3] object-contain" />
+            <button class="block w-full" type="button" :aria-label="'查看' + (item.type === 'video' ? '视频' : '图片') + '任务详情'" @click="selectedWork = item">
+              <video v-if="item.type === 'video'" :src="item.url" muted playsinline class="aspect-video w-full bg-black object-contain"></video>
+              <img v-else :src="item.url" alt="生成结果" class="aspect-square w-full bg-[#eaf2f3] object-contain" />
+            </button>
             <div class="flex items-center justify-between gap-3 p-3">
               <div class="min-w-0">
                 <div class="truncate text-xs font-black">{{ item.type === 'video' ? '视频' : '图片' }} · {{ item.model }}</div>
-                <div class="mt-1 truncate text-xs text-[#60767b]">{{ item.prompt }}</div>
+                <button class="mt-1 block w-full truncate text-left text-xs text-[#60767b]" @click="selectedWork = item">{{ item.prompt || '查看任务详情' }}</button>
                 <div v-if="item.requestId" class="mt-1 truncate font-mono text-[10px] text-[#60767b]">{{ item.requestId }}</div>
               </div>
               <button class="flex h-9 w-9 shrink-0 items-center justify-center rounded border border-[#102a31]/10" title="下载" aria-label="下载作品" @click="downloadResult(item)">
@@ -965,6 +973,14 @@ watch(results, persistResults, { deep: true });
           </article>
         </div>
       </section>
+      <div v-if="selectedWork" class="studio-modal" @click.self="selectedWork = null" @keydown.esc="selectedWork = null">
+        <section role="dialog" aria-modal="true" aria-label="任务详情" class="studio-dialog">
+          <div class="studio-dialog-header"><h2>任务详情</h2><button type="button" aria-label="关闭详情" @click="selectedWork = null"><X :size="20" /></button></div>
+          <div v-if="selectedWork.referenceImages?.length" class="studio-detail"><h3>参考图</h3><div class="studio-reference-list"><img v-for="url in selectedWork.referenceImages" :key="url" :src="url" alt="参考图" /></div></div>
+          <div class="studio-detail"><h3>提示词</h3><p>{{ selectedWork.prompt || '该记录未保存提示词' }}</p></div>
+          <div class="studio-detail"><h3>结果</h3><video v-if="selectedWork.type === 'video'" :src="selectedWork.url" controls playsinline></video><img v-else :src="selectedWork.url" alt="生成结果" /></div>
+        </section>
+      </div>
     </div>
   </div>
 </template>
@@ -989,6 +1005,16 @@ watch(results, persistResults, { deep: true });
 .studio-editor [class*="bg-[#d9f0f2]"] { background-color:#e9fffe; }
 .image-studio [class*="text-[#087f8c]"] { color:#374151; }
 .image-studio article { border-radius:8px; border-color:#e5e4ea; }
+.studio-modal { position:fixed; inset:0; z-index:100; display:flex; align-items:center; justify-content:center; padding:16px; background:rgba(20,20,30,.48); }
+.studio-dialog { width:min(680px,100%); max-height:90vh; overflow-y:auto; background:#fff; border-radius:8px; padding:20px; }
+.studio-dialog-header { display:flex; justify-content:space-between; align-items:center; gap:16px; font-size:18px; font-weight:700; }
+.studio-dialog-header button { padding:6px; }
+.studio-detail { margin-top:18px; }
+.studio-detail h3 { margin-bottom:8px; font-size:14px; font-weight:700; }
+.studio-detail p { white-space:pre-wrap; overflow-wrap:anywhere; font-size:14px; line-height:1.7; }
+.studio-detail img,.studio-detail video { max-width:100%; max-height:55vh; border-radius:6px; object-fit:contain; }
+.studio-reference-list { display:flex; flex-wrap:wrap; gap:8px; }
+.studio-reference-list img { max-height:120px; max-width:160px; }
 @media (max-width: 760px) {
   .image-studio { padding:16px 12px; }
   .studio-tabs { width:100%; }

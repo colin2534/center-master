@@ -12,6 +12,8 @@ class ImageGenerationTask extends Model
         'status',
         'model',
         'prompt_hash',
+        'prompt',
+        'reference_images',
         'images',
         'gateway_request_id',
         'billed_amount',
@@ -22,6 +24,7 @@ class ImageGenerationTask extends Model
     {
         return [
             'images' => 'array',
+            'reference_images' => 'array',
             'billed_amount' => 'decimal:4',
         ];
     }

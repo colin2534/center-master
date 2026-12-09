@@ -46,7 +46,7 @@ class AiGatewayService
         return $apiKey;
     }
 
-    public function prepareAccess(PlatformApiKey $apiKey, string $requestType, ?string $model, Request $request): array
+    public function prepareAccess(PlatformApiKey $apiKey, string $requestType, ?string $model, Request $request, bool $allowImageSelection = false): array
     {
         $limit = AiGatewayUserLimit::ensureForUser((int) $apiKey->user_id);
         if ($limit->status !== 'active') {
@@ -54,7 +54,7 @@ class AiGatewayService
         }
 
         $category = $requestType === 'chat' ? $this->chatCategory($request->all()) : 'image';
-        $policy = $this->resolveModelPolicy($requestType, $model, $category);
+        $policy = $this->resolveModelPolicy($requestType, $model, $category, $allowImageSelection);
         $this->assertModelAllowed($apiKey, $limit, $policy->model);
         $this->assertRateLimit($apiKey, $request);
         $this->assertQuota($apiKey, $limit, $requestType);
@@ -81,9 +81,9 @@ class AiGatewayService
             ->post($this->integrationUrl($integration, '/chat/completions'), $payload);
     }
 
-    public function forwardImageEdit(Request $request, AiGatewayModelPolicy $policy): Response
+    public function forwardImageEdit(Request $request, AiGatewayModelPolicy $policy, bool $useSelectedModel = false): Response
     {
-        $integration = $this->imageIntegrationForModel($policy->upstream_model, $policy);
+        $integration = $useSelectedModel ? $this->selectedImageIntegration($policy->upstream_model) : $this->imageIntegrationForModel($policy->upstream_model, $policy);
         $url = $this->integrationUrl($integration, '/images/edits', false);
         if (strtolower(trim((string) ($integration?->provider ?? ''))) === 'youkou') {
             return $this->forwardYoukouImageEdit($request, $policy, $integration, $url);
@@ -112,7 +112,7 @@ class AiGatewayService
         $payload = $request->except(['image', 'mask', 'model']);
         // The workbench alias is already normalized for generations; edits must
         // send the same upstream model name, while retaining pixel dimensions.
-        $payload['model'] = $integration->model;
+        $payload['model'] = $useSelectedModel ? $policy->upstream_model : $integration->model;
         foreach ($payload as $name => $value) {
             if ($value === null) continue;
             $multipart[] = [
@@ -177,13 +177,13 @@ class AiGatewayService
         return $this->forwardImageEdit($request, $policy);
     }
 
-    public function forwardImageGeneration(Request $request, AiGatewayModelPolicy $policy): Response
+    public function forwardImageGeneration(Request $request, AiGatewayModelPolicy $policy, bool $useSelectedModel = false): Response
     {
-        $integration = AiApiIntegration::requireDefault('image');
+        $integration = $useSelectedModel ? $this->selectedImageIntegration($policy->upstream_model) : AiApiIntegration::requireDefault('image');
         $url = $this->integrationUrl($integration, '/images/generations');
         $payload = $request->only(['prompt', 'size', 'quality', 'style', 'background', 'response_format']);
         $payload['n'] = 1;
-        $body = $this->imageGenerationBodyForModel($payload, $integration->model, $integration);
+        $body = $this->imageGenerationBodyForModel($payload, $useSelectedModel ? $policy->upstream_model : $integration->model, $integration);
         // No automatic retry: an ambiguous timeout may already have incurred an upstream charge.
         $response = Http::timeout(210)->connectTimeout(15)
             ->withOptions($this->imageRequestOptions($url, $integration, 210))
@@ -294,15 +294,18 @@ class AiGatewayService
         $transaction->save();
     }
 
-    private function resolveModelPolicy(string $requestType, ?string $model, ?string $category = null): AiGatewayModelPolicy
+    private function resolveModelPolicy(string $requestType, ?string $model, ?string $category = null, bool $allowImageSelection = false): AiGatewayModelPolicy
     {
         $expectedType = $this->expectedPolicyType($requestType);
-        $integration = AiApiIntegration::requireDefault($category ?? ($requestType === 'chat' ? 'chat' : 'image'));
-        $model = $integration->model;
+        $integration = $allowImageSelection && $category === 'image'
+            ? $this->selectedImageIntegration((string) $model)
+            : AiApiIntegration::requireDefault($category ?? ($requestType === 'chat' ? 'chat' : 'image'));
+        $model = $allowImageSelection && $category === 'image' && in_array($model, ['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst'], true)
+            ? $model : $integration->model;
         $policy = AiGatewayModelPolicy::where('model', $model)->first();
 
         if (!$policy) {
-            $catalogItem = ['model' => $integration->model, 'upstream_model' => $integration->model,
+            $catalogItem = ['model' => $model, 'upstream_model' => $model,
                 'provider' => $integration->provider, 'type' => $expectedType];
 
             if (($catalogItem['type'] ?? null) !== $expectedType) {
@@ -317,7 +320,7 @@ class AiGatewayService
         }
 
         // Policies retain prices and audit identity, never select or disable a supplier.
-        $policy->upstream_model = $integration->model;
+        $policy->upstream_model = $model;
         $policy->provider = $integration->provider;
 
         return $policy;
@@ -502,6 +505,16 @@ class AiGatewayService
     private function imageIntegrationForModel(string $model, AiGatewayModelPolicy $policy): AiApiIntegration
     {
         return AiApiIntegration::requireDefault(AiApiIntegration::CATEGORY_IMAGE);
+    }
+
+    private function selectedImageIntegration(string $model): AiApiIntegration
+    {
+        $integration = AiApiIntegration::query()->where('category', AiApiIntegration::CATEGORY_IMAGE)
+            ->where('model', $model)->where('enabled', true)->first();
+        if (! $integration || blank($integration->base_url) || blank($integration->api_key)) {
+            throw new RuntimeException('所选图片模型尚未完成后台配置。');
+        }
+        return $integration;
     }
 
     private function imageProviderFallbackKey(?AiApiIntegration $integration): string

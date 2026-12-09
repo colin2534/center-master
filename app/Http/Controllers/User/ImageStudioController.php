@@ -58,6 +58,7 @@ class ImageStudioController extends Controller
             'status' => 'processing',
             'model' => (string) ($validated['model'] ?? config('ai_gateway.default_image_model', 'gpt-image-2')),
             'prompt_hash' => hash('sha256', trim((string) $validated['prompt'])),
+            'prompt' => trim((string) $validated['prompt']),
         ]);
         ignore_user_abort(true);
 
@@ -105,6 +106,7 @@ class ImageStudioController extends Controller
                 foreach ($referenceUrls as $referenceUrl) {
                     $referenceBytes[] = $this->readGeneratedImageBytes($referenceUrl);
                 }
+                $task->update(['reference_images' => array_map(fn ($bytes) => $this->storeImageBytes($bytes), $referenceBytes)]);
                 if (($validated['reference_mode'] ?? '') === 'separate') {
                     $files = [];
                     foreach ($referenceBytes as $index => $bytes) {
@@ -128,11 +130,12 @@ class ImageStudioController extends Controller
                 }
             }
 
-            [$limit, $policy] = $gateway->prepareAccess($apiKey, $requestType, $request->input('model'), $request);
+            $selectedModel = in_array($validated['model'] ?? '', ['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst'], true);
+            [$limit, $policy] = $gateway->prepareAccess($apiKey, $requestType, $request->input('model'), $request, $selectedModel);
             $task->update(['model' => $policy->model]);
             $response = $requestType === 'image_edit'
-                ? $gateway->forwardImageEdit($request, $policy)
-                : $gateway->forwardImageGeneration($request, $policy);
+                ? $gateway->forwardImageEdit($request, $policy, $selectedModel)
+                : $gateway->forwardImageGeneration($request, $policy, $selectedModel);
             $log = $gateway->recordResult($request, $apiKey, $limit, $policy, $requestType, '/user/image-studio/generate', $startedAt, $response);
 
             if (!$response->successful()) {
@@ -264,6 +267,7 @@ class ImageStudioController extends Controller
                     'model' => $policy->model,
                     'size' => $request->input('size'),
                     'prompt' => $request->input('prompt'),
+                    'reference_images' => $task->reference_images ?? [],
                     'client_request_id' => $clientRequestId,
                     'result_status' => 'completed',
                 ],
@@ -364,6 +368,8 @@ class ImageStudioController extends Controller
                 'client_request_id' => $task->public_id,
                 'status' => $task->status,
                 'model' => $task->model,
+                'prompt' => $task->prompt,
+                'reference_images' => $task->reference_images ?? [],
                 'images' => $images,
                 'request_id' => $task->gateway_request_id,
                 'billed_amount' => (float) $task->billed_amount,
