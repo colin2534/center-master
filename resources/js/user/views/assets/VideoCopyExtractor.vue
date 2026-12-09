@@ -35,6 +35,7 @@ const reviewingIds = ref<number[]>([]);
 const previewStatus = ref<'missing' | 'processing' | 'ready' | 'failed'>('missing');
 const previewUrl = ref('');
 const previewMessage = ref('');
+const videoAddress = computed(() => previewStatus.value === 'ready' && previewUrl.value ? new URL(previewUrl.value, window.location.origin).href : '');
 let pollTimer: ReturnType<typeof setTimeout> | null = null;
 let previewPollTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -107,6 +108,7 @@ function schedulePreviewPolling(delay = 2000) {
 
 async function preparePreview() {
   if (!material.value) return;
+  previewFailed.value = false;
   previewStatus.value = 'processing';
   previewMessage.value = '视频正在缓存，完成后即可站内播放和下载。';
   try {
@@ -221,17 +223,31 @@ async function retryTranscription() {
   }
 }
 
-async function copyTranscript() {
-  if (!transcript.value) return;
-  await navigator.clipboard.writeText(transcript.value);
-  notice.value = '口播文案已复制。';
+async function copyText(text: string, success: string) {
+  if (!text) return;
+  errorMessage.value = '';
+  notice.value = '';
+  try {
+    if (navigator.clipboard?.writeText) {
+      try { await navigator.clipboard.writeText(text); notice.value = success; return; } catch { /* fall back to selection */ }
+    }
+    const input = document.createElement('textarea');
+    input.value = text;
+    input.setAttribute('readonly', '');
+    input.style.cssText = 'position:fixed;left:-9999px;top:0';
+    document.body.appendChild(input);
+    input.select();
+    const copied = document.execCommand('copy');
+    input.remove();
+    if (!copied) throw new Error('copy failed');
+    notice.value = success;
+  } catch {
+    errorMessage.value = '复制失败，请选中文字手动复制。';
+  }
 }
 
-async function copyVideoUrl() {
-  if (!material.value?.media_url) return;
-  try { await navigator.clipboard.writeText(material.value.media_url); notice.value = '视频地址已复制。'; }
-  catch { errorMessage.value = '复制失败，请手动复制视频地址。'; }
-}
+async function copyTranscript() { await copyText(transcript.value, '口播文案已复制。'); }
+async function copyVideoUrl() { await copyText(videoAddress.value, '视频地址已复制。'); }
 
 function reset() {
   stopPolling();
@@ -272,14 +288,14 @@ onMounted(loadHistory);
           <div class="result-header"><div><span class="platform">{{ platformLabel }}</span><h2>{{ material.title || '视频素材' }}</h2><p v-if="material.author_name" class="hint">{{ material.author_name }}</p></div><button class="secondary" @click="reset">提取新视频</button></div>
           <div class="result-grid">
             <div><h3>视频</h3><div class="video-preview"><video v-if="previewStatus === 'ready' && previewUrl && !previewFailed" :src="previewUrl" :poster="material.cover_url" controls preload="metadata" @error="previewFailed = true" /><div v-else class="preview-status"><LoaderCircle v-if="previewStatus === 'processing'" class="animate-spin" :size="22" /><p>{{ previewMessage || '视频正在准备' }}</p><button v-if="previewStatus === 'failed' || previewStatus === 'missing' || previewFailed" @click="preparePreview">重新缓存</button></div></div>
-              <label v-if="material.media_url" class="url-label">视频地址<textarea :value="material.media_url" readonly rows="2" aria-label="视频地址" /></label>
-              <div class="actions"><button v-if="material.media_url" class="secondary" @click="copyVideoUrl">复制视频地址</button><a v-if="material.media_url" :href="material.media_url" target="_blank" rel="noopener noreferrer">打开视频</a><a v-if="previewStatus === 'ready'" :href="`/user/content-materials/${material.id}/download`">下载视频</a><a v-if="previewStatus === 'ready'" :href="`/user/content-materials/${material.id}/download/audio`">下载音频</a></div>
+              <label v-if="videoAddress" class="url-label">视频地址<textarea :value="videoAddress" readonly rows="2" aria-label="视频地址" /></label>
+              <div class="actions"><button v-if="videoAddress" class="secondary" @click="copyVideoUrl">复制视频地址</button><a v-if="videoAddress" :href="videoAddress" target="_blank" rel="noopener noreferrer">打开视频</a><a v-if="videoAddress" :href="`/user/content-materials/${material.id}/download`">下载视频</a><a v-if="videoAddress" :href="`/user/content-materials/${material.id}/download/audio`">下载音频</a></div>
             </div>
-            <div><div class="row"><h3>口播文案</h3><button v-if="transcript" class="text-button" @click="copyTranscript">复制文案</button></div>
+            <div><h3>口播文案</h3>
               <div v-if="isTranscribing" class="transcript empty"><LoaderCircle class="animate-spin" :size="22" /><p>{{ material.transcription_progress || '正在提取音频并转录' }}</p></div>
               <div v-else-if="transcript" class="transcript transcript-text">{{ transcript }}</div>
               <div v-else class="transcript empty"><p>{{ material.transcription_error || '暂无文案' }}</p><button class="text-button" :disabled="retrying" @click="retryTranscription">{{ retrying ? '正在提交' : '重新转录' }}</button></div>
-              <button class="secondary save-button" :disabled="material.status === 'library' || saving" @click="saveToLibrary">{{ material.status === 'library' ? '已在素材库' : '审核入库' }}</button>
+              <div class="actions"><button class="secondary" :disabled="!transcript" @click="copyTranscript">复制文案</button><button class="secondary" :disabled="material.status === 'library' || saving" @click="saveToLibrary">{{ material.status === 'library' ? '已在素材库' : '审核入库' }}</button></div>
             </div>
           </div>
         </div>

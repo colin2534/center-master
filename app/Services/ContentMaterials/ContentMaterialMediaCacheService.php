@@ -83,7 +83,7 @@ class ContentMaterialMediaCacheService
 
     public function status(ContentMaterial $material): array
     {
-        if ($this->isCached($material)) {
+        if ($this->isCached($material) && $this->hasVideoFirst($this->path($material))) {
             return ['status' => 'ready', 'message' => null];
         }
 
@@ -135,7 +135,7 @@ class ContentMaterialMediaCacheService
 
         $this->ensureDirectory();
 
-        if ($this->isCached($material)) {
+        if ($this->isCached($material) && $this->hasVideoFirst($this->path($material))) {
             @unlink($this->errorPath($material));
             return;
         }
@@ -153,7 +153,7 @@ class ContentMaterialMediaCacheService
                 return;
             }
 
-            if ($this->isCached($material)) {
+            if ($this->isCached($material) && $this->hasVideoFirst($this->path($material))) {
                 @unlink($this->errorPath($material));
                 return;
             }
@@ -167,7 +167,8 @@ class ContentMaterialMediaCacheService
             $path = $this->path($material);
             $temporaryPath = $path.'.'.uniqid('', true).'.part';
 
-            $this->downloadFromCandidates($material, $temporaryPath, $path);
+            if (!$this->isCached($material)) $this->downloadFromCandidates($material, $temporaryPath, $path);
+            $this->putVideoFirst($path);
         } catch (\Throwable $exception) {
             @file_put_contents($this->errorPath($material), $exception->getMessage());
             throw $exception;
@@ -177,6 +178,29 @@ class ContentMaterialMediaCacheService
                 fclose($lock);
             }
             @unlink($lockPath);
+        }
+    }
+
+    private function hasVideoFirst(string $path): bool
+    {
+        $process = new Process(['ffprobe', '-v', 'error', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', $path]);
+        $process->setTimeout(20)->run();
+        return $process->isSuccessful() && trim(explode("\n", trim($process->getOutput()))[0] ?? '') === 'video';
+    }
+
+    private function putVideoFirst(string $path): void
+    {
+        if ($this->hasVideoFirst($path)) return;
+        $temporary = $path.'.'.uniqid('', true).'.remux.mp4';
+        try {
+            $process = new Process(['ffmpeg', '-nostdin', '-y', '-i', $path, '-map', '0:v:0', '-map', '0:a?', '-c', 'copy', '-movflags', '+faststart', '-f', 'mp4', $temporary]);
+            $process->setTimeout(180)->run();
+            if (!$process->isSuccessful() || !$this->hasVideoStream($temporary) || !$this->hasVideoFirst($temporary)) {
+                throw new RuntimeException('视频格式处理失败，请稍后重试。');
+            }
+            if (!rename($temporary, $path)) throw new RuntimeException('视频保存失败，请稍后重试。');
+        } finally {
+            if (is_file($temporary)) @unlink($temporary);
         }
     }
 
