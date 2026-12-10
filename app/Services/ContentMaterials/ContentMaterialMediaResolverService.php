@@ -7,6 +7,7 @@ use App\Services\ContentSources\DouyinMediaUrlSelector;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
+use App\Services\ContentSources\EveryInfraClient;
 
 class ContentMaterialMediaResolverService
 {
@@ -16,6 +17,22 @@ class ContentMaterialMediaResolverService
 
     public function resolve(ContentMaterial $material): ContentMaterial
     {
+        $client = app(EveryInfraClient::class);
+        if ($client->configured() && $material->source_platform === 'douyin') {
+            if (filled($material->media_url)) return $material;
+            $url = (string) $material->source_url;
+            if ($material->source_platform === 'douyin' && filled($material->external_id)) {
+                $url = 'https://www.douyin.com/video/'.rawurlencode((string) $material->external_id);
+            }
+            if ($url === '') return $material;
+            $item = $client->call($material->source_platform, $material->source_platform === 'douyin' ? 'video' : 'note', ['url' => $url]);
+            $mediaUrl = is_array($item) ? ($item['video_url'] ?? '') : '';
+            if (is_string($mediaUrl) && $mediaUrl !== '') {
+                $material->forceFill(['media_url' => $mediaUrl])->save();
+                return $material->fresh();
+            }
+            return $material;
+        }
         if ($material->source_platform === 'douyin') {
             return $this->resolveDouyin($material);
         }

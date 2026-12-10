@@ -16,12 +16,12 @@ class AiApiIntegration extends Model
     public const CATEGORY_VIDEO_LOCAL = 'video_local';
     public const CATEGORY_VIDEO_CLOUD = 'video_cloud';
     public const CATEGORY_VIDEO = 'video_cloud';
-    public const CATEGORIES = ['chat', 'vision', 'image', 'asr', 'audio', 'voice_clone', 'avatar', 'local_avatar', 'video_local', 'video_cloud'];
+    public const CATEGORIES = ['chat', 'vision', 'image', 'asr', 'audio', 'voice_clone', 'avatar', 'local_avatar', 'video_local', 'video_cloud', 'social_data'];
     public const LABELS = [
         'chat' => '文本 / Chat / 推理', 'vision' => '图片理解与分析',
         'image' => '图片生成与编辑', 'asr' => '语音识别 ASR', 'audio' => '语音合成 TTS',
         'voice_clone' => '声音克隆', 'avatar' => '数字人视频', 'local_avatar' => '数字人视频（开源自部署）',
-        'video_local' => '本地视频生成', 'video_cloud' => '云端视频生成',
+        'video_local' => '本地视频生成', 'video_cloud' => '云端视频生成', 'social_data' => '社交平台数据采集',
     ];
     protected $fillable = ['category', 'name', 'provider', 'base_url', 'api_key', 'model',
         'model_label', 'workspace_id', 'endpoint_path', 'enabled', 'is_default', 'notes'];

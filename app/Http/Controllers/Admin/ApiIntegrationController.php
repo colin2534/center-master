@@ -82,7 +82,7 @@ class ApiIntegrationController extends AdminBaseController
         return $request->validate([
             'category' => [$required, Rule::in(AiApiIntegration::CATEGORIES)],
             'name' => [$required, 'string', 'max:80'],
-            'provider' => [$required, Rule::in(['apifan', 'openai_compatible', 'deepseek', 'minimax', 'toapis', 'aliyun', 'fish_audio', 'h3_comfy', 'fenglang', 'runninghub'])],
+            'provider' => [$required, Rule::in(['apifan', 'openai_compatible', 'deepseek', 'minimax', 'toapis', 'aliyun', 'fish_audio', 'h3_comfy', 'fenglang', 'runninghub', 'everyinfra'])],
             'base_url' => [$required, 'url:http,https', 'max:500'],
             'api_key' => ['nullable', 'string', 'max:2000'],
             'model' => [$required, 'string', 'max:160', 'not_regex:/[\x00-\x1F\x7F]/'],

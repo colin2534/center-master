@@ -96,7 +96,7 @@ class TopicRadarDiscoveryNormalizer
     private function titlePaths(string $platform): array
     {
         return match ($platform) {
-            'douyin' => ['desc', 'title'],
+            'douyin' => ['desc', 'title', 'text'],
             'xiaohongshu' => ['display_title', 'title', 'desc', 'content'],
             'wechat' => ['title', 'digest', 'summary'],
             default => ['title'],
@@ -106,8 +106,8 @@ class TopicRadarDiscoveryNormalizer
     private function summaryPaths(string $platform): array
     {
         return match ($platform) {
-            'douyin' => ['desc', 'title'],
-            'xiaohongshu' => ['desc', 'content', 'display_title', 'title'],
+            'douyin' => ['desc', 'title', 'text'],
+            'xiaohongshu' => ['desc', 'content', 'display_title', 'title', 'text'],
             'wechat' => ['digest', 'summary', 'desc', 'content_text', 'content', 'title'],
             default => ['summary', 'description', 'title'],
         };
@@ -116,8 +116,8 @@ class TopicRadarDiscoveryNormalizer
     private function authorNamePaths(string $platform): array
     {
         return match ($platform) {
-            'douyin' => ['author.nickname'],
-            'xiaohongshu' => ['user.nickname', 'author.nickname'],
+            'douyin' => ['author.nickname', 'author_name'],
+            'xiaohongshu' => ['user.nickname', 'author.nickname', 'author_name'],
             'wechat' => ['author', 'nickname', 'mp_name', 'account_name'],
             default => ['author_name'],
         };
@@ -126,8 +126,8 @@ class TopicRadarDiscoveryNormalizer
     private function authorIdPaths(string $platform): array
     {
         return match ($platform) {
-            'douyin' => ['author.sec_uid', 'author.uid'],
-            'xiaohongshu' => ['user.user_id', 'user.userid', 'author.user_id'],
+            'douyin' => ['author.sec_uid', 'author.uid', 'author_id'],
+            'xiaohongshu' => ['user.user_id', 'user.userid', 'author.user_id', 'author_id'],
             'wechat' => ['gh_username', 'gh_id', 'fakeid'],
             default => ['author_external_id'],
         };
@@ -136,8 +136,8 @@ class TopicRadarDiscoveryNormalizer
     private function coverPaths(string $platform): array
     {
         return match ($platform) {
-            'douyin' => ['video.cover.url_list.0', 'video.origin_cover.url_list.0'],
-            'xiaohongshu' => ['cover.url', 'cover', 'image_list.0.url_default', 'image_list.0.url', 'images_list.0.url_size_large', 'images_list.0.url'],
+            'douyin' => ['video.cover.url_list.0', 'video.origin_cover.url_list.0', 'cover_image_url'],
+            'xiaohongshu' => ['cover.url', 'cover', 'image_list.0.url_default', 'image_list.0.url', 'images_list.0.url_size_large', 'images_list.0.url', 'image_url'],
             'wechat' => ['cover', 'cover_url', 'cdn_url', 'pic_url', 'thumb_url', 'image'],
             default => ['cover_url'],
         };
@@ -146,8 +146,8 @@ class TopicRadarDiscoveryNormalizer
     private function publishedAtPaths(string $platform): array
     {
         return match ($platform) {
-            'douyin' => ['create_time', 'publish_time'],
-            'xiaohongshu' => ['time', 'create_time', 'publish_time', 'timestamp'],
+            'douyin' => ['create_time', 'publish_time', 'posted_at'],
+            'xiaohongshu' => ['time', 'create_time', 'publish_time', 'timestamp', 'posted_at'],
             'wechat' => ['publish_time', 'create_time', 'datetime'],
             default => ['published_at'],
         };
@@ -157,14 +157,14 @@ class TopicRadarDiscoveryNormalizer
     {
         $map = match ($platform) {
             'douyin' => [
-                'likes' => ['statistics.digg_count'],
-                'comments' => ['statistics.comment_count'],
-                'shares' => ['statistics.share_count'],
+                'likes' => ['statistics.digg_count', 'like_count'],
+                'comments' => ['statistics.comment_count', 'comment_count'],
+                'shares' => ['statistics.share_count', 'share_count'],
                 'plays' => ['statistics.play_count'],
             ],
             'xiaohongshu' => [
-                'likes' => ['liked_count', 'interact_info.liked_count'],
-                'collects' => ['collected_count', 'interact_info.collected_count'],
+                'likes' => ['liked_count', 'interact_info.liked_count', 'like_count'],
+                'collects' => ['collected_count', 'interact_info.collected_count', 'collect_count'],
                 'comments' => ['comment_count', 'comments_count', 'interact_info.comment_count'],
                 'shares' => ['share_count', 'shared_count', 'interact_info.share_count'],
             ],
@@ -198,7 +198,7 @@ class TopicRadarDiscoveryNormalizer
     {
         $value = $this->value($payload, match ($platform) {
             'douyin' => ['cha_list', 'text_extra', 'hashtags', 'tags'],
-            'xiaohongshu' => ['topics', 'tag_list', 'tags'],
+            'xiaohongshu' => ['topics', 'tag_list', 'tags', 'hashtags'],
             'wechat' => ['keywords', 'tags'],
             default => ['hashtags', 'tags'],
         });

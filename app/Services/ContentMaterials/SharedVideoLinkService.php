@@ -7,6 +7,7 @@ use App\Services\ContentSources\DouyinMediaUrlSelector;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
+use App\Services\ContentSources\EveryInfraClient;
 
 class SharedVideoLinkService
 {
@@ -41,7 +42,7 @@ class SharedVideoLinkService
         $payload = $platform === 'manual' ? ['direct_media_url' => $url] : $this->request($platform, $url);
         $item = $this->contentItem($payload);
         $mediaUrl = $platform === 'douyin'
-            ? $this->douyinMediaUrlSelector->select($item)
+            ? ($this->douyinMediaUrlSelector->select($item) ?: ($item['video_url'] ?? ''))
             : $this->value($item, $this->mediaPaths($platform));
         if (!$mediaUrl) $mediaUrl = $this->playbackUrl($item['video'] ?? $item);
         $mediaUrl = is_string($mediaUrl) ? trim($mediaUrl) : '';
@@ -63,15 +64,15 @@ class SharedVideoLinkService
             'source_url' => $url,
             'content_type' => 'video',
             'status' => 'inbox',
-            'title' => (string) ($this->value($item, ['desc', 'title', 'display_title', 'caption', 'name']) ?: '待整理的视频素材'),
-            'original_text' => (string) ($this->value($item, ['desc', 'content', 'description', 'caption']) ?: ''),
-            'author_name' => $this->value($item, ['author.nickname', 'user.nickname', 'author.name', 'user.name']),
+            'title' => (string) ($this->value($item, ['desc', 'title', 'display_title', 'caption', 'name', 'text']) ?: '待整理的视频素材'),
+            'original_text' => (string) ($this->value($item, ['desc', 'content', 'description', 'caption', 'text']) ?: ''),
+            'author_name' => $this->value($item, ['author.nickname', 'user.nickname', 'author.name', 'user.name', 'author_name']),
             'cover_url' => $this->value($item, [
                 'video.cover.url_list.0', 'video.origin_cover.url_list.0', 'cover.url', 'cover',
-                'image_list.0.url_default', 'photo.coverUrls.0.url',
+                'image_list.0.url_default', 'photo.coverUrls.0.url', 'cover_image_url', 'image_url',
             ]),
             'media_url' => $mediaUrl,
-            'duration_seconds' => $this->seconds($this->value($item, ['video.duration', 'duration', 'duration_ms', 'photo.duration'])),
+            'duration_seconds' => $this->seconds($this->value($item, ['video.duration', 'duration', 'duration_ms', 'photo.duration', 'duration_seconds'])),
             'hashtags' => $this->hashtags($this->value($item, ['text_extra', 'topics', 'tag_list', 'tags'])),
             'source_payload' => $item,
             'transcription_status' => 'pending',
@@ -95,6 +96,20 @@ class SharedVideoLinkService
 
     private function request(string $platform, string $url): array
     {
+        $client = app(EveryInfraClient::class);
+        if ($client->configured() && $platform === 'douyin') {
+            $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+            if ($host === 'v.douyin.com' || in_array($host, ['xhslink.com', 'www.xhslink.com'], true)) {
+                for ($i = 0; $i < 5; $i++) {
+                    $response = Http::connectTimeout(10)->timeout(15)->withoutRedirecting()->get($url);
+                    $next = trim((string) $response->header('Location'));
+                    if ($next === '' || $this->platform($next) !== $platform) break;
+                    $url = $next;
+                }
+            }
+            $result = $client->call($platform, $platform === 'douyin' ? 'video' : 'note', ['url' => $url]);
+            return is_array($result) ? $result : [];
+        }
         if (!config('services.tikhub.api_key')) {
             throw new RuntimeException('视频解析服务尚未配置，请联系管理员。');
         }

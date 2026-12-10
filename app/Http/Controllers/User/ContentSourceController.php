@@ -55,7 +55,7 @@ class ContentSourceController extends Controller
             ContentMaterialFolder::query()->where('user_id', $userId)->findOrFail((int) $data['folder_id']);
         }
 
-        if ($data['platform'] !== 'wechat' && !config('services.tikhub.api_key')) {
+        if ($data['platform'] !== 'wechat' && !config('services.tikhub.api_key') && !($data['platform'] === 'douyin' && app(\App\Services\ContentSources\EveryInfraClient::class)->configured())) {
             return $this->Error('素材同步服务暂未配置，请联系开发者完成配置后再试。');
         }
 

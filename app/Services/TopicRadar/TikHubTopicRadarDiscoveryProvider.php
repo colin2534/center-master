@@ -8,6 +8,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
+use App\Services\ContentSources\EveryInfraClient;
 
 class TikHubTopicRadarDiscoveryProvider implements TopicRadarDiscoveryProvider
 {
@@ -15,6 +16,16 @@ class TikHubTopicRadarDiscoveryProvider implements TopicRadarDiscoveryProvider
 
     public function search(TopicRadarRule $rule, TopicRadarKeyword $keyword, string $platform): array
     {
+        $everyInfra = app(EveryInfraClient::class);
+        if ($everyInfra->configured() && $platform === 'douyin') {
+            $items = $everyInfra->call('douyin', 'search', ['keyword' => $keyword->keyword]);
+            $discoveries = array_values(array_filter(array_map(
+                fn (array $item) => $this->normalizer->normalize($platform, 'keyword', $item),
+                is_array($items) && array_is_list($items) ? $items : [],
+            )));
+            $suggestions = $discoveries ? array_merge(...array_column($discoveries, 'suggested_keywords')) : [];
+            return ['discoveries' => $discoveries, 'suggested_keywords' => array_values(array_unique($suggestions))];
+        }
         if (! config('services.tikhub.api_key')) {
             throw new RuntimeException('Topic discovery service is not configured.');
         }

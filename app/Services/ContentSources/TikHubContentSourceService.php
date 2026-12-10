@@ -18,7 +18,7 @@ class TikHubContentSourceService
 
     public function sync(ContentSource $source, int $limit = 12): array
     {
-        if (!config('services.tikhub.api_key')) {
+        if (!config('services.tikhub.api_key') && !($source->platform === 'douyin' && app(EveryInfraClient::class)->configured())) {
             throw new RuntimeException('素材同步服务尚未配置，请联系管理员完成配置后再试。');
         }
 
@@ -161,6 +161,16 @@ class TikHubContentSourceService
     private function syncDouyin(ContentSource $source, int $limit): array
     {
         $secUserId = $source->external_id ?: $this->extractSecUserId($source->source_url);
+        $everyInfra = app(EveryInfraClient::class);
+        if ($everyInfra->configured()) {
+            if (! $secUserId) throw new RuntimeException('请填写抖音账号 sec_user_id，或粘贴包含 /user/MS4w... 的主页链接。');
+            $profile = $everyInfra->call('douyin', 'profile', ['user_id' => $secUserId]);
+            $items = $everyInfra->call('douyin', 'user_posts', ['user_id' => $secUserId]);
+            $profile = is_array($profile) ? $profile : [];
+            $items = is_array($items) && array_is_list($items) ? array_slice($items, 0, min(max($limit, 1), 20)) : [];
+            $persisted = $this->persist($source, 'douyin', $items, $profile);
+            return $persisted + ['profile' => $this->profile($profile, $secUserId)];
+        }
         if (!$secUserId && $source->source_url) {
             $resolved = $this->get('/api/v1/douyin/web/get_sec_user_id', ['url' => $source->source_url]);
             $secUserId = (string) ($this->value($this->payload($resolved), ['sec_user_id', 'data.sec_user_id', 'sec_uid']) ?: '');
@@ -304,23 +314,23 @@ class TikHubContentSourceService
 
     private function xiaohongshuItem(array $item, array $profile): array
     {
-        $cover = $this->value($item, ['cover.url', 'cover', 'image_list.0.url_default', 'image_list.0.url']);
+        $cover = $this->value($item, ['cover.url', 'cover', 'image_list.0.url_default', 'image_list.0.url', 'image_url']);
         return [
             'external_id' => (string) $this->value($item, ['note_id', 'id']),
             'source_url' => $this->value($item, ['share_url', 'note_url', 'url']),
-            'content_type' => $this->value($item, ['type', 'note_type']) === 'video' ? 'video' : 'image_text',
+            'content_type' => ($this->value($item, ['type', 'note_type', 'media_type']) === 'video' || ($item['is_video'] ?? false)) ? 'video' : 'image_text',
             'title' => $this->value($item, ['display_title', 'title', 'desc', 'content']),
-            'original_text' => $this->value($item, ['desc', 'content']),
-            'author_name' => $this->value($item, ['user.nickname', 'author.nickname']) ?: $this->value($profile, ['nickname', 'user.nickname']),
-            'author_external_id' => $this->value($item, ['user.user_id', 'author.user_id']) ?: $this->value($profile, ['user_id', 'user.id']),
+            'original_text' => $this->value($item, ['desc', 'content', 'text']),
+            'author_name' => $this->value($item, ['user.nickname', 'author.nickname', 'author_name']) ?: $this->value($profile, ['nickname', 'user.nickname']),
+            'author_external_id' => $this->value($item, ['user.user_id', 'author.user_id', 'author_id']) ?: $this->value($profile, ['user_id', 'user.id']),
             'author_avatar_url' => $this->value($item, ['user.avatar', 'author.avatar']) ?: $this->value($profile, ['image', 'avatar', 'avatar_url']),
             'cover_url' => is_string($cover) ? $cover : null,
-            'media_url' => $this->value($item, ['video.media.stream.h264.0.master_url', 'video.url']),
-            'duration_seconds' => $this->seconds($this->value($item, ['video.duration', 'video.duration_ms'])),
-            'hashtags' => $this->strings($this->value($item, ['topics', 'tag_list', 'tags'])),
-            'metrics' => $this->metricMap($item, ['likes' => ['liked_count', 'interact_info.liked_count'], 'collects' => ['collected_count', 'interact_info.collected_count'], 'comments' => ['comment_count', 'interact_info.comment_count'], 'shares' => ['share_count', 'interact_info.share_count']]),
+            'media_url' => $this->value($item, ['video.media.stream.h264.0.master_url', 'video.url', 'video_url']),
+            'duration_seconds' => $this->seconds($this->value($item, ['video.duration', 'video.duration_ms', 'duration_seconds'])),
+            'hashtags' => $this->strings($this->value($item, ['topics', 'tag_list', 'tags', 'hashtags'])),
+            'metrics' => $this->metricMap($item, ['likes' => ['liked_count', 'interact_info.liked_count', 'like_count'], 'collects' => ['collected_count', 'interact_info.collected_count', 'collect_count'], 'comments' => ['comment_count', 'interact_info.comment_count'], 'shares' => ['share_count', 'interact_info.share_count']]),
             'source_payload' => $item,
-            'published_at' => $this->date($this->value($item, ['time', 'create_time', 'publish_time'])),
+            'published_at' => $this->date($this->value($item, ['time', 'create_time', 'publish_time', 'posted_at'])),
         ];
     }
 
@@ -328,20 +338,20 @@ class TikHubContentSourceService
     {
         return [
             'external_id' => (string) $this->value($item, ['aweme_id', 'id']),
-            'source_url' => $this->value($item, ['share_url', 'share_info.share_url']),
+            'source_url' => $this->value($item, ['share_url', 'share_info.share_url', 'url']),
             'content_type' => 'video',
-            'title' => $this->value($item, ['desc', 'title']),
-            'original_text' => $this->value($item, ['desc']),
-            'author_name' => $this->value($item, ['author.nickname']) ?: $this->value($profile, ['user.nickname', 'nickname']),
-            'author_external_id' => $this->value($item, ['author.sec_uid', 'author.uid']),
-            'author_avatar_url' => $this->value($item, ['author.avatar_thumb.url_list.0', 'author.avatar_medium.url_list.0']),
-            'cover_url' => $this->value($item, ['video.cover.url_list.0', 'video.origin_cover.url_list.0']),
-            'media_url' => $this->douyinMediaUrlSelector->select($item),
-            'duration_seconds' => $this->seconds($this->value($item, ['video.duration'])),
-            'hashtags' => $this->strings($this->value($item, ['text_extra'])),
-            'metrics' => $this->metricMap($item, ['likes' => ['statistics.digg_count'], 'comments' => ['statistics.comment_count'], 'shares' => ['statistics.share_count'], 'plays' => ['statistics.play_count']]),
+            'title' => $this->value($item, ['desc', 'title', 'text']),
+            'original_text' => $this->value($item, ['desc', 'text']),
+            'author_name' => $this->value($item, ['author.nickname', 'author_name']) ?: $this->value($profile, ['user.nickname', 'nickname']),
+            'author_external_id' => $this->value($item, ['author.sec_uid', 'author.uid', 'author_id']),
+            'author_avatar_url' => $this->value($item, ['author.avatar_thumb.url_list.0', 'author.avatar_medium.url_list.0', 'author_avatar_url']),
+            'cover_url' => $this->value($item, ['video.cover.url_list.0', 'video.origin_cover.url_list.0', 'cover_image_url']),
+            'media_url' => $this->douyinMediaUrlSelector->select($item) ?: $this->value($item, ['video_url']),
+            'duration_seconds' => $this->seconds($this->value($item, ['video.duration', 'duration_seconds'])),
+            'hashtags' => $this->strings($this->value($item, ['text_extra', 'hashtags'])),
+            'metrics' => $this->metricMap($item, ['likes' => ['statistics.digg_count', 'like_count'], 'comments' => ['statistics.comment_count', 'comment_count'], 'shares' => ['statistics.share_count', 'share_count'], 'plays' => ['statistics.play_count']]),
             'source_payload' => $item,
-            'published_at' => $this->date($this->value($item, ['create_time'])),
+            'published_at' => $this->date($this->value($item, ['create_time', 'posted_at'])),
         ];
     }
 
@@ -399,9 +409,9 @@ class TikHubContentSourceService
             'external_id' => (string) ($this->value($profile, ['user_id', 'user.id', 'sec_uid', 'author.sec_uid', 'gh_username', 'gh_id', 'fakeid']) ?: $fallback),
             'avatar_url' => $this->value($profile, ['image', 'avatar', 'avatar_url', 'head_img', 'headimg', 'user.avatar_thumb.url_list.0', 'author.avatar_thumb.url_list.0']),
             'profile_data' => [
-                'followers' => $this->value($profile, ['fans', 'fans_count', 'user.follower_count', 'author.follower_count']),
-                'works' => $this->value($profile, ['note_count', 'user.aweme_count', 'aweme_count', 'article_count']),
-                'description' => $this->value($profile, ['desc', 'description', 'intro', 'signature', 'user.signature']),
+                'followers' => $this->value($profile, ['fans', 'fans_count', 'user.follower_count', 'author.follower_count', 'follower_count']),
+                'works' => $this->value($profile, ['note_count', 'user.aweme_count', 'aweme_count', 'article_count', 'video_count', 'post_count']),
+                'description' => $this->value($profile, ['desc', 'description', 'intro', 'signature', 'user.signature', 'bio']),
             ],
         ];
     }
