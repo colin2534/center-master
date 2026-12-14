@@ -34,7 +34,9 @@ class RunningHubService
         $portrait=$ratio==='portrait';
         $nodes=[['284','image',$image],['125','audio',$audio],['245','value',$portrait?'480':'832'],['246','value',$portrait?'832':'480'],['270','value',(string)(ceil($seconds*25)+25)]];
         if ($engine === 'longcat') $nodes=[['1','image',$image],['2','audio',$audio],['33','value','480']];
-        return $this->json($p,'/task/openapi/create',['apiKey'=>$p->api_key,'workflowId'=>$engine === 'longcat' ? self::LONGCAT_WORKFLOW : self::WORKFLOW,'nodeInfoList'=>array_map(fn($x)=>['nodeId'=>$x[0],'fieldName'=>$x[1],'fieldValue'=>$x[2]],$nodes)]);
+        $payload=['apiKey'=>$p->api_key,'workflowId'=>$engine === 'longcat' ? self::LONGCAT_WORKFLOW : self::WORKFLOW,'nodeInfoList'=>array_map(fn($x)=>['nodeId'=>$x[0],'fieldName'=>$x[1],'fieldValue'=>$x[2]],$nodes)];
+        if ($engine === 'longcat') $payload['instanceType']='plus';
+        return $this->json($p,'/task/openapi/create',$payload);
     }
     public function output(AiApiIntegration $p, string $taskId): ?string {
         $body=$this->json($p,'/task/openapi/outputs',['apiKey'=>$p->api_key,'taskId'=>$taskId]);
