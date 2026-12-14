@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import axios from 'axios';
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+const props = withDefaults(defineProps<{ longcat?: boolean }>(), { longcat: false });
+const taskEndpoint = computed(() => props.longcat ? '/user/production/avatars-longcat' : '/user/production/avatars');
 import SpeechComposer from './SpeechComposer.vue';
 type Voice={id:number;name:string;model:string;kind:string;has_preview?:boolean};
 type Task={id:number;status:string;text:string;error?:string;external_task_id?:string;has_audio:boolean;created_at:string};
@@ -8,7 +10,7 @@ const voices=ref<Voice[]>([]), tasks=ref<Task[]>([]), configured=ref(false), loa
 const form=ref({voice_id:'',text:'',ratio:'portrait',rate:1,volume:50,instruction:''});
 const picture=ref<File|null>(null); let timer:ReturnType<typeof setTimeout>|undefined;
 async function refresh(){
-  try {const [v,t]=await Promise.all([axios.get('/user/production/voices'),axios.get('/user/production/avatars')]);
+  try {const [v,t]=await Promise.all([axios.get('/user/production/voices'),axios.get(taskEndpoint.value)]);
     voices.value=v.data.data.items;configured.value=v.data.data.configured && v.data.data.avatar_configured;tasks.value=t.data.data.items;
     if(!form.value.voice_id&&voices.value.length)form.value.voice_id=String(voices.value[0].id);
     clearTimeout(timer);if(tasks.value.some(t=>['queued','speech','submitting','video'].includes(t.status)))timer=setTimeout(refresh,5000);
@@ -18,11 +20,12 @@ function selectPicture(file:File|null){picture.value=file;}
 async function submit(){
   if(loading.value||!picture.value)return;loading.value=true;error.value='';notice.value='';
   const data=new FormData();for(const [key,value] of Object.entries(form.value))data.append(key,String(value));data.append('image',picture.value);data.append('request_key',crypto.randomUUID());
-  try{const r=await axios.post('/user/production/avatars',data);if(r.data.status!=='success')throw new Error(r.data.message);notice.value='任务已提交，可在下方查看进度。';await refresh();}
+  try{const r=await axios.post(taskEndpoint.value,data);if(r.data.status!=='success')throw new Error(r.data.message);notice.value='任务已提交，可在下方查看进度。';await refresh();}
   catch(e:any){error.value=e?.response?.data?.message||e?.message||'提交失败，请先检查记录，避免重复生成。';}finally{loading.value=false;}
 }
 async function retry(task:Task){try{await axios.post(`/user/production/avatars/${task.id}/refresh`);await refresh();}catch(e:any){error.value=e?.response?.data?.message||'结果查询失败。';}}
 const labels:Record<string,string>={queued:'排队中',speech:'生成配音',submitting:'提交视频',video:'生成视频',completed:'已完成',failed:'失败'};
+watch(() => props.longcat, () => { tasks.value = []; refresh(); });
 onMounted(refresh);onBeforeUnmount(()=>clearTimeout(timer));
 </script>
 <template>

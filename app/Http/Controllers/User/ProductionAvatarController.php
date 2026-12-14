@@ -14,8 +14,9 @@ use RuntimeException;
 
 class ProductionAvatarController extends Controller
 {
-    public function index(Request $r) { return $this->Success(['items'=>ProductionAvatarTask::where('user_id',$r->user()->id)->latest()->limit(50)->get()]); }
+    public function index(Request $r) { return $this->Success(['items'=>ProductionAvatarTask::where('user_id',$r->user()->id)->where('engine', $r->route('engine') ?? 'infinitetalk')->latest()->limit(50)->get()]); }
     public function store(Request $r, BailianVoiceService $speech, RunningHubService $hub) {
+        if (!in_array((string) $r->user()->id, config('production_media.allowed_user_ids', []), true)) return response()->json(['status'=>'fail','message'=>'数字人生成功能暂未向此账号开放。'], 403);
         $d=$r->validate(['voice_id'=>'required|integer','text'=>'required|string|max:600','rate'=>'nullable|numeric|min:0.5|max:2',
             'volume'=>'nullable|integer|min:0|max:100','instruction'=>'nullable|string|max:100','ratio'=>'required|in:portrait,landscape',
             'request_key'=>['required','string','min:16','max:80','regex:/^[a-zA-Z0-9-]+$/'],'image'=>'required|file|mimes:jpg,jpeg,png,webp|max:10240']);
@@ -40,7 +41,7 @@ class ProductionAvatarController extends Controller
             $path='production/'.$r->user()->id.'/'.Str::uuid().'.jpg';
             if (!Storage::disk('local')->put($path,$jpeg)) throw new RuntimeException('图片保存失败。');
             $task=ProductionAvatarTask::firstOrCreate(['user_id'=>$r->user()->id,'request_key'=>$d['request_key']],['voice_id'=>$voice->id,'text'=>$d['text'],
-                'rate'=>$d['rate']??1,'volume'=>$d['volume']??50,'instruction'=>$d['instruction']??null,'ratio'=>$d['ratio'],'image_path'=>$path,'status'=>'queued']);
+                'engine'=>$r->route('engine') ?? 'infinitetalk','rate'=>$d['rate']??1,'volume'=>$d['volume']??50,'instruction'=>$d['instruction']??null,'ratio'=>$d['ratio'],'image_path'=>$path,'status'=>'queued']);
             if (!$task->wasRecentlyCreated) Storage::disk('local')->delete($path);
             else { try { RunProductionAvatar::dispatch($task->id); } catch (\Throwable) { $task->update(['status'=>'failed','error'=>'任务入队失败，未调用生成服务。']); } }
             return $this->Success($task->fresh(),'任务已提交');

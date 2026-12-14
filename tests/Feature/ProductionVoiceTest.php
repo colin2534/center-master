@@ -12,6 +12,7 @@ use Illuminate\Http\UploadedFile;
 
 beforeEach(function () {
     $this->user = User::create(['email' => 'voice@example.invalid', 'password' => 'test']);
+    config(['production_media.allowed_user_ids' => [(string) $this->user->id]]);
     AiApiIntegration::create(['category' => 'audio', 'name' => '百炼', 'provider' => 'aliyun',
         'base_url' => 'https://example.cn-beijing.maas.aliyuncs.com', 'api_key' => 'test-secret',
         'model' => 'cosyvoice-v3.5-flash', 'enabled' => true, 'is_default' => true]);

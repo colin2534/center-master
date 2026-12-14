@@ -50,8 +50,8 @@ if (app()->environment('local')) {
         return redirect('/user');
     });
 }
-Route::post('/user/login', '\App\Http\Controllers\User\Account@login'); // 登录接口（无需登录验证）
 Route::post('/user/email-login', '\App\Http\Controllers\User\Account@emailLogin')->middleware('throttle:5,1');
+Route::post('/user/login', '\App\Http\Controllers\User\Account@login'); // 登录接口（无需登录验证）
 Route::post('/user/getCode', '\App\Http\Controllers\User\Account@getCode'); // 获取登录验证码
 Route::post('/v1/chat/completions', '\App\Http\Controllers\Gateway\OpenAiGatewayController@chatCompletions');
 Route::post('/v1/images/generations', '\App\Http\Controllers\Gateway\OpenAiGatewayController@imageGenerations');
@@ -96,6 +96,7 @@ Route::group([
         'auth:web',
     ],
 ], function (Router $router) {
+    $router->post('/password', 'Account@changePassword')->middleware('throttle:10,1');
     $router->get('/info', 'Account@info');  // 用户信息
     $router->get('/production/voices', 'ProductionVoiceController@index');
     $router->post('/production/voices', 'ProductionVoiceController@store')->middleware('throttle:10,1');
@@ -105,12 +106,13 @@ Route::group([
     $router->get('/production/tasks', 'ProductionSpeechController@index');
     $router->get('/production/tasks/{id}', 'ProductionSpeechController@show')->where('id', '[0-9]+');
     $router->get('/production/tasks/{id}/audio', 'ProductionSpeechController@audio')->where('id', '[0-9]+');
+    $router->get('/production/avatars-longcat', 'ProductionAvatarController@index')->defaults('engine','longcat');
+    $router->post('/production/avatars-longcat', 'ProductionAvatarController@store')->defaults('engine','longcat')->middleware('throttle:10,1');
     $router->get('/production/avatars', 'ProductionAvatarController@index');
     $router->post('/production/avatars', 'ProductionAvatarController@store')->middleware('throttle:10,1');
     $router->post('/production/avatars/{id}/refresh', 'ProductionAvatarController@refresh')->where('id', '[0-9]+')->middleware('throttle:10,1');
     $router->get('/production/avatars/{id}/video', 'ProductionAvatarController@video')->where('id', '[0-9]+');
     $router->get('/production/avatars/{id}/audio', 'ProductionAvatarController@audio')->where('id', '[0-9]+');
-    $router->post('/password', 'Account@changePassword')->middleware('throttle:10,1');
     $router->get('/referrals', 'Account@referrals');  // 推荐列表
     $router->get('/logout', 'Account@logout'); // 登出
     $router->get('/api-keys', 'ApiKeyController@index');
@@ -331,11 +333,11 @@ Route::group([
         'auth:admin',
     ],
 ], function (Router $router) {
-    $router->get('/info', 'AccountController@info'); // 管理员信息
     $router->post('/password', 'AccountController@changePassword')->middleware('throttle:10,1');
+    $router->post('/users', 'UserController@store');
+    $router->get('/info', 'AccountController@info'); // 管理员信息
     $router->post('/logout', 'AccountController@logout'); // 登出
     $router->get('/users', 'UserController@index');
-    $router->post('/users', 'UserController@store');
     $router->get('/user-transactions', 'UserController@transactions');
     $router->post('/users/{id}/recharge', 'UserController@recharge')->where('id', '[0-9]+');
     $router->get('/recharge-settings', 'RechargeSettingController@index');

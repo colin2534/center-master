@@ -15,7 +15,8 @@ class BailianVoiceService
 
     public function integration(): AiApiIntegration
     {
-        $provider = AiApiIntegration::requireDefault('audio');
+        $provider = AiApiIntegration::query()->where('category', 'audio')->where('provider', 'aliyun')->where('enabled', true)->orderByDesc('is_default')->first();
+        if (!$provider || !filled($provider->api_key)) throw new RuntimeException('请先在后台配置百炼语音服务。');
         $url = parse_url($provider->base_url);
         $host = strtolower((string) ($url['host'] ?? ''));
         if (($url['scheme'] ?? '') !== 'https' || isset($url['user']) || isset($url['port']) ||

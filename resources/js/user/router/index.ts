@@ -85,6 +85,7 @@ const router = createRouter({
         { path: 'ai/records', name: 'AiRecords', component: () => import('../views/ai/workflow/Records.vue'), meta: { title: '运行记录' } },
         { path: 'ai/production/voices', name: 'ProductionVoices', component: () => import('../views/production/ProductionCenter.vue'), meta: { title: '音色管理' } },
         { path: 'ai/production/speech', name: 'ProductionSpeech', component: () => import('../views/production/ProductionCenter.vue'), meta: { title: '声音合成' } },
+        { path: 'ai/production/avatar2', name: 'ProductionAvatar2', component: () => import('../views/production/ProductionAvatar.vue'), props: { longcat: true }, meta: { title: '数字人2' } },
         { path: 'ai/production/avatar', name: 'ProductionAvatar', component: () => import('../views/production/ProductionAvatar.vue'), meta: { title: '数字人' } },
         { path: 'ai/record/detail', name: 'AiRecordDetail', component: () => import('../views/ai/workflow/RecordDetail.vue'), meta: { title: '明细详情' } },
         { path: 'ai/workflow/recharge', name: 'AiWorkflowRecharge', component: () => import('../views/ai/workflow/Recharge.vue'), meta: { title: '余额充值' } },

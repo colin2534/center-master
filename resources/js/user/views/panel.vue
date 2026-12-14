@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { Bot, Camera, ChevronDown, Clock, Crosshair, Database, Download, FileText, FolderOpen, Home, Image, KeyRound, LibraryBig, Menu as MenuIcon, MessageCircle, Mic2, Package, Radar, Settings, Sparkles, Smartphone, User, Users, Video, X } from 'lucide-vue-next';
-import { ref } from 'vue';
+import axios from 'axios';
+import { Bot, Camera, ChevronDown, Clock, Crosshair, Database, Download, FileText, FolderOpen, Home, Image, KeyRound, LibraryBig, LogOut, Menu as MenuIcon, MessageCircle, Mic2, Package, Radar, Settings, Sparkles, Smartphone, User, Users, Video, Wallet, X } from 'lucide-vue-next';
+import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
+import { Account } from '@/user/account';
 
 type MenuItem = {
   title: string;
@@ -12,7 +14,6 @@ type MenuItem = {
 };
 
 const router = useRouter();
-const internalBrand = window.__INTERNAL_BRAND__ === true;
 const route = useRoute();
 const mobileMenuOpen = ref(false);
 const expandedMenus = ref<string[]>([]);
@@ -98,9 +99,28 @@ const menuItems: MenuItem[] = [
           { title: '提示词模板', route: '/ai/image/templates' },
         ],
       },
-      { title: '音色管理', icon: Mic2, route: '/ai/production/voices' },
-      { title: '声音合成', icon: Mic2, route: '/ai/production/speech' },
-      { title: '数字人', icon: Video, route: '/ai/production/avatar' },
+      {
+        title: '数字人',
+        icon: Mic2,
+        children: [
+          { title: '数字人形象', route: '/tools/digital-human/avatar' },
+          { title: '口播工作台', route: '/tools/digital-human/talking-head' },
+          { title: '数字人合成', route: '/tools/digital-human/synthesis' },
+          { title: '数字人', route: '/ai/production/avatar' },
+          { title: '数字人2', route: '/ai/production/avatar2' },
+          { title: '音色管理', route: '/ai/production/voices' },
+          { title: '声音合成', route: '/ai/production/speech' },
+        ],
+      },
+      {
+        title: '声音克隆',
+        icon: Mic2,
+        children: [
+          { title: '声音克隆', route: '/tools/voice-clone' },
+          { title: '语音合成', route: '/tools/speech-synthesis' },
+          { title: '声音广场', route: '/tools/voice-gallery' },
+        ],
+      },
       { title: 'AI客服', icon: MessageCircle, route: '/tools/wechat-service' },
     ],
   },
@@ -116,6 +136,7 @@ const bottomItems = [
   { title: '设置', icon: Settings, route: '/settings' },
 ];
 
+const balance = computed(() => Number(Account.info.wallet?.balance || 0));
 
 const isExpanded = (title: string) => expandedMenus.value.includes(title);
 
@@ -141,6 +162,13 @@ const goTo = (itemRoute?: string) => {
   router.push(itemRoute);
 };
 
+const logOut = async () => {
+  try {
+    await axios.get('/user/logout');
+  } finally {
+    location.href = '/';
+  }
+};
 </script>
 
 <template>
@@ -151,8 +179,12 @@ const goTo = (itemRoute?: string) => {
           <MenuIcon :size="22" />
         </button>
         <div class="min-w-0 text-center">
-          <div class="truncate text-sm font-black">{{ internalBrand ? '诺盾AI工作台' : '鲸贝新媒体运营工作台' }}</div>
+          <div class="truncate text-sm font-black">鲸贝新媒体运营工作台</div>
+          <div class="text-xs text-slate-500">余额 {{ balance.toLocaleString() }}</div>
         </div>
+        <button class="flex h-10 w-10 items-center justify-center rounded-2xl bg-cyan-50 text-cyan-600" @click="router.push('/ai/workflow/recharge')">
+          <Wallet :size="21" />
+        </button>
       </div>
     </header>
 
@@ -163,10 +195,37 @@ const goTo = (itemRoute?: string) => {
             <Sparkles :size="24" />
           </div>
           <div class="min-w-0">
-            <div class="brand-name">{{ internalBrand ? '诺盾 AI' : '鲸贝 AI+' }}</div>
+            <div class="brand-name">鲸贝 AI+</div>
             <div class="brand-subtitle">新媒体运营工作台</div>
           </div>
         </div>
+      </div>
+
+      <div class="sidebar-account border-b border-slate-100 p-5">
+        <details class="account-menu">
+        <summary class="account-summary flex items-center gap-3">
+          <div class="flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-500">
+            <User :size="24" />
+          </div>
+          <div class="min-w-0">
+            <div class="truncate text-sm font-black">{{ Account.info.nick_name || '未命名用户' }}</div>
+            <div class="truncate text-xs text-slate-500">{{ Account.info.group_name || '默认用户组' }}</div>
+          </div>
+          <ChevronDown :size="16" class="account-chevron" />
+        </summary>
+        <div class="account-details">
+        <div class="mt-4 rounded-2xl bg-slate-950 p-4 text-white">
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <div class="text-xs font-bold text-slate-400">当前余额</div>
+              <div class="mt-1 text-2xl font-black">{{ balance.toLocaleString() }}</div>
+            </div>
+            <button class="rounded-xl bg-cyan-500 px-3 py-2 text-xs font-bold transition hover:bg-cyan-400" @click="router.push('/ai/workflow/recharge')">充值</button>
+          </div>
+        </div>
+        <button class="account-logout" @click="logOut"><LogOut :size="16" />退出登录</button>
+        </div>
+        </details>
       </div>
 
       <nav class="flex-1 overflow-y-auto px-3 py-4">

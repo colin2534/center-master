@@ -16,7 +16,11 @@ class RunProductionSpeech implements ShouldQueue
     use Queueable;
     public int $tries = 1;
     public int $timeout = 300;
-    public function __construct(public int $taskId) {}
+    public function __construct(public int $taskId) {
+        if (config('production_media.queue_connection')) {
+            $this->onConnection(config('production_media.queue_connection'))->onQueue(config('production_media.queue_name'));
+        }
+    }
     public function handle(BailianVoiceService $service): void
     {
         if (!ProductionTask::whereKey($this->taskId)->where('status', 'queued')->update(['status' => 'processing'])) return;
