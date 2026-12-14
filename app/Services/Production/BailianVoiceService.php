@@ -36,7 +36,7 @@ class BailianVoiceService
         $preview = null;
         if ($mode === 'existing') {
             $voiceId = trim($data['voice_id'] ?? '');
-            if (!preg_match('/^[a-zA-Z0-9_-]{1,250}$/', $voiceId) || !in_array($model, self::MODELS, true)) throw new RuntimeException('请填写正确的音色 ID 和绑定模型。');
+            if (!preg_match('/^[a-zA-Z0-9_.-]{1,250}$/', $voiceId) || !in_array($model, self::MODELS, true)) throw new RuntimeException('请填写正确的音色 ID 和绑定模型。');
         } else {
             $input = ['action' => 'create_voice', 'target_model' => $model, 'prefix' => 'production'];
             if ($mode === 'designed') {
