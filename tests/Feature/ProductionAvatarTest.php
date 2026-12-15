@@ -12,6 +12,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 
 beforeEach(function () {
+    config(['cache.stores.redis.driver' => 'array']);
     $this->user=User::create(['email'=>'avatar@example.invalid','password'=>'test']);
     AiApiIntegration::create(['category'=>'audio','name'=>'百炼','provider'=>'aliyun','base_url'=>'https://example.cn-beijing.maas.aliyuncs.com','api_key'=>'test-secret','model'=>'cosyvoice-v3.5-flash','enabled'=>true,'is_default'=>true]);
     AiApiIntegration::create(['category'=>'avatar','name'=>'RunningHub','provider'=>'runninghub','base_url'=>'https://www.runninghub.cn','api_key'=>'test-secret','model'=>RunningHubService::WORKFLOW,'enabled'=>true,'is_default'=>true]);
@@ -53,4 +54,16 @@ it('submits an avatar once and preserves its remote task identifier', function (
     expect($task->fresh()->status)->toBe('video')->and($task->fresh()->external_task_id)->toBe('remote-task-123');
     (new RunProductionAvatar($task->id))->handle(app(\App\Services\Production\BailianVoiceService::class),app(RunningHubService::class));
     Http::assertSentCount(6);
+});
+
+
+it('routes longcat tasks to the saved workflow and the correct inputs', function () {
+    Http::preventStrayRequests();
+    Http::fake(['www.runninghub.cn/*'=>Http::response(['code'=>0,'data'=>['taskId'=>'123']],200)]);
+    $service=app(RunningHubService::class);
+    $service->create($service->integration(),'portrait.jpg','speech.wav','portrait',8.0,'longcat');
+    Http::assertSent(fn($r)=>$r['workflowId']===RunningHubService::LONGCAT_WORKFLOW
+        && $r['nodeInfoList'][0]['nodeId']==='1' && $r['nodeInfoList'][0]['fieldValue']==='portrait.jpg'
+        && $r['nodeInfoList'][1]['nodeId']==='2' && $r['nodeInfoList'][1]['fieldValue']==='speech.wav'
+        && $r['nodeInfoList'][2]['nodeId']==='33');
 });

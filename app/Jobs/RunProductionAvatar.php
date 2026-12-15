@@ -18,7 +18,11 @@ class RunProductionAvatar implements ShouldQueue
     use Queueable;
     public int $tries=1;
     public int $timeout=300;
-    public function __construct(public int $taskId) {}
+    public function __construct(public int $taskId) {
+        if (config('production_media.queue_connection')) {
+            $this->onConnection(config('production_media.queue_connection'))->onQueue(config('production_media.queue_name'));
+        }
+    }
     public function handle(BailianVoiceService $speech, RunningHubService $hub): void {
         $task=ProductionAvatarTask::find($this->taskId);
         if (!$task || !in_array($task->status,['queued','video'],true)) return;
@@ -36,7 +40,7 @@ class RunProductionAvatar implements ShouldQueue
                 } finally { @unlink($file); }
                 $task->update(['video_path'=>$path,'status'=>'completed','error'=>null]); return;
             }
-            $lock=Cache::store('redis')->lock('production-avatar-submission',300);
+            $lock=Cache::store(config('production_media.lock_store'))->lock('production-avatar-submission',300);
             if (!$lock->get()) { self::dispatch($task->id)->delay(now()->addSeconds(30)); return; }
             try {
                 if (ProductionAvatarTask::where('id','!=',$task->id)->whereIn('status',['speech','submitting','video'])->exists()) {
@@ -56,7 +60,7 @@ class RunProductionAvatar implements ShouldQueue
                 $image=$hub->upload($provider,Storage::disk('local')->get($task->image_path),'portrait.jpg','image/jpeg');
                 $audioName=$hub->upload($provider,$audio,'speech.wav','audio/wav');
                 $task->update(['status'=>'submitting']);
-                $body=$hub->create($provider,$image,$audioName,$task->ratio,$seconds);
+                $body=$hub->create($provider,$image,$audioName,$task->ratio,$seconds,$task->engine ?? 'infinitetalk');
                 if ((string)($body['code']??'')==='421' && !data_get($body,'data.taskId')) {
                     if ($task->polls>=240) throw new RuntimeException('RunningHub 并发名额等待超过两小时，配音已保留。');
                     $task->update(['status'=>'queued','polls'=>$task->polls+1,'error'=>'生成名额已满，等待自动继续；配音已保留。']);

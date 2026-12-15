@@ -29,7 +29,7 @@ class LocalVideoUpscaleService
             $process->run();
             $suffix = '_'.strtolower($target).'.mp4';
             $result = collect(File::files($outputDir))->first(fn ($file) => str_ends_with(strtolower($file->getFilename()), $suffix));
-            if (! $result) {
+            if (! $process->isSuccessful() || ! $result) {
                 $detail = $this->validUtf8(trim($process->getErrorOutput()) ?: trim($process->getOutput()));
                 throw new RuntimeException('分镜超分失败。'.($detail !== '' ? ' '.$detail : ''));
             }

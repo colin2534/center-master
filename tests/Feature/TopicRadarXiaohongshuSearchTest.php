@@ -11,6 +11,7 @@ use Tests\TestCase;
 
 class TopicRadarXiaohongshuSearchTest extends TestCase
 {
+    use \Illuminate\Foundation\Testing\RefreshDatabase;
     public function test_nested_notes_are_normalized_into_discoveries(): void
     {
         config()->set('services.tikhub.api_key', 'test-key');
