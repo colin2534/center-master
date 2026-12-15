@@ -4,6 +4,7 @@ namespace App\Http\Controllers\User;
 
 use App\Http\Controllers\Controller;
 use App\Models\ImageGenerationTask;
+use App\Models\AiApiIntegration;
 use App\Services\Media\CharacterReferenceComposer;
 use App\Services\Media\StoryboardImageNormalizer;
 use App\Services\AiGateway\AiGatewayService;
@@ -20,6 +21,22 @@ use Throwable;
 
 class ImageStudioController extends Controller
 {
+    private function availableImages()
+    {
+        return AiApiIntegration::where('category', 'image')->where('enabled', true)
+            ->where('provider', '!=', 'toapis')->orderByDesc('is_default')->orderBy('id')->get()
+            ->filter(fn ($item) => filled($item->model) && filled($item->base_url) && filled($item->api_key))
+            ->unique('model')->values();
+    }
+
+    public function models(): JsonResponse
+    {
+        return response()->json(['items' => $this->availableImages()->map(fn ($item) => [
+            'model' => $item->model, 'label' => $item->model_label ?: $item->model,
+            'is_default' => $item->is_default,
+        ])])->header('Cache-Control', 'private, no-store');
+    }
+
     public function generate(Request $request, AiGatewayService $gateway, ApiKeyProvisioner $provisioner, CharacterReferenceComposer $referenceComposer): JsonResponse
     {
         $validated = $request->validate([
@@ -60,15 +77,21 @@ class ImageStudioController extends Controller
             return $this->taskResponse($existingTask);
         }
 
-        $integrationFromAdmin = $request->input('purpose') === 'avatar_portrait';
-        if ($integrationFromAdmin) {
-            $integration = \App\Models\AiApiIntegration::defaultFor('image');
-            if (!$integration || strtolower($integration->provider) === 'toapis'
-                || blank($integration->api_key) || blank($integration->model) || blank($integration->base_url)) {
-                return response()->json(['code' => 503, 'msg' => '请在后台「API 接入」中启用新的默认图片服务。当前可直接用原照。',
-                    'data' => ['result_status' => 'failed']], 503);
+        $studio = in_array($request->input('purpose'), ['avatar_portrait', 'image_studio'], true);
+        $selectedModel = false;
+        if ($studio || filled($validated['model'] ?? null)) {
+            $options = $this->availableImages();
+            $requested = trim((string) ($validated['model'] ?? ''));
+            $integration = $requested === '' ? $options->firstWhere('is_default', true)
+                : $options->firstWhere('model', $requested);
+            if ($studio && !$integration) {
+                return response()->json(['code' => 422, 'msg' => '图片模型不可用，请刷新页面或检查后台默认接入。',
+                    'data' => ['result_status' => 'failed']], 422);
             }
-            $validated['model'] = $integration->model;
+            if ($integration) {
+                $validated['model'] = $integration->model;
+                $selectedModel = true;
+            }
         }
 
         $task = ImageGenerationTask::query()->create([
@@ -149,7 +172,6 @@ class ImageStudioController extends Controller
                 }
             }
 
-            $selectedModel = !$integrationFromAdmin && in_array($validated['model'] ?? '', ['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst'], true);
             [$limit, $policy] = $gateway->prepareAccess($apiKey, $requestType, $request->input('model'), $request, $selectedModel);
             $task->update(['model' => $policy->model]);
             $response = $requestType === 'image_edit'
@@ -195,7 +217,7 @@ class ImageStudioController extends Controller
                     if (str_starts_with($imageUrl, 'data:image/')) {
                         $imageUrl = $this->storeImageBytes($this->readGeneratedImageBytes($imageUrl));
                     }
-                    if (! $selectedModel && ! empty($validated['aspect_ratio'])) {
+                    if (($studio || ! $selectedModel) && ! empty($validated['aspect_ratio'])) {
                         try {
                             $imageUrl = $this->storeImageBytes(
                                 app(StoryboardImageNormalizer::class)->normalize(
@@ -222,7 +244,7 @@ class ImageStudioController extends Controller
 
                 if (!empty($item['b64_json'])) {
                     $binary = base64_decode((string) $item['b64_json'], true);
-                    if (is_string($binary) && $binary !== '' && ! $selectedModel && ! empty($validated['aspect_ratio'])) {
+                    if (is_string($binary) && $binary !== '' && ($studio || ! $selectedModel) && ! empty($validated['aspect_ratio'])) {
                         $binary = app(StoryboardImageNormalizer::class)->normalize(
                             $binary,
                             (string) $validated['aspect_ratio']

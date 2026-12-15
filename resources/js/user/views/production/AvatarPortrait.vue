@@ -2,6 +2,8 @@
 import {ref, onBeforeUnmount} from 'vue';
 import {ImagePlus} from 'lucide-vue-next';
 
+import ImageModelSelect from '../ImageModelSelect.vue';
+const imageModel=ref('');
 const props = defineProps<{busy:boolean; ratio?:string}>();
 const emit = defineEmits<{pick:[file: File|null]; ratio:[value:string]}>();
 const original = ref<File>(), source = ref(''), result = ref(''), selected = ref<File>();
@@ -77,7 +79,7 @@ async function generate(){
     remember(crypto.randomUUID());
     const response=await fetch('/user/image-studio/generate',{
       method:'POST',signal:controller.signal,headers:{'Content-Type':'application/json',Accept:'application/json'},
-      body:JSON.stringify({prompt,reference_urls:[reference],reference_mode:'separate',client_request_id:pending.value,purpose:'avatar_portrait',
+      body:JSON.stringify({prompt,reference_urls:[reference],reference_mode:'separate',client_request_id:pending.value,purpose:'avatar_portrait',model:imageModel.value,
         size:vertical?'864x1536':'1536x864',aspect_ratio:ratio,quality:'auto',response_format:'url'})
     });
     await readResult(response);
@@ -122,6 +124,7 @@ const candidate=ref<File>();
       <h2>1 · 准备定妆照</h2>
       <p>{{result?'对照五官和肤质，确认嘴唇自然闭合、下巴无遮挡。':'选一张清晰的单人正脸照。保留五官和皮肤纹理，用柔光、闭唇浅笑和双手出框的构图准备口播首帧。'}}</p>
       <div class="line">
+        <ImageModelSelect v-model="imageModel" :disabled="working||busy" />
         <select aria-label="画面比例" :value="ratio" :disabled="working||busy" @change="emit('ratio',($event.target as HTMLSelectElement).value)">
           <option value="portrait">竖屏 9:16</option><option value="landscape">横屏 16:9</option>
         </select>

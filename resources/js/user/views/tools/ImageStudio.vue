@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ImageModelSelect from '../ImageModelSelect.vue';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
   Download,
@@ -555,7 +556,7 @@ async function generateImage() {
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({
       prompt: prompt.value.trim(),
-      model: imageModel.value,
+      purpose: 'image_studio', model: imageModel.value,
       size: upstreamImageSize(imageRatio.value),
       aspect_ratio: imageRatio.value === 'auto' ? undefined : imageRatio.value,
       quality: 'auto',
@@ -881,11 +882,7 @@ watch(results, persistResults, { deep: true });
                     {{ item.label }}
                   </option>
                 </select>
-                <select aria-label="图片模型" v-else v-model="imageModel" class="h-10 rounded border border-[#102a31]/10 bg-[#eaf2f3] px-3 text-sm font-bold outline-none">
-                  <option value="">使用后台默认模型</option>
-                  <option value="gpt-image-2.5-flare">GPT Image 2.5 Flare（速度型）</option>
-                  <option value="gpt-image-2.5-sunburst">GPT Image 2.5 Sunburst（精度型）</option>
-                </select>
+                <ImageModelSelect v-else v-model="imageModel" class="h-10 rounded border border-[#102a31]/10 bg-[#eaf2f3] px-3 text-sm font-bold outline-none" />
                 <select aria-label="视频分辨率" v-if="mode === 'video'" v-model="videoResolution" class="h-10 rounded border border-[#102a31]/10 bg-[#eaf2f3] px-3 text-sm font-bold outline-none">
                   <option value="1080p">2K 高清输出</option>
                 </select>
