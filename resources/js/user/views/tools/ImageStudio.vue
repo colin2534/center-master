@@ -45,7 +45,7 @@ type ReferenceItem = {
 
 const mode = ref<Mode>('video');
 const prompt = ref('');
-const imageModel = ref('gpt-image-2.5-flare');
+const imageModel = ref('');
 const imageReference = ref<ReferenceItem | null>(null);
 const selectedWork = ref<ResultItem | null>(null);
 const imageRatio = ref('1:1');
@@ -882,6 +882,7 @@ watch(results, persistResults, { deep: true });
                   </option>
                 </select>
                 <select aria-label="图片模型" v-else v-model="imageModel" class="h-10 rounded border border-[#102a31]/10 bg-[#eaf2f3] px-3 text-sm font-bold outline-none">
+                  <option value="">使用后台默认模型</option>
                   <option value="gpt-image-2.5-flare">GPT Image 2.5 Flare（速度型）</option>
                   <option value="gpt-image-2.5-sunburst">GPT Image 2.5 Sunburst（精度型）</option>
                 </select>
