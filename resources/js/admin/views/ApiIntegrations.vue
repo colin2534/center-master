@@ -30,7 +30,7 @@ async function load() {
   } catch (e) { failure(e) } finally { loading.value = false }
 }
 function add(category: string) {
-  const provider = ({ chat: 'apifan', vision: 'apifan', image: 'toapis', asr: 'aliyun', audio: 'aliyun', voice_clone: 'aliyun', avatar: 'runninghub', local_avatar: 'h3_comfy', video_local: 'h3_comfy', video_cloud: 'fenglang', social_data: 'everyinfra' } as Record<string, string>)[category]
+  const provider = ({ chat: 'apifan', vision: 'apifan', image: 'openai_compatible', asr: 'aliyun', audio: 'aliyun', voice_clone: 'aliyun', avatar: 'runninghub', local_avatar: 'h3_comfy', video_local: 'h3_comfy', video_cloud: 'fenglang', social_data: 'everyinfra' } as Record<string, string>)[category]
   groups.value[category].push({ category, name: '', provider, base_url: '', api_key: '', model: '', model_label: '', enabled: false, is_default: false })
 }
 async function save(item: Provider, makeDefault = false) {

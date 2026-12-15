@@ -30,8 +30,29 @@ function upload(event:Event) {
   result.value=error.value='';
   choose();
 }
+const storageKey='avatar.portrait.pending';
+const pending=ref(sessionStorage.getItem(storageKey)||'');
+const checking=ref(false);
+function remember(id:string){
+  pending.value=id;
+  if(id) sessionStorage.setItem(storageKey,id);
+  else sessionStorage.removeItem(storageKey);
+}
+async function refresh(){
+  if(!pending.value||working.value) return;
+  working.value=checking.value=true;
+  error.value='';
+  try {
+    const response=await fetch('/user/image-studio/results/'+encodeURIComponent(pending.value),{
+      signal:controller.signal,headers:{Accept:'application/json'},cache:'no-store'
+    });
+    await readResult(response);
+  } catch(e){
+    error.value=e instanceof TypeError?'查询中断，请再刷新结果。':(e as Error).message;
+  } finally {working.value=checking.value=false;}
+}
 async function generate(){
-  if(!original.value||working.value||props.busy) return;
+  if(pending.value||!original.value||working.value||props.busy) return;
   working.value=true;
   error.value='';
   const vertical=props.ratio!=='landscape';
@@ -53,12 +74,21 @@ async function generate(){
       reader.onerror=()=>reject(new Error('照片读取失败，请重新选择。'));
       reader.readAsDataURL(original.value!);
     });
+    remember(crypto.randomUUID());
     const response=await fetch('/user/image-studio/generate',{
       method:'POST',signal:controller.signal,headers:{'Content-Type':'application/json',Accept:'application/json'},
-      body:JSON.stringify({prompt,reference_urls:[reference],reference_mode:'separate',client_request_id:crypto.randomUUID(),
+      body:JSON.stringify({prompt,reference_urls:[reference],reference_mode:'separate',client_request_id:pending.value,purpose:'avatar_portrait',
         size:vertical?'864x1536':'1536x864',aspect_ratio:ratio,quality:'auto',response_format:'url'})
     });
+    await readResult(response);
+  } catch(e){
+    error.value=e instanceof TypeError?'连接中断，请先查看图片生成记录，避免重复扣费。':(e as Error).message;
+  } finally {working.value=false;}
+}
+async function readResult(response:Response){
     const body=await response.json().catch(()=>({}));
+    const status=body.data?.result_status||body.data?.status;
+    if(status==='failed'||[401,403,413,419,422,429].includes(response.status)) remember('');
     const image=body.data?.images?.[0];
     if(!response.ok||body.code!==200||!image?.url) throw new Error(body.msg||body.message||'未收到定妆照，请先查看图片生成记录。');
     const download=await fetch(image.path||image.url,{signal:controller.signal});
@@ -74,9 +104,7 @@ async function generate(){
     result.value=preview.src;
     choose();
     candidate.value=file;
-  } catch(e){
-    error.value=e instanceof TypeError?'连接中断，请先查看图片生成记录，避免重复扣费。':(e as Error).message;
-  } finally {working.value=false;}
+    remember('');
 }
 const candidate=ref<File>();
 </script>
@@ -84,7 +112,7 @@ const candidate=ref<File>();
   <section class="portrait">
     <div class="photos">
       <label class="photo">
-        <input type="file" aria-label="上传正脸照片" accept="image/jpeg,image/png,image/webp" :disabled="working||busy" @change="upload">
+        <input type="file" aria-label="上传正脸照片" accept="image/jpeg,image/png,image/webp" :disabled="working||busy||!!pending" @change="upload">
         <img v-if="source" :src="source" alt="原照"><ImagePlus v-else :size="26"/>
         {{source?'更换原照':'上传正脸照片'}}
       </label>
@@ -101,9 +129,11 @@ const candidate=ref<File>();
       </div>
       <div class="line">
         <button v-if="result" class="accent" :disabled="working||busy" @click="choose(candidate)">{{selected===candidate?'已选定妆照':'使用定妆照'}}</button>
-        <button :class="{accent:!result}" :disabled="!source||working||busy" @click="generate">{{working?'正在生成定妆照…':result?'重新生成':'生成定妆照'}}</button>
+        <button :class="{accent:!result}" v-if="!pending" :disabled="!source||working||busy" @click="generate">{{working?'正在生成定妆照…':result?'重新生成':'生成定妆照'}}</button>
+        <button v-if="pending" :disabled="working||busy" @click="refresh">{{working?(checking?'正在查询…':'正在生成定妆照…'):'刷新结果'}}</button>
         <button v-if="source" :disabled="working||busy" @click="choose(original)">{{selected===original?'已选原照':'直接用原照'}}</button>
       </div>
+      <p v-if="pending&&!working">刷新只查询上次结果，不会再次生成或扣费。<button :disabled="busy" @click="remember('');error=''">结束查询</button></p>
       <small role="status">{{working?'请保留当前页面，完成后可对比选图。':'JPG / PNG / WebP · ≤10 MB · 每次生成按图片服务计费，照片会保存到图片生成记录。'}}</small>
       <p v-if="error" role="alert">{{error}}</p>
     </div>
