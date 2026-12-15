@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import AvatarPortrait from './AvatarPortrait.vue';
 import { computed, onBeforeUnmount, ref } from 'vue';
 type Voice = { id:number; name:string; model:string; kind:string; has_preview?:boolean };
 type Form = { voice_id:string; text:string; rate:number; volume:number; instruction:string; ratio?:string };
@@ -8,19 +9,20 @@ const library=ref(false), instructions=ref(false), controls=ref(false), crop=ref
 const selected=computed(()=>props.voices.find(v=>String(v.id)===props.form.voice_id));
 const filtered=computed(()=>props.voices.filter(v=>(kind.value==='all'||v.kind===kind.value)&&(!model.value||v.model===model.value)&&v.name.toLowerCase().includes(search.value.toLowerCase())));
 const models=computed(()=>[...new Set(props.voices.map(v=>v.model))]);
-function selectImage(event:Event){const file=(event.target as HTMLInputElement).files?.[0]||null;if(imageUrl.value)URL.revokeObjectURL(imageUrl.value);imageUrl.value=file?URL.createObjectURL(file):'';emit('image',file);}
+function selectImage(file:File|null){if(imageUrl.value)URL.revokeObjectURL(imageUrl.value);imageUrl.value=file?URL.createObjectURL(file):'';emit('image',file);}
 onBeforeUnmount(()=>{if(imageUrl.value)URL.revokeObjectURL(imageUrl.value);});
 </script>
 <template>
   <section class="studio">
-    <h1>{{ avatar?'欢迎体验数字人，今天想创作什么？':'欢迎体验语音合成，今天想合成什么？' }}</h1>
+    <h1>{{ avatar?'数字人口播':'欢迎体验语音合成，今天想合成什么？' }}</h1>
+    <AvatarPortrait v-if="avatar" :busy="busy" :ratio="form.ratio" @ratio="form.ratio=$event" @pick="selectImage" />
     <form class="composer" @submit.prevent="emit('submit')">
-      <div :class="{body:avatar}">
-        <div v-if="avatar" class="material"><label class="upload"><input type="file" accept="image/jpeg,image/png,image/webp" required :disabled="busy" @change="selectImage"><img v-if="imageUrl" :src="imageUrl" alt="已选择的人物图片"><template v-else><span>＋</span><strong>上传人物图片</strong><small>JPG / PNG / WebP · ≤10MB</small></template></label><button v-if="imageUrl" type="button" class="link" @click="crop=true">裁切预览</button></div>
+      <h2 v-if="avatar" style="font-size:18px;margin:0 0 14px;font-weight:600">2 · 文案与配音</h2><div :class="{body:avatar}">
+        <div v-if="avatar" class="material"><button v-if="imageUrl" type="button" class="upload" @click="crop=true"><img :src="imageUrl" alt="已选首帧">裁切预览</button><p v-else>请先在上方选择原照或定妆照</p></div>
         <textarea v-model="form.text" :aria-label="avatar?'输入口播文案':'输入合成文案'" :placeholder="avatar?'输入口播文案，让你的数字人开口说话…':'在这里输入你想说的话…'" :maxlength="avatar?600:3000" required :disabled="busy"></textarea>
       </div>
       <div class="toolbar">
-        <select v-if="avatar" v-model="form.ratio" aria-label="画面比例"><option value="portrait">竖屏 · 480 × 832</option><option value="landscape">横屏 · 832 × 480</option></select>
+
         <button type="button" class="tool voice" @click="draft=form.voice_id;library=true"><span class="orb"></span>{{ selected?.name || '选择音色' }} <span>⇄</span></button>
         <div class="control-wrap"><button type="button" class="tool chip" :aria-expanded="controls" @click="controls=!controls">音量 {{ form.volume }} · 语速 {{ form.rate }}×</button>
           <div v-if="controls" class="controls"><label>音量 <b>{{ form.volume }}</b><input v-model.number="form.volume" type="range" min="0" max="100"></label><label>语速 <b>{{ form.rate }}×</b><input v-model.number="form.rate" type="range" min="0.5" max="2" step="0.1"></label></div></div>
@@ -28,7 +30,7 @@ onBeforeUnmount(()=>{if(imageUrl.value)URL.revokeObjectURL(imageUrl.value);});
         <button class="submit" :disabled="busy||!configured||!selected||(avatar&&!imageUrl)" :aria-label="avatar?'生成数字人口播视频':'生成配音'" :title="avatar?'生成数字人口播视频':'生成配音'">{{ busy?'…':'↑' }}</button>
       </div>
     </form>
-    <p class="hint">{{ avatar?'图片按所选比例居中裁切，配音最长 60 秒。':'' }}生成结果将在下方显示，不扣工作台余额。</p>
+    <p class="hint">{{ avatar?'图片按所选比例居中裁切，配音最长 60 秒。视频任务':'' }}生成结果将在下方显示，不扣工作台余额。</p>
     <div v-if="library" class="overlay" @click.self="library=false"><section class="dialog" role="dialog" aria-modal="true" aria-labelledby="library-title"><header><h2 id="library-title">音色库</h2><button type="button" @click="library=false" aria-label="关闭音色库">×</button></header>
       <div class="tabs"><button v-for="item in [{id:'all',name:'全部'},{id:'designed',name:'我的设计'},{id:'cloned',name:'我的复刻'},{id:'existing',name:'已导入'}]" :key="item.id" type="button" :class="{active:kind===item.id}" @click="kind=item.id">{{ item.name }}</button></div>
       <div class="filters"><select v-model="model" aria-label="筛选音色模型"><option value="">全部模型</option><option v-for="m in models" :key="m">{{ m }}</option></select><input v-model="search" aria-label="搜索音色名" placeholder="搜索音色名"><router-link to="/ai/production/voices">＋ 创建音色</router-link></div>
