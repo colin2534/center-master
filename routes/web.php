@@ -393,3 +393,6 @@ Route::group([
     $router->get('/index/report', 'Index@report');
 });
 // ------------------------------- 测评卡模块 end
+Route::get('/award', [\App\Http\Controllers\AwardController::class, 'index']);
+Route::get('/award/state', [\App\Http\Controllers\AwardController::class, 'state']);
+Route::post('/award/state', [\App\Http\Controllers\AwardController::class, 'update'])->middleware('throttle:30,1');
