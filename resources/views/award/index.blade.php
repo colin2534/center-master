@@ -2,6 +2,16 @@
 *{box-sizing:border-box}body{margin:0;background:#170e18;color:#fff6e8;font:16px "Microsoft YaHei",sans-serif}header,main{width:min(100% - 32px,960px);margin:auto}header{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:20px 0;border-bottom:1px solid #593441}button,input{font:inherit}button{cursor:pointer;color:inherit;background:#39202b;border:1px solid #80514b;border-radius:8px;padding:10px 14px}button:disabled{opacity:.45;cursor:default}small,p,label{color:#dfb9ad}main{padding:28px 0}.stage{text-align:center;padding:26px 16px;background:radial-gradient(ellipse at 50% 30%,#76293b,#33141e 75%);border:1px solid #a46155;border-radius:16px}.eyebrow{letter-spacing:.24em;color:#ffd89c;font-size:13px}h1{font-size:clamp(28px,6vw,54px);margin:10px 0}#number{font:bold clamp(88px,20vw,166px)/1.14 system-ui;color:#ffdf9f;font-variant-numeric:tabular-nums}.gold{background:#ffd58d;color:#301620;font-weight:bold;border-color:#ffd58d}.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.center{justify-content:center}.picked{border-color:#ffdb91;background:#713747}.card{padding:18px;margin:14px 0;background:#291924;border:1px solid #593441;border-radius:10px}input{width:100px;background:#1a1019;color:white;border:1px solid #80514b;border-radius:6px;padding:9px}input.name{width:130px}.line{display:flex;gap:8px;align-items:center;margin:9px 0;flex-wrap:wrap}.spaced{justify-content:space-between}.numbers{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}.numbers button{padding:6px 10px}.record{display:flex;justify-content:space-between;border-bottom:1px solid #593441;padding:12px 0}[hidden]{display:none!important}@media(max-width:520px){header{flex-wrap:wrap}header button{padding:7px 9px}.stage{padding:24px 8px}}
 
 body{background:#fff8ef;color:#38232a}header{border-color:#efd6c4}button{background:#fff;color:#47252b;border-color:#e5c4b3}small,p,label{color:#784f50}.stage{background:radial-gradient(ellipse at 50% 0%,#fff9e8,#ffe5d3 78%);border-color:#f0bea0}.eyebrow{color:#be1027}#number{color:#d90920;font-size:clamp(72px,16vw,134px)}.gold,.picked{background:#d90920;color:white;border-color:#d90920}.card,input{background:#fffdf9;color:#38232a;border-color:#e5c4b3}.record{border-color:#efd6c4}.reset{color:#a4192c;background:transparent}.gift{width:84px;height:72px;position:relative;margin:14px auto 0}.gift-box,.gift-lid{position:absolute;border-radius:6px;background:linear-gradient(90deg,#f1283d 42%,#ffd779 42% 58%,#f1283d 58%);box-shadow:0 4px 10px #d9092029}.gift-box{inset:30px 8px 0}.gift-lid{inset:20px 2px auto;height:17px;transition:transform .35s}.gift-lid:before,.gift-lid:after{content:"";position:absolute;bottom:100%;width:20px;height:14px;border:4px solid #e0a12d}.gift-lid:before{right:50%;border-radius:65% 65% 0 65%;transform:rotate(15deg)}.gift-lid:after{left:50%;border-radius:65% 65% 65% 0;transform:rotate(-15deg)}.gift.rolling{animation:shake .26s ease-in-out infinite alternate}.gift.open .gift-lid{transform:translate(14px,-19px) rotate(-17deg)}.gift.open:after{content:"✦　✧";position:absolute;inset:-18px -30px auto;color:#96501f;animation:pop .45s ease-out}@keyframes shake{from{transform:rotate(-6deg)}to{transform:rotate(6deg)}}@keyframes pop{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}@media(prefers-reduced-motion:reduce){.gift,.gift:after,.gift-lid{animation:none!important;transition:none}}
+
+#history h2{text-align:center;color:#a51151;font-size:clamp(32px,7vw,62px);margin:8px 0 20px}
+#records{display:grid;gap:14px;background:none;border:0;padding:0}
+.award-poster{text-align:center;background:#fff0f6;border:1px solid #e5a3bf;border-radius:8px;overflow:hidden}
+.award-poster h3{margin:0;padding:10px 12px;background:#bd155b;color:#fff;font-size:clamp(20px,4vw,30px)}
+.award-poster:first-child h3{background:#a51151}
+.award-winners{display:flex;justify-content:center;flex-wrap:wrap;gap:10px;padding:16px}
+.award-number{background:#fff;color:#a51151;border:1px solid #ebbad0;border-radius:8px;padding:4px 14px;font:bold clamp(32px,7vw,58px)/1.25 system-ui;overflow-wrap:anywhere;max-width:100%}
+.award-number small{font-size:.42em;color:inherit;margin-left:4px}
+.award-empty{text-align:center;padding:24px;background:#fff0f6;color:#82264e;border-radius:8px}
 </style><header><strong>诺盾 · 年会抽奖</strong><nav class="row"><button onclick="show('home')">抽奖</button><button onclick="show('history')">中奖记录</button><button id="settingsButton" hidden onclick="show('settings')">设置</button><a id="loginLink" href="/admin" style="color:inherit">主持人登录</a></nav></header><main>
 <section id="home"><div class="row spaced" style="margin-bottom:12px"><small>诺盾年会</small><button class="reset" id="reset" hidden onclick="resetRound()">重新开始</button></div><div class="stage"><div class="eyebrow">诺盾年会</div><h1>幸运抽奖</h1><div id="gift" class="gift" aria-hidden="true"><span class="gift-box"></span><span class="gift-lid"></span></div><div id="number">—</div><p id="status" aria-live="polite">请选择奖项</p><button class="gold" id="start" hidden onclick="draw()" disabled>开始抽奖</button></div><div class="card"><div class="row spaced"><strong>选择奖项</strong><small id="pool"></small></div><div id="choices" class="row" style="margin-top:12px"></div></div></section>
 <section id="history" hidden><h2>中奖记录</h2><div id="records" class="card"></div><button onclick="show('home')">返回抽奖</button></section>
@@ -39,7 +49,32 @@ async function sync(){if(syncing||pending)return;syncing=true;try{const s=await 
 async function change(body){if(!host||pending)return false;pending=true;render();try{apply(await api(body));return true}catch(e){alert(e.message);return false}finally{pending=false;render()}}
 const el=id=>document.getElementById(id), left=()=>base.filter(n=>!wins.some(w=>w.n===n)), remaining=i=>prizes[i].qty-wins.filter(w=>w.i===i).length;
 function button(t,fn){let b=document.createElement('button');b.textContent=t;b.onclick=fn;return b}
-function show(id){if(busy)return;if(id==='settings'){if(wins.length){alert('请先重新开始，再修改奖池和奖项。');return}draft=prizes.map(p=>({...p}));draftPool=[...base];renderSettings()}for(let k of ['home','settings','history'])el(k).hidden=k!==id;if(id==='history'){let r=el('records');r.replaceChildren();if(!wins.length)r.textContent='本轮还没有中奖记录';else for(let w of [...wins].reverse()){let line=document.createElement('div');line.className='record';for(let t of [prizes[w.i].name,w.n+' 号']){let s=document.createElement('span');s.textContent=t;line.append(s)}r.append(line)}}}
+function show(id){if(busy)return;if(id==='settings'){if(wins.length){alert('请先重新开始，再修改奖池和奖项。');return}draft=prizes.map(p=>({...p}));draftPool=[...base];renderSettings()}for(let k of ['home','settings','history'])el(k).hidden=k!==id;if(id==='history')renderHistory()}
+function awardRank(name){
+ const n=name.trim();
+ if(n==='特等奖')return 0;
+ const m=n.match(/^第?([0-9０-９]+|[一二三四五六七八九十]+)(?:等奖|奖)$/);
+ if(!m)return Infinity;
+ const t=m[1].replace(/[０-９]/g,c=>String(c.charCodeAt(0)-65296));
+ if(/^\d+$/.test(t))return Number(t);
+ const digits='一二三四五六七八九';
+ const d=c=>digits.indexOf(c)+1;
+ if(t.includes('十')){const [a,b]=t.split('十');return (a?d(a):1)*10+(b?d(b):0)}
+ return d(t)||Infinity;
+}
+function renderHistory(){
+ const r=el('records');r.replaceChildren();
+ const groups=prizes.map((p,i)=>({name:p.name,i,numbers:wins.filter(w=>w.i===i).map(w=>w.n)}))
+  .filter(g=>g.numbers.length).sort((a,b)=>(awardRank(a.name)-awardRank(b.name))||a.i-b.i);
+ if(!groups.length){const empty=document.createElement('div');empty.className='award-empty';empty.textContent='本轮还没有中奖记录';r.append(empty);return}
+ for(const g of groups){
+  const poster=document.createElement('section');poster.className='award-poster';
+  const title=document.createElement('h3');title.textContent=g.name;
+  const numbers=document.createElement('div');numbers.className='award-winners';
+  for(const n of g.numbers){const tile=document.createElement('span');tile.className='award-number';tile.textContent=n;const unit=document.createElement('small');unit.textContent='号';tile.append(unit);numbers.append(tile)}
+  poster.append(title,numbers);r.append(poster);
+ }
+}
 function render(){el('reset').disabled=pending||busy||!wins.length;el('pool').textContent='奖池剩余 '+left().length+' / '+base.length;let c=el('choices');c.replaceChildren();prizes.forEach((p,i)=>{let b=button(p.name+' · 剩余 '+remaining(i),()=>{selected=i;el('status').textContent='当前奖项：'+p.name;render()});b.classList.toggle('picked',i===selected);b.disabled=!host||pending||busy||remaining(i)<=0;c.append(b)});el('start').disabled=!host||pending||busy||selected<0||!left().length||remaining(selected)<=0}
 function draw(){if(!el('start').disabled)change({action:'draw',i:selected})}
 async function resetRound(){if(!busy&&confirm('清除本轮中奖记录，并恢复已设置的奖池和奖项配额？')&&await change({action:'reset'})){selected=-1;render()}}
