@@ -3,7 +3,6 @@ import { defineComponent } from 'vue';
 import { Lock, Loader2, UserRound } from 'lucide-vue-next';
 import { Label } from 'reka-ui';
 import type { ApiResponse } from '@/plugins/Api';
-import { libLoad } from '@/plugins/h5lib';
 
 interface LoginForm {
   account: string;
@@ -30,38 +29,7 @@ export default defineComponent({
       } as LoginForm,
       errors: {} as FormErrors,
       loading: false,
-      captcha: {
-        init: false,
-        instance: null as any | null,
-      },
     };
-  },
-  async mounted() {
-    libLoad('aliyun_captcha', () => {
-      (globalThis as any).initAliyunCaptcha({
-        SceneId: import.meta.env.VITE_ALIYUN_CAPTCHA_LOGIN_SCENEID,
-        mode: 'popup',
-        element: '#captcha-element',
-        button: '#captcha-verify-btn',
-        success: (captchaVerifyParam: any) => {
-          this.posting(captchaVerifyParam);
-        },
-        fail: (result: any) => {
-          console.error(result);
-        },
-        getInstance: (instance: any) => {
-          this.captcha.instance = instance;
-          this.captcha.init = true;
-        },
-        slideStyle: {
-          width: 360,
-          height: 40,
-        },
-      });
-    });
-  },
-  beforeUnmount() {
-    this.captcha.instance?.destroyCaptcha();
   },
   methods: {
     validateForm(): boolean {
@@ -90,14 +58,9 @@ export default defineComponent({
         return;
       }
 
-      if (this.captcha.init) {
-        (this.$refs.captchaVerifyBtn as HTMLButtonElement | undefined)?.click();
-        return;
-      }
-
-      this.posting('');
+      this.posting();
     },
-    posting(captchaVerifyParam: string) {
+    posting() {
       this.loading = true;
       this.$api.json(
         {
@@ -106,7 +69,6 @@ export default defineComponent({
             account: this.form.account,
             phone: this.form.account,
             password: this.form.password,
-            captcha_verify: captchaVerifyParam,
           },
         },
         (response: ApiResponse) => {
@@ -196,7 +158,5 @@ export default defineComponent({
       </form>
     </div>
 
-    <button ref="captchaVerifyBtn" id="captcha-verify-btn" style="display: none;"></button>
-    <div id="captcha-element"></div>
   </div>
 </template>
