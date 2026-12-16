@@ -12,8 +12,28 @@ body{background:#fff8ef;color:#38232a}header{border-color:#efd6c4}button{backgro
 .award-number{background:#fff;color:#a51151;border:1px solid #ebbad0;border-radius:8px;padding:4px 14px;font:bold clamp(32px,7vw,58px)/1.25 system-ui;overflow-wrap:anywhere;max-width:100%}
 .award-number small{font-size:.42em;color:inherit;margin-left:4px}
 .award-empty{text-align:center;padding:24px;background:#fff0f6;color:#82264e;border-radius:8px}
+
+.round-actions{justify-content:flex-end}.round-actions:has(button:not([hidden])){margin-bottom:12px}
+@media(max-width:520px){
+ header,main{width:calc(100% - 24px)}
+ header{padding:12px 0;gap:8px}
+ header nav{width:100%;gap:6px}
+ header nav button,header nav a{min-height:44px;display:inline-flex;align-items:center;justify-content:center;padding:7px 9px;font-size:14px}
+ header nav a{margin-left:auto}
+ main{padding:14px 0 24px}
+ .stage{padding:18px 12px}
+ .stage h1{margin:2px 0 6px}
+ .stage p{min-height:24px;margin:6px 0 12px}
+ .stage .gold{width:min(100%,280px);min-height:46px}
+ .card{padding:12px;margin:10px 0}
+ #choices{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ #choices button{min-height:44px;overflow-wrap:anywhere;font-size:14px}
+ .award-winners{padding:12px;gap:8px}
+ .award-number{padding:4px 10px}
+ .line input{min-width:0;max-width:100%}
+}
 </style><header><strong>诺盾 · 年会抽奖</strong><nav class="row"><button onclick="show('home')">抽奖</button><button onclick="show('history')">中奖记录</button><button id="settingsButton" hidden onclick="show('settings')">设置</button><a id="loginLink" href="/admin" style="color:inherit">主持人登录</a></nav></header><main>
-<section id="home"><div class="row spaced" style="margin-bottom:12px"><small>诺盾年会</small><button class="reset" id="reset" hidden onclick="resetRound()">重新开始</button></div><div class="stage"><div class="eyebrow">诺盾年会</div><h1>幸运抽奖</h1><div id="gift" class="gift" aria-hidden="true"><span class="gift-box"></span><span class="gift-lid"></span></div><div id="number">—</div><p id="status" aria-live="polite">请选择奖项</p><button class="gold" id="start" hidden onclick="draw()" disabled>开始抽奖</button></div><div class="card"><div class="row spaced"><strong>选择奖项</strong><small id="pool"></small></div><div id="choices" class="row" style="margin-top:12px"></div></div></section>
+<section id="home"><div class="row round-actions"><button class="reset" id="reset" hidden onclick="resetRound()">重新开始</button></div><div class="stage"><h1>幸运抽奖</h1><div id="gift" class="gift" aria-hidden="true"><span class="gift-box"></span><span class="gift-lid"></span></div><div id="number">—</div><p id="status" aria-live="polite">请选择奖项</p><button class="gold" id="start" hidden onclick="draw()" disabled>开始抽奖</button></div><div class="card"><div class="row spaced"><strong>选择奖项</strong><small id="pool"></small></div><div id="choices" class="row" style="margin-top:12px"></div></div></section>
 <section id="history" hidden><h2>中奖记录</h2><div id="records" class="card"></div><button onclick="show('home')">返回抽奖</button></section>
 <section id="settings" hidden><h2>抽奖设置</h2><div class="card"><h3>奖池设置</h3><div class="line"><label for="total">总人数</label><input id="total" type="number" min="1" value="30"><button onclick="generate()">生成号码</button></div><div class="line"><label for="extra">新增号码</label><input id="extra" type="number" min="1"><button onclick="addNumber()">新增</button></div><small>点击号码旁的 × 可移除</small><div class="numbers" id="numbers"></div></div>
 <div class="card"><h3>奖项设置</h3><small>按抽取顺序排列，配额可修改</small><div id="prizeFields"></div><button onclick="draft.push({name:'',qty:1});renderSettings()">新增奖项</button></div><button class="gold" onclick="save()">保存设置</button></section>
