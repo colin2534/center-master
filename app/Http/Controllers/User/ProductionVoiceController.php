@@ -30,9 +30,9 @@ class ProductionVoiceController extends Controller
             'model' => ['nullable', Rule::in(BailianVoiceService::MODELS)],
             'description' => ['required_if:mode,designed', 'nullable', 'string', 'min:5', 'max:500'],
             'audio_url' => [Rule::requiredIf(fn () => $request->input('mode') === 'cloned' && !$request->hasFile('audio_file')), 'nullable', 'url:https', 'max:2000'],
-            'audio_file' => [Rule::requiredIf(fn () => $request->input('mode') === 'cloned' && !$request->filled('audio_url')), 'nullable', 'file', 'mimes:wav,mp3,m4a', 'max:10240'],
+            'audio_file' => [Rule::requiredIf(fn () => $request->input('mode') === 'cloned' && !$request->filled('audio_url')), 'nullable', 'file', 'extensions:wav,mp3,m4a', 'max:10240'],
             'consent' => ['accepted_if:mode,cloned'],
-        ]);
+        ], ['audio_file.extensions' => '请上传 WAV、MP3 或 M4A 文件。', 'audio_file.max' => '参考音频不能超过 10 MB。']);
         try { return $this->Success($service->create((int) $request->user()->id, $data), '音色已保存'); }
         catch (RuntimeException $e) { return response()->json(['status' => 'fail', 'message' => $e->getMessage()], 422); }
     }

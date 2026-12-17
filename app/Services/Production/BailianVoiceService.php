@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use RuntimeException;
+use Symfony\Component\Process\Process;
 
 class BailianVoiceService
 {
@@ -43,14 +44,7 @@ class BailianVoiceService
                 $input += ['voice_prompt' => trim($data['description']), 'preview_text' => '大家好，欢迎使用新媒体工作台，接下来请试听这段声音。', 'language_hints' => ['zh']];
             } else {
                 if (!empty($data['audio_file'])) {
-                    $file = $data['audio_file'];
-                    $mime = match ($file->getMimeType()) {
-                        'audio/wav', 'audio/x-wav', 'audio/wave', 'audio/vnd.wave' => 'audio/wav',
-                        'audio/mpeg', 'audio/mp3', 'audio/x-mp3' => 'audio/mpeg',
-                        'audio/mp4', 'audio/x-m4a', 'video/mp4' => 'audio/mp4',
-                        default => throw new RuntimeException('请上传 WAV、MP3 或 M4A 音频文件。'),
-                    };
-                    $input['audio'] = 'data:'.$mime.';base64,'.base64_encode(file_get_contents($file->getRealPath()));
+                    $input['audio'] = $this->referenceAudio($data['audio_file']);
                 } else {
                 $url = parse_url($data['audio_url']);
                 $audioHost = strtolower((string) ($url['host'] ?? ''));
@@ -94,6 +88,38 @@ class BailianVoiceService
         }
         return ProductionVoice::create(['user_id' => $userId, 'name' => $data['name'], 'voice_id' => $voiceId,
             'model' => $model, 'workspace_host' => $host, 'kind' => $mode, 'preview_path' => $preview, 'active' => true]);
+    }
+
+    private function referenceAudio(\Illuminate\Http\UploadedFile $file): string
+    {
+        $format = match (strtolower($file->getClientOriginalExtension())) {
+            'wav' => 'wav', 'mp3' => 'mp3', 'm4a' => 'mov',
+            default => throw new RuntimeException('请上传 WAV、MP3 或 M4A 文件。'),
+        };
+        $process = new Process(['ffmpeg', '-nostdin', '-v', 'error', '-protocol_whitelist', 'file,pipe',
+            '-f', $format, ...($format === 'mov' ? ['-enable_drefs', '0'] : []), '-i', $file->getRealPath(), '-map', '0:a:0',
+            '-t', '60', '-ac', '1', '-ar', '24000', '-c:a', 'pcm_s16le', '-f', 'wav', 'pipe:1']);
+        $process->setTimeout(25);
+        try {
+            $process->run();
+        } catch (\Symfony\Component\Process\Exception\ProcessTimedOutException) {
+            throw new RuntimeException('参考音频处理超时，请上传较短的录音。');
+        }
+        $bytes = $process->getOutput();
+        if (!$process->isSuccessful() || strlen($bytes) <= 78 || !str_starts_with($bytes, 'RIFF')) {
+            throw new RuntimeException('无法读取参考音频，请确认文件能正常播放且含有音轨。');
+        }
+        // FFmpeg uses unknown-length markers for WAV written to a pipe.
+        $bytes = substr_replace($bytes, pack('V', strlen($bytes) - 8), 4, 4);
+        for ($offset = 12; $offset + 8 <= strlen($bytes);) {
+            if (substr($bytes, $offset, 4) === 'data') {
+                $bytes = substr_replace($bytes, pack('V', strlen($bytes) - $offset - 8), $offset + 4, 4);
+                break;
+            }
+            $length = unpack('V', substr($bytes, $offset + 4, 4))[1];
+            $offset += 8 + $length + ($length % 2);
+        }
+        return 'data:audio/wav;base64,'.base64_encode($bytes);
     }
 
     public function synthesize(ProductionVoice $voice, string $text, float $rate, int $volume, ?string $instruction): string
