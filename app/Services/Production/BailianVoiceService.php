@@ -40,7 +40,7 @@ class BailianVoiceService
         } else {
             $input = ['action' => 'create_voice', 'target_model' => $model, 'prefix' => 'production'];
             if ($mode === 'designed') {
-                $input += ['voice_prompt' => trim($data['description']), 'preview_text' => '欢迎使用新媒体工作台。', 'language_hints' => ['zh']];
+                $input += ['voice_prompt' => trim($data['description']), 'preview_text' => '大家好，欢迎使用新媒体工作台，接下来请试听这段声音。', 'language_hints' => ['zh']];
             } else {
                 if (!empty($data['audio_file'])) {
                     $file = $data['audio_file'];
@@ -63,7 +63,22 @@ class BailianVoiceService
                     'model' => 'voice-enrollment', 'input' => $input,
                     'parameters' => ['sample_rate' => 24000, 'response_format' => 'wav'],
                 ]);
-            if (!$response->successful()) throw new RuntimeException('音色服务请求失败，请检查服务商配置和任务记录。');
+            if (!$response->successful()) {
+                $code = (string) $response->json('code', '');
+                $requestId = (string) $response->json('request_id', '');
+                $code = preg_match('/^[a-zA-Z0-9_.-]{1,80}$/', $code) ? $code : '';
+                $requestId = preg_match('/^[a-zA-Z0-9_.-]{1,100}$/', $requestId) ? $requestId : '';
+                logger()->warning('Bailian voice creation rejected', [
+                    'mode' => $mode, 'model' => $model, 'status' => $response->status(),
+                    'code' => $code, 'request_id' => $requestId,
+                ]);
+                $hint = match ($response->status()) {
+                    401, 403 => '百炼授权失败，请检查语音服务的密钥和业务空间。',
+                    429 => '百炼请求频率受限，请稍后再试。',
+                    default => '百炼音色创建失败（HTTP '.$response->status().($code ? ' / '.$code : '').'）。',
+                };
+                throw new RuntimeException($hint.($requestId ? ' 请求编号：'.$requestId : ''));
+            }
             $body = $response->json();
             if (isset($body['code']) && !in_array((string) $body['code'], ['0', '200'], true)) throw new RuntimeException('音色服务拒绝请求，请检查服务商控制台。');
             $voiceId = (string) data_get($body, 'output.voice_id', '');
