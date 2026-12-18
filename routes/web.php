@@ -57,6 +57,7 @@ Route::post('/v1/chat/completions', '\App\Http\Controllers\Gateway\OpenAiGateway
 Route::post('/v1/images/generations', '\App\Http\Controllers\Gateway\OpenAiGatewayController@imageGenerations');
 Route::post('/user/getCode', '\App\Http\Controllers\User\Account@getCode');
 Route::post('/v1/chat/completions', '\App\Http\Controllers\Gateway\OpenAiGatewayController@chatCompletions');
+Route::get('/user/image-studio/models', '\App\Http\Controllers\User\ImageStudioController@models')->middleware('auth:web');
 Route::post('/user/image-studio/generate', '\App\Http\Controllers\User\ImageStudioController@generate')->middleware('auth:web');
 Route::get('/user/image-studio/history', '\App\Http\Controllers\User\ImageStudioController@history')->middleware('auth:web');
 Route::middleware('auth:web')->prefix('/user/creative-canvases')->group(function () {

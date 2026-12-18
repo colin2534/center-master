@@ -634,3 +634,19 @@ it('ignores a retired official 3 alias when the category default is ToAPIs', fun
     expect($response->successful())->toBeTrue();
     Http::assertNotSent(fn ($r) => str_contains($r->url(), 'youkou.example.test'));
 });
+
+it('lists only usable backend image models and rejects a disabled portrait choice before submission', function () {
+    Http::preventStrayRequests();
+    foreach (['active', 'disabled', 'missing'] as $name) {
+        AiApiIntegration::create(['category'=>'image', 'provider'=>'apifan', 'name'=>$name,
+            'model'=>$name, 'api_key'=>$name==='missing' ? '' : 'private-test-key',
+            'base_url'=>'https://example.test/v1', 'enabled'=>$name!=='disabled', 'is_default'=>$name==='active']);
+    }
+    $this->actingAs(App\Models\User::create(['email'=>'models@example.invalid','password'=>'test']));
+    $this->getJson('/user/image-studio/models')->assertExactJson(['items'=>[
+        ['model'=>'active','label'=>'active','is_default'=>true],
+    ]]);
+    $this->postJson('/user/image-studio/generate', ['purpose'=>'avatar_portrait','model'=>'disabled','prompt'=>'portrait'])
+        ->assertStatus(422);
+    Http::assertNothingSent();
+});

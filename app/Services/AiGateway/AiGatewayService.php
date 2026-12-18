@@ -300,8 +300,7 @@ class AiGatewayService
         $integration = $allowImageSelection && $category === 'image'
             ? $this->selectedImageIntegration((string) $model)
             : AiApiIntegration::requireDefault($category ?? ($requestType === 'chat' ? 'chat' : 'image'));
-        $model = $allowImageSelection && $category === 'image' && in_array($model, ['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst'], true)
-            ? $model : $integration->model;
+        $model = $integration->model;
         $policy = AiGatewayModelPolicy::where('model', $model)->first();
 
         if (!$policy) {
@@ -510,7 +509,8 @@ class AiGatewayService
     private function selectedImageIntegration(string $model): AiApiIntegration
     {
         $integration = AiApiIntegration::query()->where('category', AiApiIntegration::CATEGORY_IMAGE)
-            ->where('model', $model)->where('enabled', true)->first();
+            ->where('model', $model)->where('enabled', true)->where('provider', '!=', 'toapis')
+            ->orderByDesc('is_default')->orderBy('id')->first();
         if (! $integration || blank($integration->base_url) || blank($integration->api_key)) {
             throw new RuntimeException('所选图片模型尚未完成后台配置。');
         }

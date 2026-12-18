@@ -4,6 +4,7 @@ namespace App\Http\Controllers\User;
 
 use App\Http\Controllers\Controller;
 use App\Models\ImageGenerationTask;
+use App\Models\AiApiIntegration;
 use App\Services\Media\CharacterReferenceComposer;
 use App\Services\Media\StoryboardImageNormalizer;
 use App\Services\AiGateway\AiGatewayService;
@@ -20,6 +21,22 @@ use Throwable;
 
 class ImageStudioController extends Controller
 {
+    private function availableImages()
+    {
+        return AiApiIntegration::where('category', 'image')->where('enabled', true)
+            ->where('provider', '!=', 'toapis')->orderByDesc('is_default')->orderBy('id')->get()
+            ->filter(fn ($item) => filled($item->model) && filled($item->base_url) && filled($item->api_key))
+            ->unique('model')->values();
+    }
+
+    public function models(): JsonResponse
+    {
+        return response()->json(['items' => $this->availableImages()->map(fn ($item) => [
+            'model' => $item->model, 'label' => $item->model_label ?: $item->model,
+            'is_default' => $item->is_default,
+        ])])->header('Cache-Control', 'private, no-store');
+    }
+
     public function generate(Request $request, AiGatewayService $gateway, ApiKeyProvisioner $provisioner, CharacterReferenceComposer $referenceComposer): JsonResponse
     {
         $validated = $request->validate([
@@ -58,6 +75,23 @@ class ImageStudioController extends Controller
             ->first();
         if ($existingTask) {
             return $this->taskResponse($existingTask);
+        }
+
+        $studio = in_array($request->input('purpose'), ['avatar_portrait', 'image_studio'], true);
+        $selectedModel = false;
+        if ($studio || filled($validated['model'] ?? null)) {
+            $options = $this->availableImages();
+            $requested = trim((string) ($validated['model'] ?? ''));
+            $integration = $requested === '' ? $options->firstWhere('is_default', true)
+                : $options->firstWhere('model', $requested);
+            if ($studio && !$integration) {
+                return response()->json(['code' => 422, 'msg' => '图片模型不可用，请刷新页面或检查后台默认接入。',
+                    'data' => ['result_status' => 'failed']], 422);
+            }
+            if ($integration) {
+                $validated['model'] = $integration->model;
+                $selectedModel = true;
+            }
         }
 
         $task = ImageGenerationTask::query()->create([
@@ -138,7 +172,6 @@ class ImageStudioController extends Controller
                 }
             }
 
-            $selectedModel = in_array($validated['model'] ?? '', ['gpt-image-2.5-flare', 'gpt-image-2.5-sunburst'], true);
             [$limit, $policy] = $gateway->prepareAccess($apiKey, $requestType, $request->input('model'), $request, $selectedModel);
             $task->update(['model' => $policy->model]);
             $response = $requestType === 'image_edit'
@@ -184,7 +217,7 @@ class ImageStudioController extends Controller
                     if (str_starts_with($imageUrl, 'data:image/')) {
                         $imageUrl = $this->storeImageBytes($this->readGeneratedImageBytes($imageUrl));
                     }
-                    if (! $selectedModel && ! empty($validated['aspect_ratio'])) {
+                    if (($studio || ! $selectedModel) && ! empty($validated['aspect_ratio'])) {
                         try {
                             $imageUrl = $this->storeImageBytes(
                                 app(StoryboardImageNormalizer::class)->normalize(
@@ -211,7 +244,7 @@ class ImageStudioController extends Controller
 
                 if (!empty($item['b64_json'])) {
                     $binary = base64_decode((string) $item['b64_json'], true);
-                    if (is_string($binary) && $binary !== '' && ! $selectedModel && ! empty($validated['aspect_ratio'])) {
+                    if (is_string($binary) && $binary !== '' && ($studio || ! $selectedModel) && ! empty($validated['aspect_ratio'])) {
                         $binary = app(StoryboardImageNormalizer::class)->normalize(
                             $binary,
                             (string) $validated['aspect_ratio']
@@ -310,6 +343,23 @@ class ImageStudioController extends Controller
                 ],
             ], $status);
         } catch (Throwable $e) {
+            $cause = $e->getPrevious();
+            if ($requestType === 'image_edit' && !isset($response)
+                && $cause instanceof \GuzzleHttp\Exception\ConnectException
+                && $cause->getRequest()->getMethod() === 'POST'
+                && str_ends_with($cause->getRequest()->getUri()->getPath(), '/images/edits')) {
+                $context = $cause->getHandlerContext();
+                if (in_array($context['errno'] ?? null, [6, 7, 35], true)
+                    && ($context['redirect_count'] ?? -1) === 0
+                    && ($context['size_upload'] ?? -1) == 0 && ($context['http_code'] ?? -1) === 0) {
+                    $message = '图片服务连接失败，生图请求未发出，请稍后重试。';
+                    $task->update(['status' => 'failed', 'error_message' => $message]);
+                    Log::warning('image_edit_connection_failed', ['id' => $clientRequestId, 'errno' => $context['errno']]);
+                    return response()->json(['code' => 503, 'msg' => $message, 'data' => [
+                        'client_request_id' => $clientRequestId, 'result_status' => 'failed',
+                    ]], 503);
+                }
+            }
             $task->update([
                 'status' => 'uncertain',
                 'error_message' => '返回连接中断，上游可能已经生成并计费，但该接口无法反查图片。请先刷新网站保存结果，不要直接重新生成。',
