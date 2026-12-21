@@ -68,18 +68,6 @@ class AiGatewayService
         return [$limit, $policy, $reserveCost];
     }
 
-    public function forwardChat(Request $request, AiGatewayModelPolicy $policy): Response
-    {
-        $payload = $request->all();
-        $category = $this->chatCategory($payload);
-        $integration = $this->defaultIntegration($category);
-        $payload['model'] = $integration->model;
-
-        return Http::timeout(180)
-            ->withToken($this->integrationApiKey($integration, (string) config('ai_gateway.yunwu_api_key')))
-            ->withHeaders(['Content-Type' => 'application/json'])
-            ->post($this->integrationUrl($integration, '/chat/completions'), $payload);
-    }
 
     public function forwardImageEdit(Request $request, AiGatewayModelPolicy $policy, bool $useSelectedModel = false): Response
     {

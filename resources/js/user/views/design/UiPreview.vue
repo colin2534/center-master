@@ -35,7 +35,7 @@ const activeMode = ref<PreviewMode>('dashboard');
 
 const previewTabs: { key: PreviewMode; label: string }[] = [
   { key: 'dashboard', label: '运营控制台' },
-  { key: 'video', label: '视频工作台' },
+  { key: 'video', label: '视频创作' },
   { key: 'mobile', label: '移动端' },
 ];
 

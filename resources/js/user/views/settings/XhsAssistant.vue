@@ -42,10 +42,10 @@ const loadData = async () => {
   try {
     const [subscriptionResponse, keyResponse] = await Promise.all([
       axios.get('/user/xhs-assistant/subscription'),
-      axios.get('/user/api-keys'),
+      axios.get('/user/info'),
     ]);
     subscription.value = subscriptionResponse.data.data;
-    balance.value = Number(keyResponse.data.data.limit?.balance || 0);
+    balance.value = Number(keyResponse.data.data.wallet?.balance || 0);
   } finally {
     loading.value = false;
   }

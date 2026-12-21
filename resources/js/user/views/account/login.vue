@@ -239,7 +239,7 @@ export default defineComponent({
             <BookOpenText :size="22" />
             <div>
               <h2>视频创作</h2>
-              <p>覆盖绘本、口播等视频工作台，从创意到素材高效完成。</p>
+              <p>支持图片、视频和数字人口播，从创意到素材高效完成。</p>
             </div>
           </article>
           <article class="capability-item">

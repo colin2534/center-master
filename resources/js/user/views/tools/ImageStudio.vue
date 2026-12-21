@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { Account } from '@/user/account';
 import ImageModelSelect from '../ImageModelSelect.vue';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import {
@@ -69,7 +70,7 @@ const promptTextarea = ref<HTMLTextAreaElement | null>(null);
 const promptScrollTop = ref(0);
 const referencePicker = ref({ open: false, start: 0, query: '' });
 let pollingTimer: number | undefined;
-const historyStorageKey = 'jingbei_image_video_studio_recent_v1';
+const historyStorageKey = 'jingbei_image_video_studio_recent_v2_' + Account.info.user_id;
 
 const imageRatios: RatioOption[] = [
   { value: 'auto', label: '自适应', shape: 'auto' },
@@ -591,7 +592,7 @@ async function generateVideo() {
   const referenceErrors = h3PromptReferenceErrors(normalizedPrompt);
   if (referenceErrors.length > 0) throw new Error(referenceErrors.join('；'));
 
-  const response = await fetch('/user/animated-storybook-video/shot-video', {
+  const response = await fetch('/user/studio-media/shot-video', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
     body: JSON.stringify({
@@ -644,7 +645,7 @@ async function refreshVideoResult(showError = true) {
   if (!rawTaskId.value && !taskId.value) return;
   refreshing.value = true;
   try {
-    const response = await fetch('/user/animated-storybook-video/shot-video/status', {
+    const response = await fetch('/user/studio-media/shot-video/status', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({

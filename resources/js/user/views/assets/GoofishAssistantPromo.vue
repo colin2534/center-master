@@ -34,7 +34,7 @@ async function load() {
   deviceError.value = '';
   const results = await Promise.allSettled([
     axios.get('/user/goofish-assistant/subscription'),
-    axios.get('/user/api-keys'),
+    axios.get('/user/info'),
     axios.get('/user/goofish-assistant/devices'),
   ]);
   if (results[0].status === 'fulfilled' && results[0].value.data.status === 'success') {
@@ -43,7 +43,7 @@ async function load() {
     error.value = '会员状态加载失败，请刷新重试。';
   }
   if (results[1].status === 'fulfilled' && results[1].value.data.status === 'success') {
-    balance.value = Number(results[1].value.data.data.limit?.balance ?? 0);
+    balance.value = Number(results[1].value.data.data.wallet?.balance ?? 0);
   } else {
     balance.value = null;
     accountError.value = '余额暂时无法读取，请刷新后再开通。';
