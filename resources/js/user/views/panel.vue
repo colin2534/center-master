@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import axios from 'axios';
-import { Bot, Camera, ChevronDown, Clock, Crosshair, Database, Download, FileText, FolderOpen, Home, Image, KeyRound, LibraryBig, LogOut, Menu as MenuIcon, MessageCircle, Mic2, Package, Radar, Settings, Sparkles, Smartphone, User, Users, Video, Wallet, X } from 'lucide-vue-next';
+import { Bot, Camera, ChevronDown, Clock, Crosshair, Database, Download, FileText, FolderOpen, Home, Image, LibraryBig, LogOut, Menu as MenuIcon, MessageCircle, Mic2, Package, Radar, Settings, Sparkles, Smartphone, User, Users, Video, Wallet, X } from 'lucide-vue-next';
 import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Account } from '@/user/account';
@@ -16,11 +16,10 @@ type MenuItem = {
 const router = useRouter();
 const route = useRoute();
 const mobileMenuOpen = ref(false);
-const expandedMenus = ref<string[]>([]);
+const expandedMenus = ref<string[]>(['AI+新媒体']);
 
 const menuItems: MenuItem[] = [
   { title: '工作台', icon: Home, route: '/' },
-  { title: '模型中转', icon: KeyRound, route: '/settings/api-gateway' },
   {
     title: '资产知识库',
     icon: Database,
@@ -90,7 +89,6 @@ const menuItems: MenuItem[] = [
     children: [
       { title: '创作画布', icon: Sparkles, route: '/ai/canvas' },
       { title: '智能体', icon: Bot, route: '/ai/agents' },
-      { title: '视频工作台', icon: Video, route: '/ai/video' },
       {
         title: '图片视频生成',
         icon: Image,
@@ -102,7 +100,6 @@ const menuItems: MenuItem[] = [
       { title: '音色管理', icon: Mic2, route: '/ai/production/voices' },
       { title: '声音合成', icon: Mic2, route: '/ai/production/speech' },
       { title: '数字人', icon: Video, route: '/ai/production/avatar' },
-      { title: '数字人2', icon: Video, route: '/ai/production/avatar2' },
       { title: 'AI客服', icon: MessageCircle, route: '/tools/wechat-service' },
     ],
   },
@@ -174,7 +171,7 @@ const logOut = async () => {
       <div class="border-b border-slate-100 p-5">
         <div class="flex items-center gap-3">
           <div class="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-950 text-white">
-            <Sparkles :size="24" />
+            <svg viewBox="0 0 40 40"><path fill="#6556bb" d="M2 17Q2 6 14 6Q24 6 27 21Q30 18 37 19Q35 35 18 35Q2 35 2 17"/><path fill="#d43278" d="M27 18Q18 14 21 5Q28 6 29 11Q32 5 39 6Q38 16 27 18"/><circle cx="10" cy="17" r="2" fill="white"/><path d="M4 23Q10 29 18 23" fill="none" stroke="white" stroke-width="2"/></svg>
           </div>
           <div class="min-w-0">
             <div class="brand-name">鲸贝 AI+</div>
@@ -343,8 +340,8 @@ const logOut = async () => {
 <style scoped>
 .workbench-shell { background: #f1f1f4; color: #191a24; }
 @media (min-width: 1024px) {
-  .workbench-sidebar { width: 240px; border-color: #eceaf0; }
-  .workbench-main { margin-left: 240px; }
+  .workbench-sidebar { width: 218px; border-color: #eceaf0; }
+  .workbench-main { margin-left: 218px; }
   .workbench-sidebar > div:first-child { padding: 20px 15px; }
   .workbench-sidebar .sidebar-account { order: 2; padding: 10px 15px; border-top: 1px solid #eceaf0; border-bottom: 0; }
   .workbench-sidebar .account-summary > div:first-child { width: 36px; height: 36px; flex-shrink: 0; }
@@ -361,16 +358,16 @@ const logOut = async () => {
   .workbench-sidebar nav { padding: 14px 12px; }
   .workbench-sidebar nav > ul { display: flex; flex-direction: column; gap: 5px; }
   .workbench-sidebar nav button { border-radius: 7px; font-weight: 600; padding-top: 10px; padding-bottom: 10px; color: #424450; }
-  .workbench-sidebar nav > ul > li > button, .workbench-sidebar nav > ul > li > div > button { font-size: 16px; font-weight: 650; }
+  .workbench-sidebar nav > ul > li > button, .workbench-sidebar nav > ul > li > div > button { font-size: 14px; font-weight: 500; }
   .workbench-sidebar nav ul ul button { font-size: 13px; font-weight: 500; }
-  .workbench-sidebar nav button.bg-cyan-50 { position: relative; color: #c91252; background: #fce7ef; box-shadow: inset 0 0 0 1px #f2aac1; }
-  .workbench-sidebar nav button.bg-cyan-50::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 3px; background: #d91859; }
+  .workbench-sidebar nav button.bg-cyan-50 { position: relative; color: #d43278; background: #fce9f1; }
+  .workbench-sidebar nav button.bg-cyan-50::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 0; }
   .workbench-sidebar nav ul ul { margin-top: 3px; margin-bottom: 8px; }
   .workbench-sidebar nav ul ul button { padding-left: 10px; padding-right: 8px; }
   .workbench-sidebar nav ul ul ul { padding-left: 10px; }
   .workbench-sidebar .menu-title { white-space: normal; overflow-wrap: anywhere; line-height: 1.4; }
   .workbench-sidebar nav svg { flex-shrink: 0; }
-  .workbench-sidebar > div:first-child .bg-slate-950 { background: #d43278; width: 36px; height: 36px; border-radius: 9px; }
+  .workbench-sidebar > div:first-child .bg-slate-950 { background: transparent; width: 36px; height: 36px; border-radius: 9px; }
   .workbench-sidebar .brand-name { font-size: 20px; line-height: 1.2; font-weight: 750; color:#171721; letter-spacing:.02em; }
   .workbench-sidebar .brand-subtitle { font-size: 12px; line-height: 1.4; margin-top: 3px; color:#777183; }
 }

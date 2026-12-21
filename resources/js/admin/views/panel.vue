@@ -60,8 +60,6 @@ export default defineComponent({
           title: 'AI网站',
           icon: KeyRound,
           children: [
-            { title: 'AI网关', icon: KeyRound, route: '/ai-gateway' },
-            { title: '模型中转', icon: Settings, route: '/api-integrations' },
             { title: '声音广场', icon: Mic2, route: '/voice-gallery' },
           ],
         },

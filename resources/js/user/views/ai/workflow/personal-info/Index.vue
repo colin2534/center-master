@@ -10,7 +10,7 @@
             <span>产品资产</span>
           </div>
           <h1 class="text-2xl font-bold text-slate-950 sm:text-3xl">产品资产</h1>
-          <p class="mt-1 text-sm text-slate-500">录入产品事实，AI 清洗后由人工审核，供后续文案与视频工作台调用。</p>
+          <p class="mt-1 text-sm text-slate-500">录入产品事实，AI 清洗后由人工审核，供后续文案与视频创作调用。</p>
         </div>
         <button
           v-if="hasSavedData && !isEditing"

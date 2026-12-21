@@ -359,7 +359,7 @@ async function submitStoryBatch() {
       node.data.submittedReferenceImages=input.pictures.map((p:any,index:number)=>({picture:index+1,title:p.title,url:p.url}));
       node.data.submittedReferenceAudios=input.audios.map((a:any,index:number)=>({audio:index+1,title:a.title,url:a.url,voiceId:a.voiceId}));
       if(!await save()) throw new Error('批量提交已停止：当前进度保存失败。');
-      const result=apiData(await axios.post('/user/animated-storybook-video/shot-video',{prompt:input.prompt,model:node.data.model,image_url:input.pictures[0].url,duration:Number(node.data.duration),aspect_ratio:node.data.ratio,resolution:node.data.resolution||'720p',audio:false,reference_images:input.pictures.map((p:any)=>p.url),reference_audios:input.audios.map((a:any)=>a.url)},{timeout:600000}));
+      const result=apiData(await axios.post('/user/studio-media/shot-video',{prompt:input.prompt,model:node.data.model,image_url:input.pictures[0].url,duration:Number(node.data.duration),aspect_ratio:node.data.ratio,resolution:node.data.resolution||'720p',audio:false,reference_images:input.pictures.map((p:any)=>p.url),reference_audios:input.audios.map((a:any)=>a.url)},{timeout:600000}));
       node.data.taskId=result.task_id||result.id; node.data.rawTaskId=result.raw_task_id||node.data.taskId; node.data.status='已提交';
       if(!node.data.taskId)throw new Error(`${node.data.title} 未返回任务编号，批量提交已停止。`);
       await save();
@@ -427,7 +427,7 @@ async function upscaleVideo() {
     n.data.targetResolution = n.data.targetResolution === '2K' ? '2K' : '1K';
     n.data.status = '等待处理'; n.data.sourceVideoUrl = input.url;
     if (!await save()) throw new Error('超分尚未开始：请先解决画布保存问题。');
-    const result = apiData(await axios.post('/user/animated-storybook-video/shot-upscale', {
+    const result = apiData(await axios.post('/user/studio-media/shot-upscale', {
       video_url: input.url,
       target_resolution: n.data.targetResolution,
     }));
@@ -452,7 +452,7 @@ async function refreshUpscaleResult() {
   if (working.value || n?.data.kind !== 'upscaleGen' || !n.data.upscaleTaskId) return;
   working.value = true; error.value = '';
   try {
-    const result = apiData(await axios.get(`/user/animated-storybook-video/shot-upscale/${n.data.upscaleTaskId}`));
+    const result = apiData(await axios.get(`/user/studio-media/shot-upscale/${n.data.upscaleTaskId}`));
     n.data.targetResolution = result.target_resolution === '2K' ? '2K' : '1K';
     if (result.status === 'completed') {
       const url = String(result.url || '');
@@ -574,7 +574,7 @@ async function generate() {
         size: n.data.ratio === '9:16' ? '1024x1536' : n.data.ratio === '1:1' ? '1024x1024' : '1536x1024',
         aspect_ratio: n.data.ratio, client_request_id: n.data.requestId }, { timeout: 600000 }));
     } else {
-      result = apiData(await axios.post('/user/animated-storybook-video/shot-video', {
+      result = apiData(await axios.post('/user/studio-media/shot-video', {
         prompt: input.prompt, model: n.data.model, image_url: input.pictures[0].url, duration: Number(n.data.duration),
         aspect_ratio: n.data.ratio, resolution: videoResolutionOptions(n.data.model).includes(n.data.resolution) ? n.data.resolution : (videoResolutionOptions(n.data.model)[0] || n.data.resolution), audio: false,
         reference_images: input.pictures.map((p:any)=>p.url),
@@ -595,7 +595,7 @@ async function refreshResult() {
   try {
     const result = n.data.requestId
       ? apiData(await axios.get(`/user/image-studio/results/${n.data.requestId}`))
-      : apiData(await axios.post('/user/animated-storybook-video/shot-video/status', { task_id: n.data.taskId || n.data.rawTaskId, model: n.data.submittedModel || n.data.model }));
+      : apiData(await axios.post('/user/studio-media/shot-video/status', { task_id: n.data.taskId || n.data.rawTaskId, model: n.data.submittedModel || n.data.model }));
     addResults(n, result); await save();
   } catch (e) { error.value = describeError(e); }
   finally { working.value = false; }

@@ -9,7 +9,6 @@ use Symfony\Component\Process\Process;
 class RunningHubService
 {
     public const WORKFLOW = '2113074839685779458';
-    public const LONGCAT_WORKFLOW = '2132401840087195650';
     public function integration(): AiApiIntegration {
         $p=AiApiIntegration::requireDefault('avatar'); $url=parse_url($p->base_url);
         if (($url['scheme']??'')!=='https' || isset($url['user']) || isset($url['port']) || !in_array(strtolower($url['host']??''), ['www.runninghub.cn','www.runninghub.ai'], true) || $p->model!==self::WORKFLOW)
@@ -29,13 +28,11 @@ class RunningHubService
         if (!$r->successful() || (isset($body['code']) && !in_array((string)$body['code'],['0','200'],true)) || !data_get($body,'data.fileName')) throw new RuntimeException('RunningHub 素材上传失败，请检查服务商记录。');
         return (string) $body['data']['fileName'];
     }
-    public function create(AiApiIntegration $p, string $image, string $audio, string $ratio, float $seconds, string $engine = 'infinitetalk'): array {
+    public function create(AiApiIntegration $p, string $image, string $audio, string $ratio, float $seconds): array {
         if ($seconds<=0 || $seconds>60) throw new RuntimeException('配音超过 60 秒或无法读取时长，未提交数字人生成。');
         $portrait=$ratio==='portrait';
         $nodes=[['284','image',$image],['125','audio',$audio],['245','value',$portrait?'480':'832'],['246','value',$portrait?'832':'480'],['270','value',(string)(ceil($seconds*25)+25)]];
-        if ($engine === 'longcat') $nodes=[['1','image',$image],['2','audio',$audio],['33','value','480']];
-        $payload=['apiKey'=>$p->api_key,'workflowId'=>$engine === 'longcat' ? self::LONGCAT_WORKFLOW : self::WORKFLOW,'nodeInfoList'=>array_map(fn($x)=>['nodeId'=>$x[0],'fieldName'=>$x[1],'fieldValue'=>$x[2]],$nodes)];
-        if ($engine === 'longcat') $payload['instanceType']='plus';
+        $payload=['apiKey'=>$p->api_key,'workflowId'=>self::WORKFLOW,'nodeInfoList'=>array_map(fn($x)=>['nodeId'=>$x[0],'fieldName'=>$x[1],'fieldValue'=>$x[2]],$nodes)];
         return $this->json($p,'/task/openapi/create',$payload);
     }
     public function output(AiApiIntegration $p, string $taskId): ?string {

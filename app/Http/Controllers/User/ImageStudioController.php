@@ -406,6 +406,23 @@ class ImageStudioController extends Controller
         return $this->taskResponse($task);
     }
 
+    public function recent(Request $request): JsonResponse
+    {
+        $start = now()->startOfDay()->subDays(6);
+        $base = ImageGenerationTask::query()
+            ->where('user_id', $request->user('web')->id)
+            ->where('status', 'completed')->where('created_at', '>=', $start);
+        $counts = (clone $base)->selectRaw('DATE(created_at) as day, COUNT(*) as total')
+            ->groupByRaw('DATE(created_at)')->pluck('total', 'day');
+        $days = collect(range(0, 6))->map(fn ($i) => (int) ($counts[$start->copy()->addDays($i)->toDateString()] ?? 0));
+        $items = $base->whereNotNull('images')->latest('id')->limit(24)->get()->map(function ($task) {
+            $images = $this->normalizeImageItems($task->images ?? []);
+            return ['url' => $images[0]['url'] ?? null, 'prompt' => mb_substr($task->prompt ?? '', 0, 100),
+                'model' => $task->model, 'createdAt' => $task->created_at->toIso8601String(), 'type' => 'image'];
+        })->filter(fn ($item) => !empty($item['url']))->values();
+        return response()->json(['days' => $days, 'items' => $items]);
+    }
+
     public function history(Request $request): JsonResponse
     {
         $tasks = ImageGenerationTask::query()

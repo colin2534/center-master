@@ -85,7 +85,6 @@ const router = createRouter({
         { path: 'ai/records', name: 'AiRecords', component: () => import('../views/ai/workflow/Records.vue'), meta: { title: '运行记录' } },
         { path: 'ai/production/voices', name: 'ProductionVoices', component: () => import('../views/production/ProductionCenter.vue'), meta: { title: '音色管理' } },
         { path: 'ai/production/speech', name: 'ProductionSpeech', component: () => import('../views/production/ProductionCenter.vue'), meta: { title: '声音合成' } },
-        { path: 'ai/production/avatar2', name: 'ProductionAvatar2', component: () => import('../views/production/ProductionAvatar.vue'), props: { longcat: true }, meta: { title: '数字人2' } },
         { path: 'ai/production/avatar', name: 'ProductionAvatar', component: () => import('../views/production/ProductionAvatar.vue'), meta: { title: '数字人' } },
         { path: 'ai/record/detail', name: 'AiRecordDetail', component: () => import('../views/ai/workflow/RecordDetail.vue'), meta: { title: '明细详情' } },
         { path: 'ai/workflow/recharge', name: 'AiWorkflowRecharge', component: () => import('../views/ai/workflow/Recharge.vue'), meta: { title: '余额充值' } },
@@ -95,7 +94,6 @@ const router = createRouter({
         { path: 'ai/canvas', name: 'CreativeCanvas', component: () => import('../views/tools/CreativeCanvas.vue'), meta: { title: '创作画布' } },
         { path: 'ai/agents', name: 'AgentsIndex', component: () => import('../views/tools/AgentsIndex.vue'), meta: { title: '智能体' } },
         { path: 'ai/agents/narrated-storybook', name: 'StorybookAgent', component: () => import('../views/tools/StorybookAgent.vue'), meta: { title: '旁白绘本智能体' } },
-        { path: 'ai/video', name: 'VideoHub', component: () => import('../views/tools/VideoHub.vue'), meta: { title: '视频工作台' } },
         { path: 'ai/:category', name: 'AiWorkflow', component: () => import('../views/ai/workflow/Index.vue'), meta: { title: 'AI 内容生产' } },
 
         {
@@ -132,17 +130,10 @@ const router = createRouter({
         { path: 'tools/voice-clone', name: 'VoiceCloneTool', component: () => import('../views/tools/VoiceClone.vue'), meta: { title: '音色克隆' } },
         { path: 'tools/speech-synthesis', name: 'SpeechSynthesisTool', component: () => import('../views/tools/SpeechSynthesis.vue'), meta: { title: '语音合成' } },
         { path: 'tools/voice-gallery', name: 'VoiceGalleryTool', component: () => import('../views/tools/VoiceGallery.vue'), meta: { title: '声音广场' } },
-        { path: 'tools/storybook-video', name: 'StorybookVideoTool', component: () => import('../views/tools/StorybookVideo.vue'), meta: { title: '绘本生成' } },
-        { path: 'tools/animated-storybook-video', name: 'AnimatedStorybookVideoTool', component: () => import('../views/tools/AnimatedStorybookVideo.vue'), meta: { title: '动画绘本' } },
-        { path: 'tools/local-storybook-video', name: 'LocalStorybookVideoTool', component: () => import('../views/tools/AnimatedStorybookVideo.vue'), props: { localMode: true }, meta: { title: '本地绘本工作台' } },
-        { path: 'tools/promotion-video', name: 'PromotionVideoTool', component: () => import('../views/tools/PromotionVideo.vue'), meta: { title: '宣传片生成' } },
-        { path: 'tools/short-drama-video', name: 'ShortDramaVideoTool', component: () => import('../views/tools/ShortDramaVideo.vue'), meta: { title: '短剧生成' } },
-        { path: 'tools/lead-video', name: 'LeadVideoTool', component: () => import('../views/tools/LeadVideo.vue'), meta: { title: '线索类短视频' } },
         { path: 'ai/digital-human', redirect: '/tools/digital-human/synthesis' },
         { path: 'ai/wechat', redirect: '/tools/wechat-service' },
 
         { path: 'settings', name: 'Settings', component: () => import('../views/settings/Index.vue'), meta: { title: '设置' } },
-        { path: 'settings/api-gateway', name: 'ApiGatewaySettings', component: () => import('../views/settings/ApiGatewayWide.vue'), meta: { title: '模型中转' } },
         { path: 'settings/xhs-assistant', name: 'XhsAssistantSettings', component: () => import('../views/settings/XhsAssistant.vue'), meta: { title: '小红书助手' } },
         { path: 'marketing/goofish-assistant', name: 'GoofishAssistant', component: () => import('../views/assets/GoofishAssistantPromo.vue'), meta: { title: '闲鱼助手' } },
 

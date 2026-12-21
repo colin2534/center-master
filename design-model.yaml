@@ -7,11 +7,11 @@ palette:
   surface_muted: "#f8f3f8"
   ink: "#29273e"
   ink_muted: "#777387"
-  border: "rgba(16, 71, 82, 0.12)"
+  border: "#e5e4ec"
   accent: "#d43278"
   accent_hover: "#b72c67"
   accent_soft: "#fce9f1"
-  secondary: "#25f4ee"
+  secondary: "#6556bb"
   success: "#16805f"
   warning: "#a65f16"
   danger: "#b93838"
@@ -38,6 +38,6 @@ responsive:
 rules:
   - Product pages prioritize scanability and repeated action.
   - Use Lucide icons for familiar controls.
-  - Do not use purple gradients, decorative orbs, or nested cards.
+  - Use restrained rose-to-indigo waves only as light header or step emphasis, without decorative orbs or nested cards.
   - Do not scale font size with viewport width.
   - Text and controls must not overlap at any acceptance width.

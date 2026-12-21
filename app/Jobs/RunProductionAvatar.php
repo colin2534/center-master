@@ -60,7 +60,7 @@ class RunProductionAvatar implements ShouldQueue
                 $image=$hub->upload($provider,Storage::disk('local')->get($task->image_path),'portrait.jpg','image/jpeg');
                 $audioName=$hub->upload($provider,$audio,'speech.wav','audio/wav');
                 $task->update(['status'=>'submitting']);
-                $body=$hub->create($provider,$image,$audioName,$task->ratio,$seconds,$task->engine ?? 'infinitetalk');
+                $body=$hub->create($provider,$image,$audioName,$task->ratio,$seconds);
                 if ((string)($body['code']??'')==='421' && !data_get($body,'data.taskId')) {
                     if ($task->polls>=240) throw new RuntimeException('RunningHub 并发名额等待超过两小时，配音已保留。');
                     $task->update(['status'=>'queued','polls'=>$task->polls+1,'error'=>'生成名额已满，等待自动继续；配音已保留。']);

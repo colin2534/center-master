@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import axios from 'axios';
 import {
-  BookOpen,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -245,9 +244,7 @@ async function deleteFolder(folder: Folder) {
   await loadMaterials(1);
 }
 
-function useForStorybook(item: Material) {
-  router.push({ path: '/tools/animated-storybook-video', query: { material: String(item.id) } });
-}
+
 
 function createCopywriting(item: Material) {
   router.push({ path: '/copywriting/create', query: { material: String(item.id) } });
@@ -512,7 +509,6 @@ onMounted(async () => {
               <CheckCircle2 v-else :size="16" />直接入文案库
             </button>
             <button class="inline-flex items-center gap-2 rounded-md bg-cyan-700 px-3 py-2 text-sm font-bold text-white" @click="createCopywriting(selected)"><PenLine :size="16" />创建文案</button>
-            <button class="inline-flex items-center gap-2 rounded-md bg-slate-950 px-3 py-2 text-sm font-bold text-white" @click="useForStorybook(selected)"><BookOpen :size="16" />导入动画绘本</button>
             <button class="ml-auto rounded-md p-2 text-rose-500" @click="deleteMaterial(selected)"><Trash2 :size="17" /></button>
           </footer>
         </aside>
