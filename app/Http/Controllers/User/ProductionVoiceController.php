@@ -24,7 +24,6 @@ class ProductionVoiceController extends Controller
 
     public function store(Request $request, BailianVoiceService $service)
     {
-        if (!config('app.internal_brand') && !in_array((string) $request->user()->id, config('production_media.allowed_user_ids', []), true)) return response()->json(['status'=>'fail','message'=>'音色管理暂未向此账号开放。'], 403);
         $data = $request->validate([
             'name' => ['required', 'string', 'max:80'], 'mode' => ['required', Rule::in(['existing', 'designed', 'cloned'])],
             'voice_id' => ['required_if:mode,existing', 'nullable', 'string', 'max:250'],

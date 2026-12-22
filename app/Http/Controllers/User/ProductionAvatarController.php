@@ -16,7 +16,6 @@ class ProductionAvatarController extends Controller
 {
     public function index(Request $r) { return $this->Success(['items'=>ProductionAvatarTask::where('user_id',$r->user()->id)->where('engine','infinitetalk')->latest()->limit(50)->get()]); }
     public function store(Request $r, BailianVoiceService $speech, RunningHubService $hub) {
-        if (!config('app.internal_brand') && !in_array((string) $r->user()->id, config('production_media.allowed_user_ids', []), true)) return response()->json(['status'=>'fail','message'=>'数字人生成功能暂未向此账号开放。'], 403);
         $d=$r->validate(['voice_id'=>'required|integer','text'=>'required|string|max:600','rate'=>'nullable|numeric|min:0.5|max:2',
             'volume'=>'nullable|integer|min:0|max:100','instruction'=>'nullable|string|max:100','ratio'=>'required|in:portrait,landscape',
             'request_key'=>['required','string','min:16','max:80','regex:/^[a-zA-Z0-9-]+$/'],'image'=>'required|file|mimes:jpg,jpeg,png,webp|max:10240']);

@@ -15,7 +15,6 @@ class ProductionSpeechController extends Controller
 {
     public function store(Request $request, BailianVoiceService $service)
     {
-        if (!config('app.internal_brand') && !in_array((string) $request->user()->id, config('production_media.allowed_user_ids', []), true)) return response()->json(['status'=>'fail','message'=>'语音生成功能暂未向此账号开放。'], 403);
         $data = $request->validate(['voice_id' => 'required|integer', 'text' => 'required|string|max:3000',
             'request_key' => ['required', 'string', 'min:16', 'max:80', 'regex:/^[a-zA-Z0-9-]+$/'],
             'rate' => 'nullable|numeric|min:0.5|max:2', 'volume' => 'nullable|integer|min:0|max:100', 'instruction' => 'nullable|string|max:100']);

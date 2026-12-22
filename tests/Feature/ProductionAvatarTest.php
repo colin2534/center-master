@@ -14,7 +14,6 @@ use Illuminate\Support\Facades\Storage;
 beforeEach(function () {
     config(['cache.stores.redis.driver' => 'array']);
     $this->user=User::create(['email'=>'avatar@example.invalid','password'=>'test']);
-    config(['production_media.allowed_user_ids' => [(string) $this->user->id]]);
     AiApiIntegration::create(['category'=>'audio','name'=>'百炼','provider'=>'aliyun','base_url'=>'https://example.cn-beijing.maas.aliyuncs.com','api_key'=>'test-secret','model'=>'cosyvoice-v3.5-flash','enabled'=>true,'is_default'=>true]);
     AiApiIntegration::create(['category'=>'avatar','name'=>'RunningHub','provider'=>'runninghub','base_url'=>'https://www.runninghub.cn','api_key'=>'test-secret','model'=>RunningHubService::WORKFLOW,'enabled'=>true,'is_default'=>true]);
     $this->voice=ProductionVoice::create(['user_id'=>$this->user->id,'name'=>'测试音色','voice_id'=>'voice-1','model'=>'cosyvoice-v3.5-flash','workspace_host'=>'example.cn-beijing.maas.aliyuncs.com','kind'=>'existing','active'=>true]);
@@ -67,12 +66,4 @@ it('routes longcat tasks to the saved workflow and the correct inputs', function
         && $r['nodeInfoList'][0]['nodeId']==='1' && $r['nodeInfoList'][0]['fieldValue']==='portrait.jpg'
         && $r['nodeInfoList'][1]['nodeId']==='2' && $r['nodeInfoList'][1]['fieldValue']==='speech.wav'
         && $r['nodeInfoList'][2]['nodeId']==='33');
-});
-
-
-it('restricts unbilled avatar generation to approved trial accounts', function () {
-    Queue::fake();
-    config(['production_media.allowed_user_ids'=>[]]);
-    $this->actingAs($this->user,'web')->post('/user/production/avatars-longcat', [])->assertForbidden();
-    Queue::assertNothingPushed();
 });
