@@ -104,14 +104,16 @@ async function generate() {
   const vertical = props.ratio !== 'landscape';
   const ratio = vertical ? '9:16' : '16:9';
   const prompt = JSON.stringify({
-    goal: 'Edit the supplied reference into one candid smartphone video still just before speaking.',
-    identity: 'Preserve this exact person, age, face contour, proportions, eyes, nose, lips, ears, hairline, hairstyle, skin tone, distinguishing marks and glasses if worn. Keep the original outfit unless specified.',
-    expression: 'Look straight into the lens with calm eyes and a subtle 4/10 smile. Lips gently touching, no teeth. Relax jaw and shoulders. Hands entirely below the frame. Clear view of mouth and chin.',
-    skin: 'Keep authentic pores, fine texture, slight tonal variations and soft under-eye shadows. Preserve age without exaggerating lines.',
-    camera: ratio + ' eye-level front camera about 60 cm away, centered mid-chest portrait, entire head visible with breathing room.',
-    light: 'Warm diffuse light from front left with gentle shadow falloff. Natural exposure.',
-    setting: scene.value.trim() || 'Retain the original surroundings, simplify distractions.',
-    avoid: 'Beauty filters, face reshaping, waxy skin, smoothing, HDR, harsh overhead light, excessive sharpening, motion blur, phones, microphones, tripods, lettering, branding, subtitles, watermarks or UI.',
+    goal: 'Retouch the supplied photograph in place for the first frame of a talking video. Do not generate a new shot. Only refine skin texture and lip expression unless a scene or outfit change is explicitly requested.',
+    framing: 'Preserve the original shot scale, camera distance, angle, perspective and subject position. Match the head size relative to the frame, eye line, headroom, side margins and visible body boundaries. No zoom, recentering, cropping or reframing.',
+    canvas: ratio + ' output. If the aspect ratio differs, fit the complete source photo proportionally and extend only the missing background at the edges. Never stretch the person, crop the source or invent additional body parts.',
+    pose: 'Keep the exact head tilt, gaze, shoulder angle, torso, arms, wrists, hands and fingers in their original positions. Preserve every visible gesture and keep originally hidden parts hidden.',
+    identity: 'Preserve identity, age, facial geometry, body proportions, eyes, nose, lip shape, hair, glasses, accessories, skin tone and distinguishing marks.',
+    expression: 'Make the smallest local adjustment needed for a gentle closed-lip smile, lips lightly touching, no visible teeth. Preserve the jawline and natural expression around the eyes.',
+    skin: 'Retain natural pores, fine texture, subtle tonal variation and soft shadows. Respect the original lighting direction, exposure and color balance.',
+    setting: 'Keep the original clothing, background objects, layout, perspective and depth of field. Apply only explicitly requested scene or clothing changes without changing framing or pose.',
+    scene_or_outfit_request: scene.value.trim() || undefined,
+    avoid: 'Beauty filters, face reshaping, waxy skin, smoothing, exaggerated wrinkles, HDR, excessive sharpening, new props, added text, watermarks or UI.',
   });
   try {
     const reference = await new Promise<string>((resolve, reject) => {
