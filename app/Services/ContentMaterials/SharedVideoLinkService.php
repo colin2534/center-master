@@ -103,6 +103,10 @@ class SharedVideoLinkService
                 for ($i = 0; $i < 5; $i++) {
                     $response = Http::connectTimeout(10)->timeout(15)->withoutRedirecting()->get($url);
                     $next = trim((string) $response->header('Location'));
+                    if (preg_match('~^https://www\.iesdouyin\.com/share/video/([0-9]+)/?(?:[?#]|$)~i', $next, $match)) {
+                        $url = 'https://www.douyin.com/video/'.$match[1];
+                        break;
+                    }
                     if ($next === '' || $this->platform($next) !== $platform) break;
                     $url = $next;
                 }
