@@ -8,6 +8,7 @@ use Symfony\Component\Process\Process;
 
 class RunningHubService
 {
+    public const MAX_AUDIO_SECONDS = 180;
     public const WORKFLOW = '2113074839685779458';
     public function integration(): AiApiIntegration {
         $p=AiApiIntegration::requireDefault('avatar'); $url=parse_url($p->base_url);
@@ -29,7 +30,7 @@ class RunningHubService
         return (string) $body['data']['fileName'];
     }
     public function create(AiApiIntegration $p, string $image, string $audio, string $ratio, float $seconds): array {
-        if ($seconds<=0 || $seconds>60) throw new RuntimeException('配音超过 60 秒或无法读取时长，未提交数字人生成。');
+        if ($seconds<=0 || $seconds>RunningHubService::MAX_AUDIO_SECONDS) throw new RuntimeException('配音超过 180 秒或无法读取时长，未提交数字人生成。');
         $portrait=$ratio==='portrait';
         $nodes=[['284','image',$image],['125','audio',$audio],['245','value',$portrait?'480':'832'],['246','value',$portrait?'832':'480'],['270','value',(string)(ceil($seconds*25)+25)]];
         $payload=['apiKey'=>$p->api_key,'workflowId'=>self::WORKFLOW,'nodeInfoList'=>array_map(fn($x)=>['nodeId'=>$x[0],'fieldName'=>$x[1],'fieldValue'=>$x[2]],$nodes)];

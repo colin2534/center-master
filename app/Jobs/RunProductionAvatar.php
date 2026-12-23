@@ -56,7 +56,7 @@ class RunProductionAvatar implements ShouldQueue
                     if (!Storage::disk('local')->put($audioPath,$audio)) throw new RuntimeException('配音保存失败，请检查服务商记录。');
                     $task->update(['audio_path'=>$audioPath]);
                 }
-                $seconds=$hub->duration($audio); if ($seconds>60) throw new RuntimeException('配音超过 60 秒，已保留配音，未提交视频生成。');
+                $seconds=$hub->duration($audio); if ($seconds>RunningHubService::MAX_AUDIO_SECONDS) throw new RuntimeException('配音超过 180 秒，已保留配音，未提交视频生成。');
                 $image=$hub->upload($provider,Storage::disk('local')->get($task->image_path),'portrait.jpg','image/jpeg');
                 $audioName=$hub->upload($provider,$audio,'speech.wav','audio/wav');
                 $task->update(['status'=>'submitting']);

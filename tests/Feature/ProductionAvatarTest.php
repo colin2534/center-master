@@ -30,12 +30,14 @@ it('queues an avatar only once and protects private results', function () {
     $this->actingAs($other,'web')->get('/user/production/avatars/'.ProductionAvatarTask::first()->id.'/video')->assertNotFound();
 });
 
-it('uses the website workflow nodes and rejects audio over 60 seconds', function () {
+it('uses the website workflow nodes and rejects audio over 180 seconds', function () {
     Http::preventStrayRequests(); Http::fake(['www.runninghub.cn/*'=>Http::response(['code'=>0,'data'=>['taskId'=>'test-id']],200)]);
     $service=app(RunningHubService::class); $p=$service->integration();
     $service->create($p,'image.jpg','audio.wav','portrait',10.1);
     Http::assertSent(fn($r)=>$r['workflowId']===RunningHubService::WORKFLOW && $r['nodeInfoList'][2]['fieldValue']==='480' && $r['nodeInfoList'][4]['fieldValue']==='278');
-    expect(fn()=>$service->create($p,'image.jpg','audio.wav','portrait',61))->toThrow(RuntimeException::class);
+    $service->create($p,'image.jpg','audio.wav','portrait',180);
+    Http::assertSent(fn($r)=>$r['nodeInfoList'][4]['fieldValue']==='4525');
+    expect(fn()=>$service->create($p,'image.jpg','audio.wav','portrait',180.01))->toThrow(RuntimeException::class);
 });
 
 it('submits an avatar once and preserves its remote task identifier', function () {
