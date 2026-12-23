@@ -188,7 +188,7 @@ onBeforeUnmount(clearTimer);
           <p>准备一张正脸照，搭配口播文案与喜欢的音色，生成你的数字人视频。</p>
           <div class="feature-tags">
             <span><Ratio /> 支持 9:16 与 16:9</span>
-            <span><AudioLines /> 配音最长 60 秒</span>
+            <span><AudioLines /> 配音最长 180 秒</span>
           </div>
         </div>
       </div>
